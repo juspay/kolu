@@ -21,11 +21,23 @@ import type {
 import {
   backfillSavedSession,
   SavedSessionSchema,
+  stripImportedTargetArgv,
 } from "@kolu/padi-client/surface";
 import type { TerminalId } from "@kolu/terminal-vocab/schema";
 import { resumeFormFor } from "kolu-agents/vocab";
 import { Schema } from "effect";
-import { getActiveTerminal, getTerminal } from "../terminal-registry.ts";
+import {
+  newTerminalLayerSettled,
+  stopWaitingForNewTerminalLayer,
+  whenNewTerminalLayerSettles,
+} from "../agentDistro/agentDistro.ts";
+import { log } from "../log.ts";
+import {
+  arrangeTerminals,
+  getActiveTerminal,
+  getTerminal,
+  parkedTerminalIds,
+} from "../terminal-registry.ts";
 import {
   discardAllLocalParked,
   discardLocalParked,
@@ -33,6 +45,7 @@ import {
   seedSleepingTerminal,
   TerminalSpawnRacedError,
 } from "../terminalEndpoint/local.ts";
+import { parkSavedSession } from "../terminalEndpoint/reattach.ts";
 import {
   getActiveTerminalId,
   restoreActiveTerminalId,
@@ -52,6 +65,7 @@ import {
   getSavedSession,
   saveSession,
   setSavedSession,
+  setSavedSessionFromSnapshot,
 } from "./session.ts";
 import { padiStateBackupRing } from "./stateStore.ts";
 
@@ -60,43 +74,50 @@ import { padiStateBackupRing } from "./stateStore.ts";
  *  that does not decode after the backfill ladder is a refusal, not a silent drop. */
 const decodeSavedSession = Schema.decodeUnknownSync(SavedSessionSchema);
 
-/** Re-spawn one saved ACTIVE record as a FRESH live terminal, forwarding its
- *  restore-relevant chrome + the saved recency, and (opt-in) resuming its agent.
- *  Returns the new id, or null when this record is a REPEAT restore that must be
- *  skipped (its parked token was already consumed, or a live PTY already stands
- *  for it — the parked→active flip's idempotency: a double `session.restore`
- *  never duplicates a terminal).
+/** Re-spawn one saved ACTIVE record as a fresh live PTY UNDER ITS OWN ID, forwarding
+ *  its restore-relevant chrome + the saved recency, and (opt-in) resuming its agent.
+ *  Answers `true` when it re-spawned, `false` when a live PTY already stands for this
+ *  record — a REPEAT restore that must be skipped (the parked→active flip's
+ *  idempotency: a double `session.restore` never duplicates a terminal).
  *
- *  The parked entry padi's boot reconcile produced under this id IS the
- *  idempotency token: consume it (`discardLocalParked`) as the terminal flips to
- *  a fresh active PTY. Two cases have no parked token yet still restore exactly
- *  once: (a) a session set AFTER boot (the e2e `test__set`, no parking ran) —
- *  restore directly; (b) a repeat restore whose terminal is already live —
- *  skip. */
+ *  The id is the SAVED one, not a fresh mint: a kaval recycle is a new shell for the
+ *  same terminal, and renaming it here is what used to lose every id-keyed relation
+ *  across a recycle (work membership, an agent's cached id, per-terminal client
+ *  chrome).
+ *
+ *  That makes the saved id a REGISTRY KEY and a kaval PTY id, so it must be a
+ *  `TerminalId` — and it is, BY TYPE: `SavedTerminalIdSchema.id` is
+ *  `TerminalIdSchema`, checked at the one door a saved blob comes through
+ *  (`session.test__set`, `session.import`, the client's import hatch). Nothing is
+ *  re-checked or repaired here, because an id that reached this function already
+ *  decoded as one. (While the field was a bare string, a fixture that named a
+ *  terminal "0" reached kaval as an unrepresentable PTY id AND rode the `roster`
+ *  census, whose encode failure kills the whole mirror kolu-server holds — #2376.)
+ *
+ *  The parked entry padi's boot reconcile (or a recycle) produced under this id is
+ *  flipped IN PLACE by the spawn itself: the active shadow overwrites it on the same
+ *  registry slot, so the id never leaves the census in between — a discard first
+ *  would publish a roster without it, which a reader of the roster takes for a
+ *  terminal that is gone. A failed spawn puts the parked entry back the same way
+ *  (`unwindSpawnShadow`). The idempotency is the arm the id is in: parked flips,
+ *  active (a repeat restore after the flip) returns `false`, absent (a session set
+ *  AFTER boot — the e2e `test__set`, where no parking ran) spawns. */
 function respawnActive(
   t: SavedTerminal,
   parentId: string | undefined,
   resume: boolean,
-): string | null {
-  const existing = getTerminal(t.id);
-  if (existing?.meta.state === "parked") {
-    // The parked→active flip — consume the token so a concurrent/repeat restore
-    // finds it gone and skips this record (no duplicate terminal).
-    discardLocalParked(t.id);
-  } else if (getActiveTerminal(t.id)) {
-    // Already restored to a live PTY (a repeat restore after the flip) — skip.
-    return null;
-  }
+): boolean {
+  if (getActiveTerminal(t.id)) return false;
   // `restoreSpawn` — the ONE constructor that may seed the server-derived authored
   // facts, through its distinct `restoreOnly` arm (an ordinary `createTerminal` can't
   // spell them). Base chrome rides `initial`; the three restore-only facts ride
   // `restoreOnly`.
   // Every field of both seed shapes is a `Schema.optionalKey`, which accepts an
   // ABSENT key and REJECTS a present `undefined` one (#17) — so an absent saved
-  // value is OMITTED here, never spelled as `undefined`. Same conditional-spread
-  // idiom `settleRestoreRespawns` uses for `parentId` below; the absence stays
+  // value is OMITTED here, never spelled as `undefined`; the absence stays
   // unspellable at the source rather than relying on a downstream truthiness read.
-  const info = restoreSpawn(
+  restoreSpawn(
+    t.id,
     t.cwd,
     parentId,
     {
@@ -107,19 +128,16 @@ function respawnActive(
       ...(t.intent === undefined ? {} : { intent: t.intent }),
     },
     {
-      // Carry the saved agent-resume facts ONLY when actually resuming, so the closing
+      // Carry the saved agent-resume target ONLY when actually resuming, so the closing
       // `saveSession(snapshotSession())` re-persists the EXACT target, not `none` (the
-      // fold's `updateMemory` re-derives both live once the resumed agent is re-observed;
+      // fold's `updateMemory` re-derives it live once the resumed agent is re-observed;
       // until then the saved value stands — a resume that never lands, or a second unclean
       // death right after restore, still finds the target on disk). An OPTED-OUT terminal
       // (`resume` false) spawns a genuine bare shell: it has no agent to re-observe, so the
-      // fold would NEVER clear a seeded `exact` (its `restoreTargetOf` is already `none`, so
+      // fold would NEVER clear a seeded `exact` (its stored target is already `none`, so
       // `updateMemory` never fires to overwrite the seed) — the exact target would persist
       // and a later WAKE would resume the very agent the user declined. So drop both,
       // leaving the bare shell's target at `none`.
-      ...(resume && t.lastAgentCommand !== undefined
-        ? { lastAgentCommand: t.lastAgentCommand }
-        : {}),
       ...(resume && t.restoreTarget !== undefined
         ? { restoreTarget: t.restoreTarget }
         : {}),
@@ -141,17 +159,18 @@ function respawnActive(
       ...(resume && t.promptedAt !== null ? { promptedAt: t.promptedAt } : {}),
     },
   );
-  // Auto-launch the resume form of the previously captured agent command, if the
-  // user didn't opt out. `resumeFormFor` switches on the fold-derived
+  // Auto-launch the resume form of the previously detected agent, if the user
+  // didn't opt out. `resumeFormFor` renders the line from the fold-derived
   // `restoreTarget` (the SAME composition the wake path feeds a fresh spawn, so
-  // restore and wake can't drift): `exact` re-targets the exact conversation,
-  // `legacyMostRecent` the most-recent fallback, `none`/absent a bare shell. The
-  // proxy handle queues the write until the PTY spawn resolves.
+  // restore and wake can't drift): `exact` re-targets the exact conversation from
+  // its OS-derived identity plus the live process's allowlisted flags;
+  // `none`/absent is a bare shell. The proxy handle queues the write until the PTY
+  // spawn resolves.
   if (resume) {
     const resumeForm = resumeFormFor(t.restoreTarget);
-    if (resumeForm) getActiveTerminal(info.id)?.handle.write(`${resumeForm}\r`);
+    if (resumeForm) getActiveTerminal(t.id)?.handle.write(`${resumeForm}\r`);
   }
-  return info.id;
+  return true;
 }
 
 /** Restore the persisted session HOST-SIDE — the ONE restore writer (the client
@@ -161,29 +180,31 @@ function respawnActive(
  *  the live snapshot. Mirrors the client loop's essential structure MINUS the
  *  client-only canvas/active-tile protocol (a server has no viewport to center).
  *
- *  IDEMPOTENT: an ACTIVE record restores by CONSUMING the parked registry entry
- *  padi's boot reconcile produced (`respawnActive`), so a concurrent/repeat
- *  `session.restore` finds the token gone and no-ops rather than duplicating.
+ *  IDEMPOTENT: an ACTIVE record restores by flipping the parked registry entry
+ *  padi's boot reconcile produced to active in place (`respawnActive`), so a
+ *  concurrent/repeat `session.restore` finds it live and no-ops rather than
+ *  duplicating.
  *
  *  Resume intent is host-owned: the host computes the resumable set from each
  *  record's `restoreTarget` ({@link resumableTerminalIds}); the client may only
  *  subtract via `optOutIds`. `resumeAgents: false` resumes none; `true` (default)
  *  resumes every host-resumable id not listed in `optOutIds`.
  *
- *  ANSWERS with the active-terminal marker as of the end of the restore — the
- *  saved marker mapped through `oldToNew`, read back from its ONE writer rather
- *  than re-derived. The client seeds its active tile from THIS answer. It used to
- *  read the `session` cell instead, and that is a race the client cannot win: the
- *  terminals are published as they spawn, while the cell's snapshot only publishes
- *  after `saveSession` has been through padi's Conf (a synchronous DISK write). On
- *  a loaded box the disk write outlasts the client's per-terminal metadata
- *  round-trips, so the client saw the full restored set while still holding the
- *  blob it CONSUMED — pre-restore ids, none of them live — and silently seeded the
- *  FIRST tile instead. Riding the call means the answer cannot arrive after the
- *  terminals it describes. */
+ *  ANSWERS with the active-terminal marker as of the end of the restore, read back
+ *  from its ONE writer rather than re-derived. The client seeds its active tile from
+ *  THIS answer. It used to read the `session` cell instead, and that is a race the
+ *  client cannot win: the terminals are published as they spawn, while the cell's
+ *  snapshot only publishes after `saveSession` has been through padi's Conf (a
+ *  synchronous DISK write). On a loaded box the disk write outlasts the client's
+ *  per-terminal metadata round-trips, so the client saw the full restored set while
+ *  still holding the blob it CONSUMED — whose terminals were not live yet — and
+ *  silently seeded the FIRST tile instead. Riding the call means the answer cannot
+ *  arrive after the terminals it describes. */
 export async function restoreSession(
   input: { resumeAgents?: boolean; optOutIds?: readonly string[] } = {},
 ): Promise<{ activeTerminalId: string | null }> {
+  // This restore settles the session; one kolu owed itself is no longer owed.
+  forgetOwedRestore();
   const saved = getSavedSession();
   if (!saved) return { activeTerminalId: getActiveTerminalId() };
   const resumeAgents = input.resumeAgents ?? true;
@@ -191,20 +212,22 @@ export async function restoreSession(
   const hostResumable = new Set(resumableTerminalIds(saved.terminals));
   const optedIn = (id: string) =>
     resumeAgents && hostResumable.has(id) && !optOut.has(id);
-  // Old id → new id: a restored active terminal gets a NEW id, so a sub-terminal
-  // re-parents onto the fresh id; a sleeping one keeps its stable id.
-  const oldToNew = new Map<string, string>();
-  // The fresh actives this restore spawned, paired with the saved record each stands
-  // for AND that spawn's own `ready` settle. `respawnActive` consumes the parked
-  // idempotency token BEFORE the async spawn confirms, so a spawn that FAILS mid-restore
-  // (a kaval death 100 ms after the user clicks Restore) unwinds to `finalizeRemoval` —
-  // and the next autosave would then DELETE that terminal from the saved session
-  // outright (CONF-6). We pair each respawn with its saved record + its `ready` promise
-  // so a GENUINE spawn failure (ready REJECTED) can be RE-PARKED the instant it settles
-  // (`settleRestoreRespawns`), which re-suppresses the autosave before any removal is
-  // journaled — no process-wide freeze is held across the spawn window.
+  // The ids this restore has put back in the registry — live or dormant. Every
+  // restored terminal keeps the id it was saved under (actives re-spawn under it,
+  // sleepers are seeded under it), so this is a membership question, not a
+  // translation: a sub-terminal re-parents onto its saved `parentId`, and a sub
+  // whose parent is NOT in here had no parent in the session at all.
+  const restored = new Set<string>();
+  // The actives this restore re-spawned, paired with the saved record each stands
+  // for AND that spawn's own `ready` settle. A spawn that FAILS mid-restore (a kaval
+  // death 100 ms after the user clicks Restore) puts back the parked entry it flipped
+  // — or, for an id that had none (a session set after boot), unwinds to
+  // `finalizeRemoval`, and the next autosave would then DELETE that terminal from the
+  // saved session outright (CONF-6). We pair each respawn with its saved record + its
+  // `ready` promise so a GENUINE spawn failure (ready REJECTED) is parked the instant
+  // it settles (`settleRestoreRespawns`), which re-suppresses the autosave before any
+  // removal is journaled — no process-wide freeze is held across the spawn window.
   const activeRespawns: {
-    newId: string;
     record: SavedActiveTerminal;
     ready: Promise<void> | undefined;
   }[] = [];
@@ -217,47 +240,42 @@ export async function restoreSession(
     (t): t is SavedTerminal & { parentId: string } => t.parentId !== undefined,
   );
 
-  // Restore ONE saved record into the live registry, threading `oldToNew`. A
-  // SLEEPING record restores DORMANT — seed it (no PTY spawn, no resume; Wake does
-  // that later), keeping its saved id (idempotent seed) so its canvas layout and
-  // the active marker map 1:1. When `parentId` is given the sleeper is a SLEPT
-  // SUB-TERMINAL (#1651): honor the saved state and re-parent onto the FRESH parent
-  // id (NOT a fresh active split), respecting F3 (a sub hangs off a LIVE parent —
-  // the restored parent). A slept family arrives whole: sleep freezes a parent and
-  // its splits together, so a saved sub under a saved sleeping parent is the
-  // ordinary case and is seeded dormant under it, ready to wake as one family. An
-  // ACTIVE record re-spawns a fresh PTY (opt-in agent-resume) and maps old→new; a
-  // skipped repeat (`respawnActive` → null) adds no mapping.
+  // Restore ONE saved record into the live registry, recording its id in
+  // `restored`. A SLEEPING record restores DORMANT — seed it (no PTY spawn, no
+  // resume; Wake does that later), keeping its saved id (idempotent seed) so its
+  // canvas layout and the active marker map 1:1. When `parentId` is given the
+  // sleeper is a SLEPT SUB-TERMINAL (#1651): honor the saved state and re-parent
+  // under it (NOT a fresh active split), respecting F3 (a sub hangs off a LIVE
+  // parent — the restored parent). A slept family arrives whole: sleep freezes a
+  // parent and its splits together, so a saved sub under a saved sleeping parent is
+  // the ordinary case and is seeded dormant under it, ready to wake as one family.
+  // An ACTIVE record re-spawns a PTY under its own id (opt-in agent-resume).
   const restoreRecord = (t: SavedTerminal, parentId?: string): void => {
     if (t.state === "sleeping") {
       seedSleepingTerminal(parentId !== undefined ? { ...t, parentId } : t);
-      oldToNew.set(t.id, t.id);
+      restored.add(t.id);
       return;
     }
-    const newId = respawnActive(t, parentId, optedIn(t.id));
-    if (newId === null) {
-      // `respawnActive` returns null ONLY for the already-live skip: this id already
-      // stands for a live PTY (a repeat/concurrent restore, OR a PRIOR restore that
-      // spawned THIS record live while a sibling failed — the mixed-outcome retry).
-      // Map it to ITSELF so its still-parked children re-parent onto the LIVE terminal
-      // instead of being dropped. Without the mapping a sub whose parent is already
-      // live gets `oldToNew.get(parent) === undefined` and is skipped — but its parked
-      // token would then linger FOREVER, pinning `hasParkedTerminals()` and suppressing
-      // every later autosave (F2, the retry half of mixed parent/child settlement).
-      // Nothing was spawned, so this record does NOT join `activeRespawns` (no `ready`
-      // to await, no re-park on failure).
-      oldToNew.set(t.id, t.id);
-      return;
-    }
-    oldToNew.set(t.id, newId);
+    const spawned = respawnActive(t, parentId, optedIn(t.id));
+    // Either way this id now names a terminal in the registry, so it counts as
+    // restored — a `false` is the already-live skip (a repeat/concurrent restore,
+    // OR a PRIOR restore that spawned THIS record live while a sibling failed — the
+    // mixed-outcome retry), whose children must still re-parent onto the LIVE
+    // terminal instead of being dropped. Drop it from `restored` and a sub whose
+    // parent is already live is counted unrestored — its parked entry would then
+    // linger FOREVER, pinning `hasParkedTerminals()` and suppressing every later
+    // autosave (F2, the retry half of mixed parent/child settlement).
+    restored.add(t.id);
+    // Nothing was spawned on the skip, so that record does NOT join
+    // `activeRespawns` (no `ready` to await, no re-park on failure).
+    if (!spawned) return;
     // `t` is the active arm here (the sleeping branch returned above). Capture the
     // fresh proxy's `ready` promise NOW, while the entry is still the live shadow —
     // its SETTLE (fulfilled vs rejected) is the authoritative "did the spawn succeed",
     // read below without depending on later registry presence.
     activeRespawns.push({
-      newId,
       record: t,
-      ready: getActiveTerminal(newId)?.handle.ready,
+      ready: getActiveTerminal(t.id)?.handle.ready,
     });
   };
 
@@ -283,23 +301,25 @@ export async function restoreSession(
       // parent id) cannot hang off a live parent (F3). Do NOT silently drop it:
       // keep the record (and its resume token) and fail loudly after the rest
       // of the restore lands.
-      const parentId = oldToNew.get(t.parentId);
-      if (parentId === undefined) {
-        // Corrupt / missing parent — keep the record on disk (with its resume
-        // token) and fail loudly after the rest of the restore lands.
+      if (!restored.has(t.parentId)) {
         unrestored.push(t);
         continue;
       }
-      restoreRecord(t, parentId);
+      restoreRecord(t, t.parentId);
     }
-
-    // Preserve the active marker across the restart (RISK Q1 host-side): map the
-    // saved active id through `oldToNew` so it names the RESTORED terminal (a fresh
-    // id for an active, the stable id for a sleeper).
-    const savedActive = saved.activeTerminalId ?? null;
-    restoreActiveTerminalId(
-      savedActive === null ? null : (oldToNew.get(savedActive) ?? savedActive),
+    // The walk restored every top-level record before any split, a flipped
+    // parked entry kept the slot the recycle's park gave it, and each sleeper
+    // was seeded at the tail. Put the restored terminals back in SAVED order
+    // inside the slots they hold — a split beside its parent, a ☾ tile between
+    // two actives (the client's row order).
+    arrangeTerminals(
+      saved.terminals.map((t) => t.id).filter((id) => restored.has(id)),
     );
+
+    // Preserve the active marker across the restart (RISK Q1 host-side): the saved
+    // id IS the restored terminal's id — actives re-spawn under it and sleepers are
+    // seeded under it — so the marker rides through untranslated.
+    restoreActiveTerminalId(saved.activeTerminalId ?? null);
     // Persist the now-live snapshot IMMEDIATELY — the optimistic restored actives, the
     // synchronous write the common-case (kaval alive) restore and the tests both rely
     // on. This snapshot NAMES every restored terminal, so even if a spawn later fails
@@ -311,7 +331,7 @@ export async function restoreSession(
       for (const t of unrestored) {
         if (t.state === "active") {
           // Re-park so the restore card can offer them again; seed is idempotent
-          // when the parked token was never consumed.
+          // when the parked entry is still there.
           seedParkedTerminal(t);
         }
       }
@@ -337,11 +357,7 @@ export async function restoreSession(
   await settleRestoreRespawns(
     activeRespawns.map((a) => ({
       ready: a.ready,
-      newId: a.newId,
       record: a.record,
-      parentIdMapped: a.record.parentId
-        ? oldToNew.get(a.record.parentId)
-        : undefined,
     })),
     // Missing-parent records must ride every settle write — otherwise a
     // sibling spawn's `persistSettledRestoreSnapshot(live+reparked)` drops
@@ -363,6 +379,78 @@ export async function restoreSession(
   return { activeTerminalId: getActiveTerminalId() };
 }
 
+/** Drop the owed restore of {@link restoreAfterOwnRestart}, if any. */
+function forgetOwedRestore(): void {
+  stopWaitingForNewTerminalLayer(owedRestore);
+}
+
+/** RESTORE THE SAVED SESSION BECAUSE KOLU ENDED IT — the restore a person would
+ *  press on the card, pressed by kolu, for the one case where kolu is why every
+ *  program ended: it replaced the kaval the terminals were in (the Restart kaval
+ *  button, the supervision repair, a boot that replaced a running kaval).
+ *
+ *  PARK first, always, so the ids never leave the census. Then RESTORE — in
+ *  the SAME tick when what a new terminal gets here is already known
+ *  ({@link newTerminalLayerSettled}; always, on a padi built without the
+ *  agent package): no reader is shown an all-parked canvas, and a spawn that
+ *  fails falls back to its own parked row in place. When it is NOT known — a
+ *  boot, or a repair of a padi nobody has bound yet, runs before kolu-server
+ *  has pushed the Agents setting, or while the setting's set is still on its
+ *  way to this host — the restore is OWED and runs once, the moment it is: a
+ *  terminal spawned now would get no agents while its agent's resume command
+ *  is typed into it. Until then the parked rows are the card's; a delivery
+ *  that fails leaves them there, and so does a kolu-server that never
+ *  connects.
+ *
+ *  The restore is the card's untouched one — every resumable agent resumes,
+ *  sleepers come back dormant — and it settles in the background. It never
+ *  throws into its caller (a recycle that already succeeded must not be
+ *  reported as failed): a rejection, and every record the settle left parked,
+ *  is logged at `error` with the ids, and the browser offers those for
+ *  Restore. A second call duplicates nothing: a live id is skipped by the
+ *  restore and never re-parked by the park, and there is one owed restore at
+ *  most. A restore, import or forfeit the user asks for settles the session
+ *  itself, so it drops the owed one ({@link forgetOwedRestore}). */
+export function restoreAfterOwnRestart(): void {
+  parkSavedSession();
+  if (newTerminalLayerSettled()) {
+    restoreInBackground();
+    return;
+  }
+  log.info(
+    { ids: parkedTerminalIds() },
+    "restore after kolu's own restart waits until this host knows what a new terminal gets (the Agents setting, and its set landed)",
+  );
+  whenNewTerminalLayerSettles(owedRestore);
+}
+
+/** The owed restore — one function, so registering it again adds nothing. */
+function owedRestore(): void {
+  log.info(
+    {},
+    "restore after kolu's own restart: this host now knows what a new terminal gets",
+  );
+  restoreInBackground();
+}
+
+function restoreInBackground(): void {
+  void restoreSession().then(
+    () => {
+      const left = parkedTerminalIds();
+      if (left.length > 0)
+        log.error(
+          { ids: left },
+          "restore after kolu's own restart left terminals parked — they are still saved and the browser offers them again",
+        );
+    },
+    (err: unknown) =>
+      log.error(
+        { err, ids: parkedTerminalIds() },
+        "restore after kolu's own restart failed — the session is still saved and the browser offers it again",
+      ),
+  );
+}
+
 /** Settle the fresh restore respawns INDEPENDENTLY — the ONE place the mixed
  *  parent/child settlement (F2), the kill-vs-infra discriminant (F3), and the F5
  *  unbounded-freeze fix live. Runs with NO process-wide autosave freeze held: each
@@ -370,20 +458,25 @@ export async function restoreSession(
  *  the whole batch — so a sibling spawn that NEVER settles neither delays that
  *  compensation nor pins persistence.
  *
- *  A REJECTED settle re-parks under its FRESH id (with the mapped parent) so the restore
- *  card re-offers it — the durable optimistic snapshot named it by that id, so the parked
- *  token stays consumable on a retry (a mismatched id would orphan the park forever and
- *  pin `hasParkedTerminals()`, suppressing every later autosave — CONF-6 / F1). We EXCLUDE
+ *  A REJECTED settle leaves the record PARKED AS SAVED (its own id, its own parent) so
+ *  the restore card re-offers it — the durable optimistic snapshot named it by that id,
+ *  so the parked entry stays restorable on a retry (a mismatched id would orphan the
+ *  park forever and pin `hasParkedTerminals()`, suppressing every later autosave —
+ *  CONF-6 / F1). A respawn that flipped a parked entry already has it back: the failed
+ *  spawn's unwind re-registered it before `ready` rejected, so the seed here is a no-op
+ *  for it. The seed's job is the id that had NO parked entry (a session set after boot),
+ *  whose unwind removed it. We EXCLUDE
  *  the typed {@link TerminalSpawnRacedError}: a pre-ready KILL/SLEEP by a second client is
  *  an explicit newer intent, NOT infrastructure failure — re-offering it would manufacture
  *  restore-pending state for a terminal the user just killed (F3). A spawn that SUCCEEDED
  *  but was killed/slept AFTER `ready` resolved leaves the settle FULFILLED, already honored.
  *
- *  The re-park is what keeps `finalizeRemoval` from journaling a shrunken session WITHOUT a
- *  held freeze: seeding the parked entry flips `isRestorePending()` true, and that seed runs
- *  on the rejection microtask — always draining before the 500 ms macrotask autosave the
- *  removal armed — so the fire decides `suppressed-parked` and never persists the shrink.
- *  The eager {@link persistSettledRestoreSnapshot} RETAINS the re-parked record (which
+ *  For that unparked id, the re-park is what keeps `finalizeRemoval` from journaling a
+ *  shrunken session WITHOUT a held freeze: seeding the parked entry flips
+ *  `isRestorePending()` true, and that seed runs on the rejection microtask — always
+ *  draining before the 500 ms macrotask autosave the removal armed — so the fire decides
+ *  `suppressed-parked` and never persists the shrink. The eager
+ *  {@link persistSettledRestoreSnapshot} RETAINS every parked failure (which
  *  `snapshotSession` skips) alongside every live sibling's freshest metadata.
  *
  *  {@link promoteOrphanedRestoreChildren} lifts children orphaned by a failed/parked parent
@@ -395,9 +488,7 @@ export async function restoreSession(
 export async function settleRestoreRespawns(
   respawns: {
     ready: Promise<void> | undefined;
-    newId: string;
     record: SavedActiveTerminal;
-    parentIdMapped: string | undefined;
   }[],
   /** Records that must survive every settle write (e.g. missing-parent
    *  unrestored actives re-parked in the optimistic pass). Merged with
@@ -416,20 +507,14 @@ export async function settleRestoreRespawns(
           // removal may have orphaned a live child, so fall through to reconcile below
           // rather than returning early.
         } else {
-          // OMIT `parentId` for a top-level record rather than spelling
-          // `undefined`: it is a `Schema.optionalKey` field, which accepts an
-          // ABSENT key and REJECTS a present `undefined` one (#17). Spelling it
-          // would make `seedParkedTerminal`'s tolerant decode DROP the record —
-          // silently losing the very re-park this path exists to perform.
-          const record: SavedActiveTerminal = {
-            ...r.record,
-            id: r.newId,
-            ...(r.parentIdMapped === undefined
-              ? {}
-              : { parentId: r.parentIdMapped }),
-          };
-          seedParkedTerminal(record); // idempotent — a repeat settle no-ops
-          reparked.push(record);
+          // The record rides back to the restore card exactly as it was saved —
+          // the re-spawn kept its id and replayed its saved parent edge, so there
+          // is nothing to re-address. (Its `parentId` is a `Schema.optionalKey`
+          // field, ABSENT on a top-level record rather than `undefined`, which is
+          // what `seedParkedTerminal`'s tolerant decode requires — #17.) A no-op
+          // when the unwind already put the flipped parked entry back.
+          seedParkedTerminal(r.record);
+          reparked.push(r.record);
         }
       }
       // Reconcile orphans across ALL respawns the INSTANT this one settles — NOT gated
@@ -455,16 +540,17 @@ export async function settleRestoreRespawns(
  *  is left alone. */
 export function promoteOrphanedRestoreChildren(
   respawns: {
-    newId: string;
-    parentIdMapped: string | undefined;
+    record: SavedActiveTerminal;
   }[],
 ): void {
   for (const r of respawns) {
-    if (!getActiveTerminal(r.newId as TerminalId)) continue; // failed / re-parked
-    if (r.parentIdMapped === undefined) continue; // already top-level
-    const parent = getTerminal(r.parentIdMapped as TerminalId);
+    const id = r.record.id as TerminalId;
+    if (!getActiveTerminal(id)) continue; // failed / re-parked
+    const parentId = r.record.parentId;
+    if (parentId === undefined) continue; // already top-level
+    const parent = getTerminal(parentId as TerminalId);
     if (!parent || parent.meta.state === "parked") {
-      setTerminalParent(r.newId as TerminalId, null);
+      setTerminalParent(id, null);
     }
   }
 }
@@ -507,9 +593,19 @@ export function persistSettledRestoreSnapshot(
     seen.add(t.id);
     extras.push(t);
   }
-  saveSession({
-    ...live,
+  // THE SAME NO-SHRINK RECEPTACLE THE RESTART CAPTURE USES, not a raw
+  // `saveSession`. A settle can land AFTER a `Restart kaval` began: the client's
+  // earlier restore was still awaiting its spawns when the restart captured the
+  // session and its drain emptied the registry, and this handler then ran with
+  // nothing live and nothing re-parked. `saveSession` treats an empty set as
+  // "clear" (empty→null), which would erase the capture the reattach is about to
+  // read — `parkSavedSession` would see no session, and the restart would leave
+  // the canvas empty with nothing to restore. The receptacle preserves an
+  // existing session on an empty snapshot and merges the on-disk records when a
+  // restore is pending, so a settle can only ever retain, never clear.
+  setSavedSessionFromSnapshot({
     terminals: [...live.terminals, ...extras],
+    activeTerminalId: live.activeTerminalId,
   });
 }
 
@@ -519,8 +615,8 @@ export function persistSettledRestoreSnapshot(
  *  user-intended step: the parked entries and the blob they stand for are the same
  *  restore offer, so forfeiting means dropping both atomically. Distinct from
  *  `lifecycle.create` (which no longer forfeits — creating a terminal leaves the
- *  restore offered) and from `restoreSession` (which CONSUMES the parked entries via
- *  the parked→active flip and re-persists the live session). A no-op-safe idempotent
+ *  restore offered) and from `restoreSession` (which flips the parked entries to
+ *  active in place and re-persists the live session). A no-op-safe idempotent
  *  call: with no parked entries and no saved session it clears nothing.
  *
  *  SNAPSHOTS FIRST, and refuses to proceed if that snapshot fails. Forfeit is the
@@ -543,14 +639,17 @@ export function forfeitSession(stateRoot: string): void {
       "refusing to forfeit the session: the state backup snapshot failed, so this discard would not be recoverable",
     );
   }
+  forgetOwedRestore();
   discardAllLocalParked();
   clearSavedSession();
 }
 
 /** Import a session blob and restore it host-side — the diagnostic "Import
  *  session" flow moved off the client. Backfills the imported blob to the
- *  current schema (idempotent on an already-current record), persists it as the
- *  saved session, then runs the restore path with the same resume intent.
+ *  current schema (idempotent on an already-current record), strips resume
+ *  FLAGS (a foreign file's argv was never observed by this host; the identity
+ *  and conversation are kept), persists it as the saved session, then runs the
+ *  restore path with the same resume intent.
  *  Answers nothing: neither of its two callers (`session.import`,
  *  `backups.restore`) seeds a view from the call — both restore a blob the user
  *  just chose — so an active-marker here would be shape for its own sake, which
@@ -563,7 +662,23 @@ export async function importSession(input: {
   optOutIds?: readonly string[];
 }): Promise<void> {
   const backfilled = decodeSavedSession(backfillSavedSession(input.session));
-  setSavedSession(backfilled);
+  // The import is a WHOLESALE REPLACEMENT, so a parked row whose id the imported
+  // blob does not name is an orphan nothing will ever restore — it would pin
+  // `hasParkedTerminals()`, and with it the autosave at `suppressed-parked`.
+  // Discard those, then install — the order `forfeitSession` uses.
+  //
+  // A parked row the blob DOES name keeps its slot, so its id never leaves the
+  // census: an id ACTIVE in the blob flips to active in place through the restore
+  // below (`respawnActive`), and an id SLEEPING in the blob has its parked entry
+  // replaced in place by the dormant seed (`seedSleepingTerminal` overwrites a
+  // parked entry, and nothing else).
+  const named = new Set<string>(backfilled.terminals.map((t) => t.id));
+  for (const id of parkedTerminalIds())
+    if (!named.has(id)) discardLocalParked(id);
+  // A foreign blob's flags are not facts this host observed. Keep the identity
+  // (the conversation still resumes), discard the argv — identity-only, exactly
+  // what the 1.3.0 ladder does to an old target.
+  setSavedSession(stripImportedTargetArgv(backfilled));
   await restoreSession({
     resumeAgents: input.resumeAgents,
     optOutIds: input.optOutIds,

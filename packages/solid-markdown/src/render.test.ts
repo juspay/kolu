@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { renderMarkdownToRawHtml } from "./render";
+import { mermaidSources } from "./render";
+import { sanitizeHtml } from "./sanitize";
+// The package's own function, with every text it is given here also held to
+// the unit property when this file's tests are over (`units.testlib.ts`).
+import { renderMarkdownToRawHtml } from "./units.testlib";
 import { hasOwnScheme, safeHref } from "./url-policy";
 
 const html = (md: string, inline = false) =>
@@ -407,5 +411,177 @@ describe("wikilinks", () => {
     // stays literal there, so a chat message can't mint a file-opening anchor.
     const out = renderMarkdownToRawHtml("[[Note]]", { rawHtml: false });
     expect(out).not.toContain("data-md-wikilink");
+  });
+});
+
+describe("mermaidSources — only finished blocks are diagrams", () => {
+  const FLOW = "flowchart TD\n  A --> B";
+
+  it("lists a block only once its whole closing fence has arrived, for every prefix of a streamed text", () => {
+    const text = `Steps:\n\n- one\n- two\n\n\`\`\`mermaid\n${FLOW}\n\`\`\`\n\nafter the diagram\n`;
+    const closed = text.indexOf("```\n\nafter") + 3;
+    for (let end = 0; end <= text.length; end++) {
+      const sources = mermaidSources(text.slice(0, end));
+      expect(sources, `prefix of length ${end}`).toEqual(
+        end >= closed ? [FLOW] : [],
+      );
+    }
+  });
+
+  it("finds finished blocks at top level, in a list item and in a quote, with backtick and tilde fences", () => {
+    const md = [
+      "```mermaid\ngraph LR\n  top --> level\n```",
+      "- item\n\n  ~~~mermaid\n  graph LR\n    in --> list\n  ~~~",
+      "> ```mermaid\n> graph LR\n>   in --> quote\n> ```",
+    ].join("\n\n");
+    expect(mermaidSources(md)).toEqual([
+      "graph LR\n  top --> level",
+      "graph LR\n  in --> list",
+      "graph LR\n  in --> quote",
+    ]);
+  });
+
+  it("skips other languages, indented code, and empty mermaid blocks", () => {
+    const md = `\`\`\`ts\nconst mermaid = 1;\n\`\`\`\n\n    mermaid\n    graph LR\n\n\`\`\`mermaidish\n${FLOW}\n\`\`\`\n\n\`\`\`mermaid\n\`\`\`\n\n\`\`\`mermaid\n   \n\t\n\`\`\``;
+    expect(mermaidSources(md)).toEqual([]);
+  });
+
+  it("does not treat a shorter fence as the closer of a longer opener", () => {
+    expect(mermaidSources(`\`\`\`\`mermaid\n${FLOW}\n\`\`\``)).toEqual([]);
+    expect(
+      mermaidSources(`\`\`\`\`mermaid\n${FLOW}\n\`\`\`\n\`\`\`\``),
+    ).toEqual([`${FLOW}\n\`\`\``]);
+  });
+
+  it("matches the text the sanitizer reads from each block, in both scopes, for CRLF text", () => {
+    const md =
+      "---\ntitle: x\n---\r\n\r\nIntro\r\n\r\n```mermaid\r\nflowchart TD\r\n  A --> B\r\n```\r\n\r\n- item\r\n\r\n  ```mermaid\r\n  sequenceDiagram\r\n    A->>B: hi\r\n  ```\r\n";
+    const sources = mermaidSources(md);
+    expect(sources).toHaveLength(2);
+    for (const scope of [
+      { breaks: false, rawHtml: true, frontMatter: true, richHtml: true },
+      { breaks: true, rawHtml: false, frontMatter: false, richHtml: false },
+    ]) {
+      const root = document.createElement("div");
+      root.innerHTML = sanitizeHtml(renderMarkdownToRawHtml(md, scope), {
+        links: true,
+        richHtml: scope.richHtml,
+      });
+      const texts = Array.from(
+        root.querySelectorAll('code[data-lang="mermaid"]'),
+        (code) => code.textContent,
+      );
+      expect(texts).toEqual(sources);
+    }
+  });
+});
+
+describe("a pass that only reads a text's structure — it changes no drawing", () => {
+  /** The block options each `<Markdown variant>` renders with: two parsers. */
+  const preview = { breaks: false, rawHtml: true, frontMatter: true } as const;
+  const compact = { breaks: true, rawHtml: false, frontMatter: false } as const;
+  /** The number each footnote reference shows, in reading order. */
+  const references = (out: string): string[] =>
+    [...out.matchAll(/aria-describedby="footnote-label">(\d+)</g)].map(
+      (match) => match[1] ?? "",
+    );
+  /** Two cited notes and a finished diagram block. */
+  const cited =
+    "One.[^a] Two.[^b]\n\n```mermaid\ngraph LR\n```\n\n[^a]: First.\n[^b]: Second.";
+
+  for (const [variant, opts] of [
+    ["the document preview", preview],
+    ["a compact slot", compact],
+  ] as const) {
+    it(`numbers footnotes the same before and after the diagram blocks are listed, in ${variant}`, () => {
+      const before = renderMarkdownToRawHtml(cited, opts);
+      expect(mermaidSources(cited)).toEqual(["graph LR"]);
+      const after = renderMarkdownToRawHtml(cited, opts);
+      expect(references(after)).toEqual(["1", "2"]);
+      expect(after).toBe(before);
+    });
+
+    it(`numbers footnotes from 1 however often the diagram blocks were listed, in ${variant}`, () => {
+      for (let pass = 0; pass < 3; pass++) mermaidSources(cited);
+      expect(references(renderMarkdownToRawHtml(cited, opts))).toEqual([
+        "1",
+        "2",
+      ]);
+    });
+  }
+
+  it("leaves a file preview's footnotes alone while a chat reply streams a table", () => {
+    const file = "see[^1]\n\n[^1]: note";
+    const first = renderMarkdownToRawHtml(file, preview);
+    expect(references(first)).toEqual(["1"]);
+    // A reply still arriving, ending in a table row: the row is held back,
+    // which is decided by reading the text's blocks.
+    renderMarkdownToRawHtml(`${file}\n\n| a | b |`, {
+      ...compact,
+      streaming: true,
+    });
+    expect(renderMarkdownToRawHtml(file, preview)).toBe(first);
+  });
+});
+
+describe("renderMarkdownToRawHtml — a table still arriving", () => {
+  /** The prose a chat shows while the text is still streaming in. */
+  const streamed = (markdown: string): HTMLElement => {
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdownToRawHtml(markdown, {
+      breaks: true,
+      rawHtml: false,
+      frontMatter: false,
+      streaming: true,
+    });
+    return root;
+  };
+  /** Every text a stream could have delivered, one character more each. */
+  const prefixes = (text: string): string[] =>
+    Array.from(text, (_, i) => text.slice(0, i + 1));
+  /** The text of every paragraph and heading, where a table's lines show
+   *  before they are one. */
+  const proseText = (root: HTMLElement): string =>
+    Array.from(
+      root.querySelectorAll("p, h1, h2, h3, h4, h5, h6"),
+      (el) => el.textContent,
+    ).join("\n");
+
+  it("never shows a table's pipes as text, and never takes back a row it showed", () => {
+    const reply =
+      "Here is what ran:\n\n| Check | Result |\n| :--- | ---: |\n| lint | pass |\n| test | pass |\n\nAll green.";
+    let rows = 0;
+    for (const text of prefixes(reply)) {
+      const root = streamed(text);
+      expect(proseText(root), JSON.stringify(text)).not.toContain("|");
+      const now = root.querySelectorAll("tr").length;
+      expect(now, JSON.stringify(text)).toBeGreaterThanOrEqual(rows);
+      rows = now;
+    }
+    expect(rows).toBe(3);
+  });
+
+  it("never shows a table without outer pipes as a heading on the way", () => {
+    const reply =
+      "Here is what ran:\n\nCheck | Result\n--- | ---\nlint | pass\n\nAll green.";
+    for (const text of prefixes(reply)) {
+      const root = streamed(text);
+      expect(
+        root.querySelector("h1, h2, h3, h4, h5, h6"),
+        JSON.stringify(text),
+      ).toBeNull();
+      expect(proseText(root), JSON.stringify(text)).not.toContain("-");
+    }
+  });
+
+  it("shows every line once the text has stopped arriving", () => {
+    const text = "Pipe it:\n\n| Check | Result |";
+    expect(proseText(streamed(text))).not.toContain("Check");
+    expect(html(text)).toContain("| Check | Result |");
+  });
+
+  it("leaves a pipe line inside a code block alone", () => {
+    const root = streamed("```\n| a | b |");
+    expect(root.querySelector("pre")?.textContent).toBe("| a | b |");
   });
 });

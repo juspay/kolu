@@ -4,6 +4,9 @@ Feature: Terminal
   Background:
     Given the terminal is ready
 
+  # `@shipped-build`: one of the scenarios `ci::e2e-prod` runs on the
+  # production build — it boots, connects and opens a terminal that takes input.
+  @shipped-build
   Scenario: Terminal accepts input
     When I run "echo kolu-test"
     Then the terminal canvas should be visible

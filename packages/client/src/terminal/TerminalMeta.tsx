@@ -23,12 +23,16 @@ import { prUnavailableSource, type TerminalId } from "kolu-common/surface";
 import { type Component, createMemo, Show } from "solid-js";
 import { IntentMarkdownInline } from "../intent/IntentMarkdown";
 import { annotationLine } from "../intent/text";
-import { agentWorkflow } from "../ui/agentDisplay";
+import {
+  agentWorkflow,
+  formatTaskProgress,
+  taskProgressTitle,
+} from "../ui/agentDisplay";
 import { WorktreeIcon } from "../ui/Icons";
 import RepoMonogram from "../ui/RepoMonogram";
 import Tip from "../ui/Tip";
 import { encActiveHost } from "../wire";
-import { ChecksIndicator, PrStateIcon } from "@kolu/solid-dockrow";
+import { PrMarks } from "@kolu/solid-dockrow";
 import { PrUnavailableButton } from "./PrUnavailablePopover";
 import { prTooltip } from "@kolu/solid-dockrow/rowValues";
 import { useStatePip } from "./statePipBind";
@@ -83,8 +87,10 @@ const TerminalMeta: Component<{
             {/* Name row — T1: identity StatePip leads (app-icon position),
              *  then repo name / suffix / worktree / fg / progress. */}
             <div
-              class="col-start-1 row-start-1 flex items-center gap-1.5 min-h-7 text-sm font-medium min-w-0"
-              classList={{ [SLEEPING_RECEDE_CLASS]: pip().sleeping }}
+              class={[
+                "col-start-1 row-start-1 flex items-center gap-1.5 min-h-7 text-sm font-medium min-w-0",
+                { [SLEEPING_RECEDE_CLASS]: pip().sleeping },
+              ]}
               data-sleeping={pip().sleeping ? "" : undefined}
             >
               {/* Always mount the shared pip — binder handles sleeping
@@ -139,12 +145,15 @@ const TerminalMeta: Component<{
              *  (T1: brand mark appears once, on line 1). Sleeps with the name
              *  row so a dormant tile recedes on both chrome lines. */}
             <div
-              class="col-start-1 col-span-2 row-start-2 flex items-center gap-1.5 min-w-0 text-xs"
-              classList={{ [SLEEPING_RECEDE_CLASS]: pip().sleeping }}
+              class={[
+                "col-start-1 col-span-2 row-start-2 flex items-center gap-1.5 min-w-0 text-xs",
+                { [SLEEPING_RECEDE_CLASS]: pip().sleeping },
+              ]}
             >
               <Tip label={v().meta.intent ? "Edit intent" : "Set intent"}>
                 <button
                   type="button"
+                  data-no-drag
                   data-testid="terminal-meta-branch"
                   aria-label={
                     v().meta.intent
@@ -178,10 +187,7 @@ const TerminalMeta: Component<{
                           data-testid="terminal-meta-pr"
                           title={prTooltip(pr())}
                         >
-                          <PrStateIcon state={pr().state} class="w-3 h-3" />
-                          <Show when={pr().checks}>
-                            {(checks) => <ChecksIndicator status={checks()} />}
-                          </Show>
+                          <PrMarks pr={pr()} />
                           <a
                             href={pr().url}
                             target="_blank"
@@ -257,6 +263,7 @@ export const TerminalMetaCompact: Component<{
                   {(pr) => (
                     <a
                       data-testid="terminal-meta-pr-compact"
+                      data-no-drag
                       href={pr().url}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -351,7 +358,7 @@ const AgentTaskProgress: Component<{ completed: number; total: number }> = (
   <div
     data-testid="agent-task-progress"
     class="ml-auto flex items-center gap-1.5 shrink-0 w-24"
-    title={`${props.completed}/${props.total} tasks completed`}
+    title={taskProgressTitle(props)}
   >
     <div class="flex-1 h-1 rounded-full bg-fg/10 overflow-hidden">
       <div
@@ -362,7 +369,7 @@ const AgentTaskProgress: Component<{ completed: number; total: number }> = (
       />
     </div>
     <span class="text-[0.65rem] text-fg-2 tabular-nums">
-      {props.completed}/{props.total}
+      {formatTaskProgress(props)}
     </span>
   </div>
 );

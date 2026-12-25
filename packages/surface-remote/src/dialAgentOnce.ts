@@ -13,9 +13,8 @@
  * protocol policy. Surface Remote reads the source flake baked by the Nix
  * wrapper at its own boundary. Proving the link is the framework's job, not the
  * CLI's: the dial
- * defaults to the reserved `system.live` round-trip (`probeSurfaceLive`) — the
- * same reserved probe the session's periodic watchdog uses — so no CLI
- * nominates its own liveness verb. A CLI overrides `probe` only for a protocol
+ * defaults to the reserved `system.live` round-trip (`probeSurfaceLive`) — a
+ * member every surface answers — so no CLI nominates its own liveness verb. A CLI overrides `probe` only for a protocol
  * assertion that goes beyond liveness (padi-tui's padiSurface contract-version gate).
  *
  * This is the *one-shot* shape: it fires `markConnected()` itself and discards
@@ -33,7 +32,6 @@ import { probeSurfaceLive } from "@kolu/surface/liveness";
 import { readBakedAgentSource } from "./agentDrv";
 import { makeSession, runProbe } from "./session";
 import type { SshKeepalive } from "./keepalive";
-import type { MakeSessionOptions } from "./session";
 import { type AgentClient, sshConnector, type SshProv } from "./sshConnector";
 
 /** A live one-shot agent connection: the surface FACE plus a `dispose` that tears
@@ -88,9 +86,8 @@ export interface DialAgentOnceOptions<S extends SurfaceSpec> {
   fatalPrefix: string;
   /** Roundtrip one cheap RPC on `client` to prove the link before
    *  `markConnected` flips the connect watchdog off. Optional — it DEFAULTS to the
-   *  framework-reserved `system.live` round-trip (`probeSurfaceLive`), the same
-   *  reserved probe the session's periodic watchdog plugs into, so every
-   *  `defineSurface` agent is provable without nominating an app verb. Override
+   *  framework-reserved `system.live` round-trip (`probeSurfaceLive`), which
+   *  every `defineSurface` agent answers, so none needs an app verb. Override
    *  ONLY for a genuine protocol assertion that goes BEYOND liveness — padi-tui
    *  gates the padiSurface contract version, which is a contract check,
    *  not merely "is the link alive". The result is discarded; a rejection fails
@@ -119,22 +116,10 @@ export interface DialAgentOnceOptions<S extends SurfaceSpec> {
    *  no recourse short of dropping a layer and composing `makeSession` by hand.
    *
    *  **It bounds ssh TRANSPORT death — not "how long a lane survives an
-   *  interruption".** It is the loosest of four independent bounds on link
-   *  silence and moves none of the others; they are enumerated once, at
+   *  interruption".** It is one of three independent bounds on link silence
+   *  and moves none of the others; they are enumerated once, at
    *  `SshConnectorOptions.keepalive`. */
   keepalive?: SshKeepalive;
-  /** The heartbeat watchdog for the session this facade makes — forwarded
-   *  verbatim to `MakeSessionOptions.liveness`. Omit for the ≈25s default;
-   *  `false` disables the watchdog entirely.
-   *
-   *  NOT a way to make a connected link survive a longer silence, and it is not
-   *  {@link keepalive}'s other half — see the four bounds at
-   *  `SshConnectorOptions.keepalive`. What it IS good for is its own merits:
-   *  cheapening or quietening the `system.live` round-trip, or turning the
-   *  watchdog off for a consumer that owns liveness itself. It is exposed here
-   *  because the alternative is abandoning `dialAgentOnce` and re-deriving
-   *  `initialConnection: "probing"` and the `host:<host>` label by hand. */
-  liveness?: MakeSessionOptions<AgentClient, SshProv>["liveness"];
   /** Structured diagnostic logger, forwarded to `MakeSessionOptions.log`. Omit
    *  and the session writes its provisioning progress / connection transitions /
    *  forwarded remote stderr to `process.stderr` (what a plain CLI wants). An
@@ -180,9 +165,6 @@ export async function dialAgentOnce<S extends SurfaceSpec>(
     // at "probing" for the architecture check. It advances to "provisioning"
     // before an uncached source evaluation or cold target build/root transaction.
     initialConnection: "probing",
-    // The heartbeat watchdog, passed through on its own merits — NOT as the
-    // other half of `keepalive`; see `DialAgentOnceOptions.liveness`.
-    liveness: opts.liveness,
     log: opts.log,
     // Preserve the pre-S9 `[host:<host> …]` diagnostic prefix byte-for-byte (the tag
     // every session line carried), so an alt-screen consumer's log filtering
@@ -249,9 +231,8 @@ export async function dialAgentOnce<S extends SurfaceSpec>(
     // Roundtrip one cheap RPC and flip the session to `connected`: this disarms
     // the connect watchdog that would otherwise SIGTERM the ssh child mid a
     // long-running command, and proves the link works in both directions before
-    // any real command. Default to the framework-reserved `system.live` probe —
-    // the session's periodic watchdog also plugs into — so a CLI
-    // need not nominate its own liveness verb; only a deliberate protocol
+    // any real command. Default to the framework-reserved `system.live` probe,
+    // so a CLI need not nominate its own liveness verb; only a deliberate protocol
     // assertion (padi-tui's contract-version gate) overrides it.
     // The override and the default are BOTH Effects, and the union is annotated
     // rather than inferred. That is load-bearing: an inferred

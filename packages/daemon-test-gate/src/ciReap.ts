@@ -138,9 +138,14 @@ export function processListArgs(): string[] {
     : ["-eo", "uid=,pid=,args="];
 }
 
+/** `maxBuffer` is unbounded on purpose: a process listing has no natural size
+ *  — one busy CI box (680 processes, compiler lines of 14 KB each) printed
+ *  2.2 MiB — and Node's 1 MiB default turns that into ENOBUFS, which fails the
+ *  reap on exactly the loaded host it exists for. */
 export function listProcesses(): ListedProc[] {
   const out = execFileSync("ps", processListArgs(), {
     encoding: "utf8",
+    maxBuffer: Number.POSITIVE_INFINITY,
   });
   const rows: ListedProc[] = [];
   for (const line of out.split("\n")) {
@@ -167,8 +172,11 @@ export function readBindPidFromEnviron(pid: number): BindPidRead {
     // No /proc (darwin) or the pid is already gone — fall through to ps.
   }
   try {
+    // One process's argv + environment: unbounded for the same reason as
+    // `listProcesses` (darwin's ARG_MAX alone is the 1 MiB default).
     const out = execFileSync("ps", ["eww", "-p", String(pid)], {
       encoding: "utf8",
+      maxBuffer: Number.POSITIVE_INFINITY,
     });
     const found = parseBindPidFromPsEww(out);
     if (found !== undefined) return { kind: "bound", pid: found };
@@ -178,12 +186,16 @@ export function readBindPidFromEnviron(pid: number): BindPidRead {
   }
 }
 
+/** Both spellings of the run tie (`@kolu/surface-daemon`'s `runTie.ts`): the bare
+ *  `<pid>` a run writes about itself, and the `<pid>:<startUnixUs>` every process
+ *  below the first reader inherits. The reaper needs the pid only. */
 export function parseBindPidFromEnvironBytes(buf: Buffer): BindPidRead {
   for (const entry of buf.toString("utf8").split("\0")) {
     if (!entry.startsWith("KOLU_DAEMON_BIND_PID=")) continue;
     const raw = entry.slice("KOLU_DAEMON_BIND_PID=".length);
-    if (!/^[1-9][0-9]*$/.test(raw)) return { kind: "unreadable" };
-    return { kind: "bound", pid: Number(raw) };
+    const m = /^([1-9][0-9]*)(?::[1-9][0-9]*)?$/.exec(raw);
+    if (m === null) return { kind: "unreadable" };
+    return { kind: "bound", pid: Number(m[1]) };
   }
   return { kind: "absent" };
 }

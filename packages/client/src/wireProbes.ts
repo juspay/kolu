@@ -1,7 +1,7 @@
 /** The half-open watchdog's last verdict, as this tab observed it (kolu#2101 J2).
  *
- *  The watchdog probes `system/live` every 15s and forces a reconnect when one
- *  goes unanswered. Both facts matter to a diagnostic — "the last probe answered
+ *  The watchdog probes `system/live` every 15s and, when one goes unanswered,
+ *  has the wire try a second connection. Both facts matter to a diagnostic — "the last probe answered
  *  4s ago" is what tells a reader the wire in front of them is genuinely live
  *  rather than merely reporting `open`, and a recent stale verdict is the
  *  fingerprint of the re-dial cycle the parked-subscription incident rode in on.

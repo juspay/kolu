@@ -36,7 +36,8 @@
  * doesn't use.
  */
 
-import { type Accessor, createMemo, type JSX } from "solid-js";
+import { type Accessor, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { type GateStatus, gateStatus, type SurfaceHealth } from "./health";
 
 /** The framework's neutral defaults — apps pass `readyColor`/`notReadyTone` to
@@ -77,8 +78,10 @@ export interface HostStatusPipProps {
   notReadyTone?: (status: Exclude<GateStatus, "ready">) => string;
   /** Pulse the dot while not ready (a living "reconnecting" cue). Default `true`. */
   pulse?: boolean;
-  /** Extra classes on the dot span (sizing/spacing live with the app). */
-  class?: string;
+  /** Extra classes on the dot span (sizing/spacing live with the app). Solid's
+   *  class value (a string, an array or a condition object), so a caller can
+   *  pass its own conditions without building a string. */
+  class?: JSX.HTMLAttributes<HTMLSpanElement>["class"];
   /** Tooltip + `aria-label` (e.g. the app's rich status label). */
   title?: string;
 }
@@ -138,11 +141,14 @@ export function HostStatusPip(props: HostStatusPipProps): JSX.Element {
   });
   return (
     <span
-      class={`inline-block h-1.5 w-1.5 rounded-full ${props.class ?? ""}`}
-      classList={{
-        "motion-safe:animate-pulse":
-          (props.pulse ?? true) && display() !== "ready",
-      }}
+      class={[
+        "inline-block h-1.5 w-1.5 rounded-full",
+        props.class,
+        {
+          "motion-safe:animate-pulse":
+            (props.pulse ?? true) && display() !== "ready",
+        },
+      ]}
       style={{ background: color() }}
       // The folded verdict, exposed for CSS theming — green is CSS-ownable via
       // `[data-health="ready"]` without an app being able to set it imperatively.

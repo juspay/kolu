@@ -106,7 +106,7 @@
  * Effect 4 latches `_interruptedCause` on the fiber, and every continuation
  * popped afterwards is REPLACED by a re-raise of it — `setInterruptible`'s
  * `contAll` in `effect/internal/effect.ts`. A `catchCause` around an interrupted
- * effect never runs at all (verified against `effect@4.0.0`), so
+ * effect never runs at all (verified against `effect@4.1.5`), so
  * `Effect.fail(waitInterrupted(…))` on this path would be swallowed before
  * `main.ts` could print it — which is exactly how the arm came to be dead code
  * while the exit code stayed right. A finalizer is what still runs, so
@@ -121,9 +121,9 @@
  */
 
 import { formatWaitMet, shortId } from "@kolu/padi/render";
-import { tailLines } from "@kolu/padi-client/screenTail";
 import type { PadiSurfaceClient } from "@kolu/padi-client/dial";
 import { PADI_LINK_CLOSED, WAIT_STATES } from "@kolu/padi-client/terminalVocab";
+import { terminalNotActiveOf } from "@kolu/padi-client/surface";
 import {
   awaitTerminalCondition,
   type ConditionMet,
@@ -146,6 +146,7 @@ import {
   type CliFailure,
   errorMessage,
   failure,
+  terminalAsleep,
   waitInterrupted,
   waitTerminalGone,
   waitTimedOut,
@@ -343,21 +344,8 @@ function reportOutcome(
   outcome: TerminalConditionOutcome,
   describe: string,
   json: boolean,
-  screenTail: number | undefined,
 ): Effect.Effect<void, CliFailure> {
   return Effect.gen(function* () {
-    // The engine hands back the WHOLE rendered buffer; `--snapshot N` is this
-    // face's rendering decision, so the slice happens here — beside `snapshot`'s
-    // identical one, through the same `tailLines` (which also drops the trailing
-    // blank rows a rendered buffer ends in). The engine asserts the screen is
-    // PRESENT when it was asked for, so there is no absent-screen arm to invent.
-    const rendered: TerminalConditionOutcome =
-      outcome.kind === "met" &&
-      screenTail !== undefined &&
-      outcome.screen !== undefined
-        ? { ...outcome, screen: tailLines(outcome.screen, screenTail) }
-        : outcome;
-
     if (json) {
       // The met payload passes through UNCHANGED. `ConditionMet` is already a
       // closed union with exactly the fields the frame carries, so the
@@ -367,22 +355,22 @@ function reportOutcome(
       // genuine per-variant work is `metTrailer`'s, where the switch is
       // load-bearing.
       yield* writeJson(
-        waitOutcomeJson<ConditionMet>(id, rendered, (m) => m),
+        waitOutcomeJson<ConditionMet>(id, outcome, (m) => m),
         "the wait outcome",
       );
     }
 
-    switch (rendered.kind) {
+    switch (outcome.kind) {
       case "met":
         if (!json) {
           // stdout is the SCREEN and nothing else, so `kolu wait … --snapshot 40
           // | grep MARK-` matches the terminal's words — the trailer that names
           // the terminal goes to stderr beside it. Under `--json` the screen is
           // already the frame's `screen` key, so neither is written again.
-          if (rendered.screen !== undefined) {
-            yield* writeOutBlock(rendered.screen, "the screen text");
+          if (outcome.screen !== undefined) {
+            yield* writeOutBlock(outcome.screen, "the screen text");
           }
-          yield* writeErr(metTrailer(id, rendered));
+          yield* writeErr(metTrailer(id, outcome));
         }
         return;
       // The three failing arms pass FACTS; `exit.ts` renders each line beside
@@ -392,7 +380,7 @@ function reportOutcome(
         return yield* Effect.fail(
           waitTimedOut({
             terminal: shortId(id),
-            elapsedMs: rendered.elapsedMs,
+            elapsedMs: outcome.elapsedMs,
             describe,
           }),
         );
@@ -413,7 +401,7 @@ function reportOutcome(
         // padi's shared sentence — `kolu watch` and `settledSnapshot` report the
         // same event, and two of the three used to name a different program to
         // go check on.
-        return yield* Effect.fail(failure(rendered.error ?? PADI_LINK_CLOSED));
+        return yield* Effect.fail(failure(outcome.error ?? PADI_LINK_CLOSED));
     }
   });
 }
@@ -497,7 +485,14 @@ export function describeWait(
  *  it takes the scope-bound `signal` that unwinds its subscriptions. Every
  *  optional is passed as an ABSENT key when unset — the house spelling for an
  *  optional argument here (~33 sites), and the one that keeps reading as "not
- *  asked for" rather than "asked for, as undefined". */
+ *  asked for" rather than "asked for, as undefined".
+ *
+ *  A wait on a DORMANT terminal is not an outcome: the engine refuses it up
+ *  front with padi's declared `TerminalNotActive` (kolu#2361), because a
+ *  sleeping terminal has no feed to watch and no bucket to enter, so `gone`
+ *  would be a lie and `timeout` would charge the user their whole window to
+ *  learn nothing. That refusal becomes this binary's own arm — exit 4, "it is
+ *  asleep, wake it" — rather than the generic failure line. */
 function awaitPlan(
   client: PadiSurfaceClient,
   id: TerminalId,
@@ -505,12 +500,12 @@ function awaitPlan(
   opts: {
     readonly timeoutMs: number | undefined;
     readonly settledMs: number | undefined;
-    readonly captureScreen: boolean;
+    readonly screenTail: number | undefined;
     readonly signal: AbortSignal;
     readonly invokedAs: string;
   },
 ): Effect.Effect<TerminalConditionOutcome, unknown> {
-  const { timeoutMs, settledMs, captureScreen, signal } = opts;
+  const { timeoutMs, settledMs, screenTail, signal } = opts;
   return Effect.tryPromise({
     try: () =>
       awaitTerminalCondition(client, {
@@ -519,12 +514,21 @@ function awaitPlan(
         signal,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(settledMs !== undefined ? { settledMs } : {}),
-        ...(captureScreen ? { captureScreen } : {}),
+        ...(screenTail !== undefined ? { screenTail } : {}),
         // The verb the USER typed, so a dropped feed under `kolu debrief` does
         // not tell them to re-run a command they never ran.
         retryAdvice: `re-run ${opts.invokedAs}`,
       }),
-    catch: (err) => err,
+    catch: (err) => {
+      const dormant = terminalNotActiveOf(err);
+      return dormant === undefined
+        ? err
+        : terminalAsleep({
+            terminal: shortId(id),
+            state: dormant.state,
+            attempted: "wait for it",
+          });
+    },
   });
 }
 
@@ -575,7 +579,7 @@ export function run(
             awaitPlan(conn.client, id, plan, {
               timeoutMs,
               settledMs,
-              captureScreen: screenTail !== undefined,
+              screenTail,
               signal,
               invokedAs,
             }),
@@ -590,7 +594,6 @@ export function run(
       outcome,
       describeWait(plan, settledMs),
       args.json,
-      screenTail,
     );
   });
 }

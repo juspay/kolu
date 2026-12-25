@@ -99,7 +99,9 @@ vi.mock("./useTerminalStore", () => {
       },
       focusedTerminalId: () => roots()[0] ?? null,
       activate: vi.fn(),
-      forgetFromMru: vi.fn(),
+      planActivate: vi.fn(() => () => {}),
+      takeAutoSwitch: () => undefined,
+      noteAutoSwitch: vi.fn(),
       reset: vi.fn(),
       setActiveSilently: vi.fn(),
       getDisplayInfo: () => undefined,
@@ -112,12 +114,12 @@ vi.mock("./useSubPanel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useSubPanel")>();
   return {
     ...actual,
-    // The REAL `repairTileTabs` stays — it is the eviction cleanup under test's
-    // own path; only the singleton it drives is stubbed.
+    // Only the singleton the eviction drives is stubbed.
     useSubPanel: () =>
       ({
-        collapsePanel: vi.fn(),
-        collapsePanelChrome: vi.fn(),
+        planShutPanelOnDeparture: vi.fn(() => () => {}),
+        planCollapsePanel: vi.fn(() => () => {}),
+        planCollapsePanelChrome: vi.fn(() => () => {}),
         peekSubPanel: () => ({
           collapsed: false,
           panelSize: 0.3,
@@ -125,7 +127,7 @@ vi.mock("./useSubPanel", async (importOriginal) => {
           refocusNonce: 0,
         }),
         setActiveSubTab: vi.fn(),
-        selectSubTab: vi.fn(),
+        planSelectSubTab: vi.fn(() => () => {}),
         requestRefocus: vi.fn(),
         removePanel: vi.fn(),
         togglePanel: vi.fn(),
@@ -151,8 +153,8 @@ vi.mock("../right-panel/useRightPanel", () => ({
 vi.mock("./useTerminalSearch", () => ({
   useTerminalSearch: () => ({ removeTerminal: vi.fn(), reset: vi.fn() }),
 }));
-vi.mock("../canvas/usePendingLayouts", () => ({
-  usePendingLayouts: () => ({}),
+vi.mock("../canvas/pendingLayouts", () => ({
+  shownPendingLayouts: () => undefined,
 }));
 vi.mock("../settings/useTips", () => ({
   useTips: () => ({ showTipOnce: vi.fn() }),

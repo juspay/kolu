@@ -10,7 +10,7 @@
  *  new host FASTER than its per-terminal `canvasLayout` metadata re-arrives, so
  *  a returning tile briefly has NO resolved layout AND NO metadata record. The
  *  old effect treated any no-layout tile as new and stamped a default layout —
- *  which `onLayoutChange` PERSISTS, clobbering the saved split arrangement (the
+ *  which the layout write PERSISTS, clobbering the saved split arrangement (the
  *  first-visit path dodged it because the initial snapshot carried the layout).
  *  Deferring until the record arrives lets a returning tile resolve its saved
  *  layout (no clobber) while a genuinely-new tile — whose record HAS arrived and

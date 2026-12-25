@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { surfaceProcessId } from "@kolu/surface/identity";
 import { implementSurfaces } from "@kolu/surface/server";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSurfaceSocket } from "./connect";
 import { socketPair } from "./fakeSocket.testlib";
@@ -34,6 +34,7 @@ import {
   heartbeatSweep,
   type HeartbeatableSocket,
   pwaManifestLayer,
+  SERVER_TAB_SILENCE_LIMIT_MS,
   type ServableSocket,
   serveSurfaceSocket,
   startWsHeartbeat,
@@ -256,6 +257,44 @@ describe("freshStaticLayer — the freshness contract on the wire", () => {
     expect(res.status).toBe(200);
     expect(res.text).toBe("<!doctype html>shell");
     expect(res.header("Cache-Control")).toBe("no-store");
+  });
+
+  /**
+   * A DEEP LINK IS ANSWERED WITH THE SHELL AT THE ADDRESS ASKED — never a
+   * redirect. Effect 4.1's file engine sends a request for a directory at an
+   * address without a trailing slash to the same address plus `/`, judged by
+   * `originalUrl`; serving the shell as the directory `/` therefore bounced
+   * every deep link (`/notes/today` → `/notes/today/`), and a client handed
+   * that address draws nothing. These three cases are that defect, from the
+   * outside: what a browser sends, and what it must get back.
+   */
+  const shellAt = async (target: string): Promise<void> => {
+    const res = await drive(freshStaticLayer({ root }), target);
+    expect(res.status).toBe(200);
+    expect(res.text).toBe("<!doctype html>shell");
+    expect(res.header("Cache-Control")).toBe("no-store");
+    // THE ASSERTION THE DEFECT FAILS: no bounce, whatever the address.
+    expect(res.header("location")).toBeUndefined();
+  };
+
+  it("answers a deep link with the shell, never a redirect", async () => {
+    await shellAt("/t/abc");
+  });
+
+  it("... a deep link carrying a query, at the address asked", async () => {
+    await shellAt("/t/abc?x=1");
+  });
+
+  it("... and an address that names a real DIRECTORY in the app's files", async () => {
+    // A directory the app happens to ship no page for is still an app route:
+    // the engine has no index, so it cannot answer with a `301` for one.
+    mkdirSync(join(root, "fonts"));
+    writeFileSync(join(root, "fonts", "display.woff2"), "WOFF2");
+    await shellAt("/fonts");
+  });
+
+  it("still answers a deep link that already ends in a slash", async () => {
+    await shellAt("/t/abc/");
   });
 
   it("serves index.html for the directory request `/`", async () => {
@@ -619,23 +658,27 @@ describe("gateStaleSocket — the WS-upgrade handshake gate", () => {
 });
 
 /** A server socket reduced to what the heartbeat touches: `readyState`/`OPEN`,
- *  `ping`/`terminate` spies, and an `on("pong")` registrar whose handlers `pong()`
- *  fires (to model a client answering). The structural `HeartbeatableSocket`, so
- *  these tests never depend on `ws`. */
+ *  `ping`/`terminate` spies, and an `on("pong" | "message")` registrar whose
+ *  handlers `pong()` and `message()` fire (a client answering, or sending
+ *  anything at all). The structural `HeartbeatableSocket`, so these tests never
+ *  depend on `ws`. */
 function fakeServerSocket(readyState = 1) {
-  const pongHandlers: Array<() => void> = [];
+  const handlers: Record<string, Array<() => void>> = { pong: [], message: [] };
   return {
     readyState,
     OPEN: 1,
     ping: vi.fn(),
     terminate: vi.fn(),
-    on: vi.fn((event: string, cb: () => void) => {
-      if (event === "pong") pongHandlers.push(cb);
+    on: vi.fn((event: "pong" | "message", cb: () => void) => {
+      handlers[event]?.push(cb);
     }),
     pong: () => {
-      for (const h of pongHandlers) h();
+      for (const h of handlers.pong ?? []) h();
     },
-  } satisfies HeartbeatableSocket & { pong: () => void };
+    message: () => {
+      for (const h of handlers.message ?? []) h();
+    },
+  } satisfies HeartbeatableSocket & { pong: () => void; message: () => void };
 }
 
 type FakeServerSocket = ReturnType<typeof fakeServerSocket>;
@@ -643,78 +686,214 @@ const fakeServer = (...clients: FakeServerSocket[]) => ({
   clients: new Set<HeartbeatableSocket>(clients),
 });
 
-describe("heartbeatSweep — the server-side liveness reaper", () => {
-  it("pings a live socket and clears its flag (so the next miss is detectable)", () => {
+/** The sweep's two seams, held by the test: a monotonic clock it sets by hand,
+ *  and the "after the reads already waiting" turn, which runs only when the
+ *  test says so. */
+function sweepDeps(startMs = 0) {
+  let monoMs = startMs;
+  const waiting: Array<() => void> = [];
+  return {
+    deps: {
+      mono: () => monoMs,
+      afterPendingReads: (fn: () => void) => {
+        waiting.push(fn);
+      },
+    },
+    at: (ms: number) => {
+      monoMs = ms;
+    },
+    /** Run the deferred verdicts, as the event loop would after its reads. */
+    reads: () => {
+      for (const fn of waiting.splice(0)) fn();
+    },
+  };
+}
+
+describe("heartbeatSweep — the server judges a tab on what it has received", () => {
+  it("pings every open socket, and terminates none heard from inside the limit", () => {
+    const t = sweepDeps(10_000);
     const ws = fakeServerSocket();
-    const alive = new WeakSet<HeartbeatableSocket>([ws]);
-    heartbeatSweep([ws], alive);
+    const lastHeard = new WeakMap<HeartbeatableSocket, number>([[ws, 0]]);
+    heartbeatSweep([ws], lastHeard, { deps: t.deps });
+    t.reads();
     expect(ws.ping).toHaveBeenCalledTimes(1);
     expect(ws.terminate).not.toHaveBeenCalled();
-    expect(alive.has(ws)).toBe(false);
   });
 
-  it("terminates a socket that missed the previous ping", () => {
+  it("terminates a socket silent past the limit, after the reads already waiting, and reports it after", () => {
+    const t = sweepDeps(SERVER_TAB_SILENCE_LIMIT_MS + 1);
     const ws = fakeServerSocket();
-    heartbeatSweep([ws], new WeakSet());
+    const lastHeard = new WeakMap<HeartbeatableSocket, number>([[ws, 0]]);
+    const terminatedWhenReported: boolean[] = [];
+    heartbeatSweep([ws], lastHeard, {
+      deps: t.deps,
+      onReaped: () =>
+        terminatedWhenReported.push(ws.terminate.mock.calls.length === 1),
+    });
+    // Not in the timer's own turn: the answer may be here and unread.
+    expect(ws.terminate).not.toHaveBeenCalled();
+    t.reads();
     expect(ws.terminate).toHaveBeenCalledTimes(1);
-    expect(ws.ping).not.toHaveBeenCalled();
+    expect(terminatedWhenReported).toEqual([true]);
+  });
+
+  it("S4: read before judging — a pong that lands after the sweep and before the pending reads saves the socket", () => {
+    const t = sweepDeps(SERVER_TAB_SILENCE_LIMIT_MS + 1);
+    const ws = fakeServerSocket();
+    const lastHeard = new WeakMap<HeartbeatableSocket, number>([[ws, 0]]);
+    const onReaped = vi.fn();
+    heartbeatSweep([ws], lastHeard, { deps: t.deps, onReaped });
+    // The pong that was waiting to be read is read now.
+    lastHeard.set(ws, SERVER_TAB_SILENCE_LIMIT_MS + 1);
+    t.reads();
+    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(onReaped).not.toHaveBeenCalled();
+  });
+
+  it("S5: a suspect that closes before the verdict is neither terminated nor reported", () => {
+    const t = sweepDeps(SERVER_TAB_SILENCE_LIMIT_MS + 1);
+    const ws = fakeServerSocket();
+    const lastHeard = new WeakMap<HeartbeatableSocket, number>([[ws, 0]]);
+    const onReaped = vi.fn();
+    heartbeatSweep([ws], lastHeard, { deps: t.deps, onReaped });
+    ws.readyState = 3; // CLOSED: the tab went away on its own
+    t.reads();
+    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(onReaped).not.toHaveBeenCalled();
   });
 
   it("skips a socket that is not OPEN (a gate-closed stale tab mid-close)", () => {
+    const t = sweepDeps(SERVER_TAB_SILENCE_LIMIT_MS + 1);
     const ws = fakeServerSocket(0);
-    heartbeatSweep([ws], new WeakSet());
+    heartbeatSweep([ws], new WeakMap(), { deps: t.deps });
+    t.reads();
     expect(ws.terminate).not.toHaveBeenCalled();
     expect(ws.ping).not.toHaveBeenCalled();
   });
+
+  it("a reporter that throws stops nothing: every silent socket is still terminated, and the throw is logged", () => {
+    const t = sweepDeps(SERVER_TAB_SILENCE_LIMIT_MS + 1);
+    const first = fakeServerSocket();
+    const second = fakeServerSocket();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      let calls = 0;
+      heartbeatSweep([first, second], new WeakMap(), {
+        deps: t.deps,
+        onReaped: () => {
+          calls += 1;
+          if (calls === 1) throw new Error("the app's reporter broke");
+        },
+      });
+      t.reads();
+      expect(first.terminate).toHaveBeenCalledTimes(1);
+      expect(second.terminate).toHaveBeenCalledTimes(1);
+      expect(calls).toBe(2);
+      expect(logged).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
+  });
 });
 
-describe("startWsHeartbeat — the interval-driven sweep", () => {
-  beforeEach(() => vi.useFakeTimers());
+describe("startWsHeartbeat — the interval-driven sweep (pretend clock)", () => {
+  // Both clocks move: the sweep reads `performance.now` for silence, and the
+  // interval and the "after pending reads" turn ride the faked timers.
+  beforeEach(() =>
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "setImmediate",
+        "clearImmediate",
+        "Date",
+        "performance",
+      ],
+    }),
+  );
   afterEach(() => vi.useRealTimers());
 
-  it("pings a registered socket, then terminates it when no pong arrives", () => {
+  it("S1: one missed ping does not drop a living tab", () => {
     const ws = fakeServerSocket();
-    const { register, stop } = startWsHeartbeat(fakeServer(ws), {
-      intervalMs: 1000,
-    });
+    const { register, stop } = startWsHeartbeat(fakeServer(ws));
     register(ws);
-    vi.advanceTimersByTime(1000); // sweep 1: alive → ping, clear flag
+    vi.advanceTimersByTime(30_000); // pinged; no pong
     expect(ws.ping).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(30_000); // 60s: the old rule cut it here
     expect(ws.terminate).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000); // sweep 2: missed pong → terminate
-    expect(ws.terminate).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1_000);
+    ws.pong(); // 61s: it answers after all
+    // Five more minutes, every ping answered.
+    for (let walked = 0; walked < 300_000; walked += 30_000) {
+      vi.advanceTimersByTime(30_000);
+      ws.pong();
+    }
+    expect(ws.terminate).not.toHaveBeenCalled();
     stop();
   });
 
-  it("keeps a socket alive when a pong arrives between sweeps", () => {
+  it("S2: anything received counts — a tab that never pongs but keeps sending is never dropped", () => {
     const ws = fakeServerSocket();
+    const { register, stop } = startWsHeartbeat(fakeServer(ws));
+    register(ws);
+    for (let walked = 0; walked < 300_000; walked += 5_000) {
+      vi.advanceTimersByTime(5_000);
+      ws.message();
+    }
+    expect(ws.terminate).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("S3: a tab that says nothing is let go at the first sweep past the limit, and reported once, after", () => {
+    const ws = fakeServerSocket();
+    const reaped: boolean[] = [];
     const { register, stop } = startWsHeartbeat(fakeServer(ws), {
-      intervalMs: 1000,
+      onReaped: () => reaped.push(ws.terminate.mock.calls.length === 1),
     });
     register(ws);
-    vi.advanceTimersByTime(1000); // ping, flag cleared
-    ws.pong(); // client answered → re-marked alive
-    vi.advanceTimersByTime(1000); // still alive → ping again, no terminate
+    vi.advanceTimersByTime(60_000);
     expect(ws.terminate).not.toHaveBeenCalled();
-    expect(ws.ping).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(35_000); // by 95s
+    expect(ws.terminate).toHaveBeenCalledTimes(1);
+    expect(reaped).toEqual([true]);
+    stop();
+  });
+
+  it("S4: read before judging, through the real seam — a pong that lands between the sweep and its verdict saves the tab", () => {
+    const ws = fakeServerSocket();
+    const onReaped = vi.fn();
+    const { register, stop } = startWsHeartbeat(fakeServer(ws), { onReaped });
+    register(ws);
+    // One timer at a time: the sweeps at 30 s and 60 s (inside the limit), then
+    // the one at 90 s, past it.
+    vi.advanceTimersToNextTimer();
+    vi.advanceTimersToNextTimer();
+    vi.advanceTimersToNextTimer();
+    expect(ws.ping).toHaveBeenCalledTimes(3);
+    // The pong that was waiting to be read is read now — after the sweep, before
+    // the verdict.
+    ws.pong();
+    vi.advanceTimersToNextTimer(); // the verdict, after the reads already waiting
+    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(onReaped).not.toHaveBeenCalled();
     stop();
   });
 
   it("stop() halts the sweeps", () => {
     const ws = fakeServerSocket();
-    const { register, stop } = startWsHeartbeat(fakeServer(ws), {
-      intervalMs: 1000,
-    });
+    const { register, stop } = startWsHeartbeat(fakeServer(ws));
     register(ws);
     stop();
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(200_000);
     expect(ws.ping).not.toHaveBeenCalled();
   });
 });
 
 /** A socket that is BOTH gateable (stale-tab) AND heartbeatable (reaper) — what
  *  `acceptSurfaceSocket.accept` receives. Tracks closes + ping/terminate, and a
- *  combined `on(event)` for both `"error"` and `"pong"`. */
+ *  combined `on(event)` for `"error"`, `"pong"` and `"message"`. */
 function fakeAcceptable(readyState = 1) {
   const pongHandlers: Array<() => void> = [];
   const closes: { code: number; reason?: string }[] = [];
@@ -743,14 +922,28 @@ function fakeAcceptable(readyState = 1) {
 }
 
 describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", () => {
-  beforeEach(() => vi.useFakeTimers());
+  // The reaper reads silence off `performance.now` and judges in the turn after
+  // pending reads (`setImmediate`), so both move with the pretend clock.
+  beforeEach(() =>
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "setImmediate",
+        "clearImmediate",
+        "Date",
+        "performance",
+      ],
+    }),
+  );
   afterEach(() => vi.useRealTimers());
 
   it("enrols EVERY accepted socket in the reaper — a socket can't be dispatched un-enrolled", () => {
     const t = fakeAcceptable();
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set([t.ws]) },
-      intervalMs: 1000,
     });
     const onAccepted = vi.fn();
     acceptor.accept(t.ws, upgradeUrl(surfaceProcessId()), onAccepted);
@@ -758,9 +951,28 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     expect(onAccepted).toHaveBeenCalledTimes(1);
     // ...AND the socket was enrolled: the first sweep PINGS it (it's alive)
     // rather than terminating it — proof the accept path can't skip `register`.
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(30_000);
+    vi.advanceTimersByTime(1); // the verdict, after the reads already waiting
     expect(t.ping).toHaveBeenCalledTimes(1);
     expect(t.terminate).not.toHaveBeenCalled();
+    acceptor.stop();
+  });
+
+  it("reports a reaped socket with the upgrade URL it was accepted on", () => {
+    const t = fakeAcceptable();
+    const reaped: { ws: unknown; url: URL }[] = [];
+    const acceptor = acceptSurfaceSocket({
+      server: { clients: new Set([t.ws]) },
+      onReaped: (ws, url) => reaped.push({ ws, url }),
+    });
+    const url = upgradeUrl(surfaceProcessId());
+    acceptor.accept(t.ws, url, () => {});
+    vi.advanceTimersByTime(60_000); // two sweeps, both pinged: inside the limit
+    expect(reaped).toEqual([]);
+    vi.advanceTimersByTime(30_000); // the first sweep past it: a suspect
+    vi.advanceTimersByTime(1); // the verdict, after the reads already waiting
+    expect(t.terminate).toHaveBeenCalledTimes(1);
+    expect(reaped).toEqual([{ ws: t.ws, url }]);
     acceptor.stop();
   });
 
@@ -768,7 +980,6 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     const t = fakeAcceptable();
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set([t.ws]) },
-      intervalMs: 1000,
     });
     const onAccepted = vi.fn();
     // pid `dead-0` ≠ live `live-1` ⇒ stale.
@@ -779,7 +990,8 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     ]);
     // Never enrolled, so the reaper terminates it on the first sweep (it's a
     // closing zombie, not a live client).
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(30_000);
+    vi.advanceTimersByTime(1); // the verdict, after the reads already waiting
     expect(t.terminate).toHaveBeenCalledTimes(1);
     expect(t.ping).not.toHaveBeenCalled();
     acceptor.stop();
@@ -789,11 +1001,10 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     const t = fakeAcceptable();
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set([t.ws]) },
-      intervalMs: 1000,
     });
     acceptor.accept(t.ws, upgradeUrl(surfaceProcessId()), () => {});
     acceptor.stop();
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(120_000);
     expect(t.ping).not.toHaveBeenCalled();
     expect(t.terminate).not.toHaveBeenCalled();
   });
@@ -972,7 +1183,6 @@ describe("serveSurfaceSocket — the RPC serving seam", () => {
     };
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set<HeartbeatableSocket>() },
-      intervalMs: 60_000,
     });
     let served = 0;
     acceptor.accept(
@@ -1014,6 +1224,139 @@ describe("serveSurfaceSocket — the RPC serving seam", () => {
     await expect(c.serving.done).resolves.toBeUndefined();
     await c.link.dispose();
     await c.runtime.close();
+  });
+
+  it("releases the scope when the transport REFUSES the close frame", async () => {
+    // The last-ditch arm. `checkCloseFrame` already says the frame is one this
+    // seam sends, but the TRANSPORT can still refuse it (ws throws only after
+    // marking the socket CLOSING) — and if that throw skipped the scope release,
+    // `done` would never settle and the listener's drain would hang forever on
+    // this connection. So the send is guarded, the socket is terminated instead,
+    // and the fault still reaches `done`, which the serving site reports.
+    const runtime = implementSurfaces(
+      { surfaceApp: surfaceAppSurface },
+      {},
+      { surfaceApp: surfaceAppServer({ commit: "c" }) },
+    );
+    const pair = socketPair();
+    const acquired: string[] = [];
+    const released: string[] = [];
+    const terminate = vi.fn();
+    // The app's FRAME is refused; the codeless close the socket's own release
+    // makes is passed through, so this isolates the frame send from the release.
+    const refusing = {
+      get readyState() {
+        return pair.server.readyState;
+      },
+      addEventListener: (
+        type: string,
+        listener: (event: Event) => void,
+        options?: { once?: boolean },
+      ) => pair.server.addEventListener(type, listener, options),
+      removeEventListener: (type: string, listener: (event: Event) => void) =>
+        pair.server.removeEventListener(type, listener),
+      send: (data: string | Uint8Array) => pair.server.send(data),
+      close: (code?: number, reason?: string) => {
+        if (code !== undefined || reason !== undefined) {
+          throw new TypeError("the transport refused the close frame");
+        }
+        pair.server.close();
+      },
+      terminate,
+    };
+    const serving = serveSurfaceSocket({
+      group: runtime.group,
+      handlers: runtime.handlers,
+      socket: refusing as unknown as ServableSocket,
+      services: Layer.effectDiscard(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            acquired.push("acquired");
+          }),
+          () =>
+            Effect.sync(() => {
+              released.push("released");
+            }),
+        ),
+      ),
+    });
+    // The serving stack — and so the layer — is up before the close is asked for.
+    await expect.poll(() => acquired.length).toBe(1);
+
+    serving.close(4401, "session ended");
+
+    // The refusal is surfaced, not swallowed…
+    await expect(serving.done).rejects.toThrow(
+      "the transport refused the close frame",
+    );
+    // …the socket was dropped the other way…
+    expect(terminate).toHaveBeenCalledTimes(1);
+    // …and the release ran anyway. This is the hang the guard prevents.
+    expect(released).toEqual(["released"]);
+    await runtime.close();
+  });
+
+  it("releases the scope even when the fallback terminate ALSO throws", async () => {
+    // `exit` sharpens to a second arm: `terminate` is the last chance to drop a
+    // socket whose frame was refused, and a transport already gone can throw from
+    // there too. The release is what `done` and the listener's drain wait on, so
+    // neither throw may reach it — and the FIRST failure is the one reported.
+    const runtime = implementSurfaces(
+      { surfaceApp: surfaceAppSurface },
+      {},
+      { surfaceApp: surfaceAppServer({ commit: "c" }) },
+    );
+    const pair = socketPair();
+    const acquired: string[] = [];
+    const released: string[] = [];
+    const refusing = {
+      get readyState() {
+        return pair.server.readyState;
+      },
+      addEventListener: (
+        type: string,
+        listener: (event: Event) => void,
+        options?: { once?: boolean },
+      ) => pair.server.addEventListener(type, listener, options),
+      removeEventListener: (type: string, listener: (event: Event) => void) =>
+        pair.server.removeEventListener(type, listener),
+      send: (data: string | Uint8Array) => pair.server.send(data),
+      close: (code?: number, reason?: string) => {
+        if (code !== undefined || reason !== undefined) {
+          throw new TypeError("the transport refused the close frame");
+        }
+        pair.server.close();
+      },
+      terminate: () => {
+        throw new TypeError("the transport refused to terminate");
+      },
+    };
+    const serving = serveSurfaceSocket({
+      group: runtime.group,
+      handlers: runtime.handlers,
+      socket: refusing as unknown as ServableSocket,
+      services: Layer.effectDiscard(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            acquired.push("acquired");
+          }),
+          () =>
+            Effect.sync(() => {
+              released.push("released");
+            }),
+        ),
+      ),
+    });
+    await expect.poll(() => acquired.length).toBe(1);
+
+    serving.close(4401, "session ended");
+
+    // The frame's refusal is reported, not the fallback's — and the release ran.
+    await expect(serving.done).rejects.toThrow(
+      "the transport refused the close frame",
+    );
+    expect(released).toEqual(["released"]);
+    await runtime.close();
   });
 
   it("serves each socket its OWN RpcServer — one peer's teardown leaves the other answering", async () => {

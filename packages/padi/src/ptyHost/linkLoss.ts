@@ -303,7 +303,7 @@ export function startLinkLossHealer(deps: {
     // The probe took up to its own deadline, so the clearance read before it is
     // now stale — a restart can have claimed the endpoint, or the link can have
     // healed, while we were asking. Ask again rather than act on what was true
-    // 5 s ago.
+    // before the probe.
     if (!cleared()) return;
     if (observed !== "healthy") {
       // One line per DECISION, not per tick: a silent decline is how a degraded

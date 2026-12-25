@@ -56,6 +56,7 @@ function activeTerminal(agent: AgentInfo | null): PadiTerminal {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {
@@ -121,6 +122,8 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [],
+      programs: [],
+      settled: true,
     });
 
     // Arm bootstrap with non-waiting inventory (first non-empty must not be
@@ -133,6 +136,8 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [],
       workingIds: [A],
       lingerIds: [],
+      programs: [],
+      settled: true,
     });
 
     const terminal = activeTerminal(makeAgent("waiting"));
@@ -143,6 +148,8 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [A],
+      programs: [],
+      settled: true,
     });
 
     vi.advanceTimersByTime(QUIET);
@@ -151,6 +158,8 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [A],
       workingIds: [],
       lingerIds: [],
+      programs: [],
+      settled: true,
     });
     finish.dispose();
   });
@@ -205,6 +214,8 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [A],
       workingIds: [],
       lingerIds: [],
+      programs: [],
+      settled: true,
     });
     finish.dispose();
   });

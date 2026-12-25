@@ -9,7 +9,7 @@ import {
   type TerminalMetadata,
 } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const PARENT = "parent-tile" as TerminalId;
@@ -71,6 +71,7 @@ function shellMeta(): TerminalMetadata {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 1,
     promptedAt: null,
     parentId: PARENT,

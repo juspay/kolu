@@ -78,6 +78,7 @@ export function activeTerminal(opts: TerminalFixture): PadiTerminal {
     agent: opts.agent ?? null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {

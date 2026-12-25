@@ -18,9 +18,8 @@ Feature: Mobile chrome drawer
 
   @mobile
   Scenario: Clicking the pull handle (mouse path) opens the drawer without errors
-    # Companion regression cover for #977 — the chrome drawer is structurally
-    # exposed to the same Corvu @0.2.4 mouse-click crash as the dock drawer,
-    # and now carries the same `snapPoints={[0, 1]}` workaround.
+    # The chrome drawer's half of the same cover: the mouse-click path the
+    # dock scenario names, on the drawer that is structurally its twin.
     When I click the mobile pull handle
     Then the mobile chrome sheet should be visible
     And there should be no page errors

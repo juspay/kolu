@@ -18,6 +18,7 @@
 import pino from "pino";
 import type { AgentAdapter, AgentInfoShape } from "anyagent";
 import { matchesAgent } from "anyagent";
+import { agentCliGrammar } from "kolu-agents/vocab";
 import { inMemoryChannel } from "@kolu/surface/server";
 import type { ForegroundSample } from "kaval";
 import type {
@@ -28,7 +29,6 @@ import type {
 } from "@kolu/terminal-vocab/schema";
 import { describe, expect, it } from "vitest";
 import {
-  type CommandRunSample,
   type SensorSignals,
   freshAgentEngineState,
   startAgentSensor,
@@ -59,7 +59,7 @@ function startHarness(commandRooted: boolean) {
     // Resolve via matchesAgent (command hint OR kernel basename), like the real
     // codex/opencode adapters. Here basename is "node", so it hinges on the hint.
     resolveSessions: (state) =>
-      matchesAgent(state, "opencode") ? [ROOT_PID] : [],
+      matchesAgent(state, agentCliGrammar("opencode")) ? [ROOT_PID] : [],
     sessionKey: (s) => String(s),
     sessionStartedAt: () => null,
     createWatcher: (_s, onChange) => {
@@ -70,10 +70,13 @@ function startHarness(commandRooted: boolean) {
   const signals: SensorSignals = {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
-    commandRun: inMemoryChannel<CommandRunSample>(),
+    commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),
+    screenSettled: inMemoryChannel<void>(),
+    submitted: inMemoryChannel<void>(),
   };
   // `currentAgent: "opencode"` models lock 1's argv seed already applied — so
   // this test isolates lock 2 (the shellIdle gate) alone. The trailing
@@ -85,10 +88,10 @@ function startHarness(commandRooted: boolean) {
     "/w",
     "t1" as TerminalId,
     signals,
-    undefined,
     (o) => emits.push(o),
     log,
     commandRooted,
+    () => {},
   );
   return { emits, signals, stop };
 }

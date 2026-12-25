@@ -4,6 +4,8 @@ import type { TerminalId } from "kolu-common/surface";
 import { toast } from "solid-sonner";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
 
+/** Land on a terminal from a dock row, a notification or a rail chip — a
+ *  handler, so it takes the store's one-step landing (`focusTerminal`). */
 export function useDockFocus(): (id: TerminalId) => void {
   const store = useTerminalStore();
   return (id) => {

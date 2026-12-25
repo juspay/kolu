@@ -4,7 +4,7 @@
 # and re-copies/re-evaluates on every invocation (~4200ms vs ~130ms hot).
 # Caveat: new .nix files must be `git add`ed before nix develop sees them.
 nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop ' + justfile_directory() + ' --accept-flake-config -c' }
-nix_format_paths := '*.nix nix/**/*.nix packages/*/nix/*.nix website/*.nix ci/flake.nix packages/surface/example/flake.nix packages/solid-browser/example/flake.nix'
+nix_format_paths := '*.nix nix/**/*.nix packages/*/nix/*.nix packages/*/adapter/*.nix website/*.nix ci/flake.nix packages/surface/example/flake.nix packages/solid-browser/example/flake.nix'
 # E2e shell includes Playwright browsers (not in default shell for perf).
 # Check PLAYWRIGHT_BROWSERS_PATH, not IN_NIX_SHELL — the default shell sets
 # IN_NIX_SHELL but doesn't provide browsers, so `just ci::e2e` (which runs
@@ -16,12 +16,13 @@ cucumber_parallel := env('CUCUMBER_PARALLEL', '4')
 # The pinned workspace members are generated, never committed: kolu does not own
 # their source. `osfacts-client` lives in juspay/osfacts; the `@odu/*` trio in
 # juspay/odu (odu pins KOLU, so kolu consuming odu's libraries can only be a
-# graft — see nix/workspace.nix). Every `pnpm -r` here must skip them: their
-# tests and typecheck are their own repos' CI's job, and their fixtures resolve
-# against their own repo roots, not kolu's. The root package.json's `typecheck`
-# and `test:unit` scripts carry the same filters for callers that enter through
+# graft — see nix/workspace.nix); `@corvu-next/*` is a build of a pinned
+# corvu-next commit. Every `pnpm -r` here must skip them: their tests and
+# typecheck are their own repos' CI's job, and their fixtures resolve against
+# their own repo roots, not kolu's. The root package.json's `typecheck` and
+# `test:unit` scripts carry the same filters for callers that enter through
 # pnpm instead of just (the Nix typecheck derivation).
-pnpm_vendored_filter := '--filter=!osfacts-client --filter=!@odu/* --filter=!@juspay/*'
+pnpm_vendored_filter := '--filter=!osfacts-client --filter=!@odu/* --filter=!@juspay/* --filter=!@corvu-next/*'
 
 # SURFACE_AGENT_FLAKE_REF: the production koluBin wrapper bakes the exact agent
 # source tree so a remote dial can resolve padi for the host's arch. A run from
@@ -53,25 +54,36 @@ install: _materialize-pinned-members
 # Graft the PINNED workspace members into the tree from their npins pins.
 #
 # They are pnpm workspace members with no copy in this repo — the source lives
-# in juspay/osfacts and juspay/odu, and nothing here may duplicate it. Nix does
-# this graft for a build (nix/workspace.nix); this recipe is the working-tree
-# twin, so `just install`, `just dev`, and a bare vitest run all read the same
-# pinned bytes. Re-copied every time: the pin is the truth, the directory is a
-# cache of it, and a stale cache is the one failure this must not have.
+# in juspay/osfacts, juspay/odu and corvu-next, and nothing here may duplicate
+# it. Nix does this graft for a build (nix/workspace.nix); this recipe is the
+# working-tree twin, so `just install`, `just dev`, and a bare vitest run all
+# read the same pinned bytes. Re-copied every time: the pin is the truth, the
+# directory is a cache of it, and a stale cache is the one failure this must
+# not have.
 #
-# Each row is `member:dest:pin:subdir`, read from nix/consumer-closure.json —
+# Each row is `member:dest:pin:subdir:built`, read from nix/consumer-closure.json —
 # the committed artifact that already names every grafted member, its directory
-# and its pin. The grafted manifest's own `name` is checked against the member
-# the row claims, so a pin whose manifest was renamed fails here rather than as
-# a resolution error three commands later.
+# and its pin. A `built` member is copied out of the pin's BUILD — the very
+# derivation nix/workspace.nix grafts (`builtPins`), realised once per pin —
+# rather than out of its source. The grafted manifest's own `name` is checked
+# against the member the row claims, so a pin whose manifest was renamed fails
+# here rather than as a resolution error three commands later.
 [private]
 _materialize-pinned-members:
     #!/usr/bin/env bash
     set -euo pipefail
-    rows=($({{ nix_shell }} jq -r '.members | to_entries[] | select(.value.pin) | "\(.key):\(.value.dir):\(.value.pin.name):\(.value.pin.subdir)"' nix/consumer-closure.json))
+    rows=($({{ nix_shell }} jq -r '.members | to_entries[] | select(.value.pin) | "\(.key):\(.value.dir):\(.value.pin.name):\(.value.pin.subdir):\(.value.pin.built // false)"' nix/consumer-closure.json))
+    declare -A roots=()
     for row in "${rows[@]}"; do
-      IFS=: read -r member dest pin subdir <<<"$row"
-      src="$(nix eval --impure --raw --expr "toString ((import ./npins).${pin} + \"/${subdir}\")")"
+      IFS=: read -r member dest pin subdir built <<<"$row"
+      if [ -z "${roots[$pin]:-}" ]; then
+        if [ "$built" = true ]; then
+          roots[$pin]="$(nix build --no-link --print-out-paths --accept-flake-config --impure --expr "(import ./nix/workspace.nix { pkgs = import ./nix/nixpkgs.nix { system = builtins.currentSystem; }; }).builtPins.${pin}")"
+        else
+          roots[$pin]="$(nix eval --impure --raw --expr "toString (import ./npins).${pin}")"
+        fi
+      fi
+      src="${roots[$pin]}/${subdir}"
       rm -rf "$dest"
       mkdir -p "$(dirname "$dest")"
       cp -r "$src" "$dest"
@@ -105,7 +117,9 @@ dev SERVER_PORT="" CLIENT_PORT="":
     echo "→ server http://localhost:${KOLU_DEV_SERVER_PORT:-7681}"
     echo "→ client http://localhost:${KOLU_DEV_CLIENT_PORT:-5173}"
     echo "→ agent source baked (restart to pick up an agent-tree edit)"
-    {{ nix_shell }} just _dev
+    # `exec`, so a stop sent to `just dev` reaches `_dev-run` below: just and
+    # nix develop pass SIGTERM/SIGINT/SIGHUP on to their child, a shell does not.
+    exec {{ nix_shell }} just _dev
 
 # Run server + client on two free random ports, printing the resolved URLs.
 # For agents / a second worktree that must not collide with a primary instance.
@@ -191,7 +205,31 @@ dev-clean SERVER_PORT="":
     echo "dev-clean: done — next bare \`just dev\` will spawn a fresh padi for this worktree"
 
 [private]
-_dev: install _dev-parallel
+_dev: install _dev-run
+
+# The dev stack as ONE run, which ends everything it started when it ends.
+# This shell is the run: it names itself in KOLU_DAEMON_BIND_PID, so the server
+# (across every hot reload — node --watch restarts it, this shell stays) and the
+# padi + kaval it starts end with this shell however it ends, `kill -9`
+# included. The stack runs in a process group of its own (`set -m`), so a stop
+# that reaches this shell — Ctrl-C, or a SIGTERM to the `just dev` pid — ends
+# the whole of it, the hot-reload wrappers too. Only a `kill -9` of this shell
+# leaves those wrappers: it cannot be caught. stdin is /dev/null because a
+# background group that read the terminal would be stopped by it.
+# `test-dev` drives this recipe, so the smoke checks the very tie `dev` uses.
+[private]
+_dev-run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export KOLU_DAEMON_BIND_PID=$$
+    set -m
+    just _dev-parallel </dev/null &
+    stack=$!
+    trap 'kill -s TERM -- "-$stack" 2>/dev/null || true' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    wait "$stack"
 
 [private]
 [parallel]
@@ -319,8 +357,16 @@ client:
 # a gate call site declares the wrong one, or a test-bearing package declares
 # neither. This is the safe reach a workstation can run beside a live kolu.
 test-unit: install
-    {{ nix_shell }} pnpm -r {{ pnpm_vendored_filter }} --workspace-concurrency=1 test:unit
-    {{ nix_shell }} python3 .github/actions/publish-closure/test-publish-closure.py
+    #!/usr/bin/env bash
+    set -uo pipefail
+    # `--no-bail`: pnpm runs every package and still exits non-zero, so one
+    # failing package cannot hide the packages ordered after it. The closure
+    # check is held to the same rule — it runs whatever vitest reported, and
+    # the recipe fails if either did.
+    status=0
+    {{ nix_shell }} pnpm -r {{ pnpm_vendored_filter }} --workspace-concurrency=1 --no-bail test:unit || status=1
+    {{ nix_shell }} python3 .github/actions/publish-closure/test-publish-closure.py || status=1
+    exit "$status"
 
 # Regenerate `nix/consumer-closure.json` — the workspace adjacency an out-of-repo
 # consumer walks to turn its SEED list into the package set it hydrates. Derived
@@ -348,8 +394,10 @@ _reap-ci-run:
 # new rlimit): KOLU_DAEMON_BIND_PID binds every spawned daemon's lifetime to THIS run
 # so none can leak past it (the 182-leaked-dirs state becomes unrepresentable), and
 # `--workspace-concurrency=1` runs one package's suite at a time so a fork storm
-# can't pile up across packages. EXIT trap reaps leftovers the in-process poll
-# cannot (a wedged kaval, #2178).
+# can't pile up across packages. padi and kaval run their own files one at a
+# time as well, with one exception: padi's three kaval-deadline dial files run
+# side by side (`packages/padi/vitest.config.ts` says which and why). EXIT trap
+# reaps leftovers the in-process poll cannot (a wedged kaval, #2178).
 #
 # `test:daemon` — not `test:unit` — is what selects the packages: a daemon-forking
 # package declares that script name and nothing else, so `pnpm -r` runs it HERE and
@@ -359,11 +407,17 @@ _reap-ci-run:
 # SHARDED at the FILE level when odu hands down a pair (the shard contract is at
 # the top of `ci/mod.just`): `ODU_SHARD_INDEX`/`ODU_SHARD_TOTAL` become one
 # vitest `--shard=<index+1>/<total>` appended to every package's `test:daemon`.
-# vitest's split is a CONTIGUOUS slice of the files SORTED BY THE SHA1 OF THEIR
-# PATH (not interleaved, not cost-aware), deterministic for a given file list and
-# N. The pair is validated as `ci::e2e` validates it: a half-set or out-of-range
-# pair is a runner bug, and exit 2 says so instead of quietly running the whole
-# workspace N times or nothing at all.
+# WHO SPLITS WHAT: `@kolu/padi` and `kaval` — whose few long files decide the
+# lane's wall time — wire `DaemonShardSequencer`
+# (`packages/daemon-test-gate/src/shardSequencer.ts`), which deals their files
+# out by a table of measured seconds so the long ones spread over the slices,
+# and prints one `daemon-shard: <i>/<n> <package>: …` line saying what it
+# dealt. Every other package keeps vitest's own split: a CONTIGUOUS slice of
+# the files SORTED BY THE SHA1 OF THEIR PATH (not interleaved, not cost-aware).
+# Both are deterministic for a given file list and N, and both put every file
+# in exactly one slice. The pair is validated as `ci::e2e` validates it: a
+# half-set or out-of-range pair is a runner bug, and exit 2 says so instead of
+# quietly running the whole workspace N times or nothing at all.
 #
 # `--passWithNoTests` is passed ONLY in the sharded branch: a package with fewer
 # files than shards gets an empty slice, and vitest exits non-zero ("No test
@@ -386,7 +440,7 @@ test-daemon: install
     # silently ignored and every package would run whole (measured). Appending
     # the flags directly is the form that works for every script shape in the
     # tree — a leading env assignment and `--fileParallelism=false`
-    # (`packages/server`), `--exclude …` (`packages/padi`).
+    # (`packages/server`), `--project=!on-request` (`packages/padi`).
     shard_args=()
     if [[ -n "${ODU_SHARD_INDEX:-}" || -n "${ODU_SHARD_TOTAL:-}" ]]; then
         if [[ ! "${ODU_SHARD_INDEX:-}" =~ ^(0|[1-9][0-9]*)$ ]] \
@@ -412,7 +466,60 @@ test-daemon: install
         exit "$st"
     }
     trap cleanup EXIT
-    KOLU_DAEMON_TESTS=1 KOLU_DAEMON_BIND_PID=$$ {{ nix_shell }} pnpm -r {{ pnpm_vendored_filter }} --workspace-concurrency=1 test:daemon "${shard_args[@]}"
+    # `--no-bail`: every daemon package reports; pnpm still exits non-zero.
+    KOLU_DAEMON_TESTS=1 KOLU_DAEMON_BIND_PID=$$ {{ nix_shell }} pnpm -r {{ pnpm_vendored_filter }} --workspace-concurrency=1 --no-bail test:daemon "${shard_args[@]}"
+
+# THE TWO REAL PACKAGES, ASKED (`ci::agent-models`). Builds the floor this tree
+# pins AND upstream's package from the commit before `--models` existed
+# (`agent-distro-pre-models`, its own npins pin), and runs padi's model call
+# against both — a real list from a real launcher read by kolu's parser, and
+# the named "these agents are older than this kolu" refusal from a really older
+# package. The suite's other model tests all use upstream's stand-in picker,
+# which is how a kolu whose hosts could not answer the question shipped green.
+#
+# A LANE, NOT A NIX CHECK: these are real launchers. They want a writable HOME
+# (the test gives them a temp one) and a harness that lists asks its own
+# catalogue; the build sandbox has neither a home it may write nor the network.
+# The two store paths are passed as variables the test REQUIRES — the file is
+# in padi's `on-request` vitest project, which its `test:daemon` lane leaves
+# out (`packages/padi/vitest.config.ts`), so a missing variable must be a loud
+# failure rather than a skip nobody sees. The path below finds the file in
+# that project.
+test-agent-models: install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    floor="$(nix build .#agent-distro-bundle --no-link --print-out-paths --accept-flake-config)"
+    # `-f default.nix`, not `.#`: these two attrs are deliberately not flake
+    # packages (flake.nix says why — ci::nix would build and PUSH an old
+    # upstream closure nobody ships).
+    old="$(nix build -f default.nix agent-distro-pre-models --argstr commitHash "$(git rev-parse HEAD)" --no-link --print-out-paths)"
+    echo "agent-models: floor bundle=$floor"
+    echo "agent-models: pre-models package=$old"
+    KOLU_AGENT_FLOOR_BUNDLE="$floor" KOLU_AGENT_PRE_MODELS_PACKAGE="$old" \
+      {{ nix_shell }} pnpm --filter @kolu/padi exec vitest run src/agentDistro/realPackages.e2e.test.ts
+
+# DOES THE PACKAGE HOSTS ARE DELIVERED ANSWER WHAT KOLU CALLS, AND CAN EVERY KIND
+# OF HOST TAKE IT (`ci::agent-published`)? A host serves upstream's newest
+# PUBLISHED package, never this tree's floor, so a call this kolu's contract
+# makes is answered on a real host only once a package answering it is
+# published — and only if that host can fetch it. The script
+# (`packages/server/src/agentDelivery/publishedAnswers.ts`) runs kolu-server's
+# own delivery pull once per kind of host, each into an EMPTY scratch store,
+# with each host's Nix from this pin (`agent-published-nix`); its header says
+# how.
+#
+# A LANE, NOT A NIX CHECK: it reads upstream's HTTPS index and pulls the closure
+# from upstream's binary cache — a check with no network cannot ask, and not
+# asking is exactly the silence this ends.
+test-agent-published: install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery="$(nix build -f default.nix agent-distro-delivery --argstr commitHash "$(git rev-parse HEAD)" --no-link --print-out-paths)"
+    nixes="$(nix build -f default.nix agent-published-nix --argstr commitHash "$(git rev-parse HEAD)" --no-link --print-out-paths)"
+    echo "agent-published: delivery=$delivery"
+    echo "agent-published: hosts' Nix=$nixes"
+    KOLU_AGENT_DISTRO_DELIVERY="$delivery" KOLU_AGENT_PUBLISHED_NIX="$nixes" \
+      {{ nix_shell }} pnpm --filter kolu-server exec tsx src/agentDelivery/publishedAnswers.ts
 
 # W3.1 ssh-leg e2e — bind padiSurface over a REAL ssh hop, round-trip a terminal,
 # bench typing-echo latency, and prove drain->converge. TURNKEY on a `pu` box: with no
@@ -611,8 +718,32 @@ test: install
     # docs/ci-e2e-macos-ralph-report.md.
     cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
     cap=8; [ "$(uname)" = Darwin ] && cap=6
+    build_start="$(date +%s)"
     KOLU_SERVER="${KOLU_SERVER:-$(nix build .#koluBin --no-link --print-out-paths)/bin/kolu}"
+    # THE DEPLOY'S SECOND BUILD: `.#koluBin` again, evaluated from the same flake
+    # source and commit string, with a different padi build id
+    # (`padiBuildIdOverride`), which a Nix-built server bakes and no env can
+    # change — only its `padi.drv` and `kolu-bin.drv` differ from the build
+    # above (flake.nix, `legacyPackages`). `kolu is deployed under this page`
+    # starts it in place of the running one, so the binder's build check drains
+    # padi as a real deploy's does (packages/tests/support/hooks.ts,
+    # `deployKoluServer`).
+    KOLU_SERVER_NEXT_BUILD="${KOLU_SERVER_NEXT_BUILD:-$(nix build .#koluBin-next-padi-build --no-link --print-out-paths)/bin/kolu}"
+    # This recipe's own two builds (near 0 when the caller handed both servers
+    # in, as `ci::e2e` does — that lane prints its own `e2e: dev-build=`).
+    echo "e2e: build=$(( $(date +%s) - build_start ))s"
     cd packages/tests
+    # How many scenarios this invocation will run (the real suite under this
+    # environment's `CUCUMBER_TAGS`; an upper bound per slice under
+    # `CUCUMBER_SHARD`), read before the lock so it is not time spent holding
+    # it. It caps the worker count below: each worker boots its own server +
+    # browser world, and `ci::e2e-prod` used to boot six or eight of them for
+    # two scenarios while holding the suite lock the full suite waits on.
+    scenarios="$({{ nix_shell_e2e }} node --import tsx governance/countScenarios.ts)" || scenarios=""
+    if [[ ! "$scenarios" =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "test: governance/countScenarios.ts did not print a whole number of scenarios (got '$scenarios'); refusing to size workers from it" >&2
+        exit 2
+    fi
     # Serialize the cucumber phase across CI runs sharing this host. odu fans
     # each PR's pipeline out independently, so several PRs' e2e lanes land on
     # rasam concurrently (observed: 3 suites = 18 servers + 18 Chromiums on
@@ -622,13 +753,26 @@ test: install
     # primitive (no flock(1) on darwin); a dead owner pid means a crashed run,
     # so the lock is stolen rather than waited on. After max-wait we proceed
     # unlocked — degraded mode is exactly today's behavior, never a deadlock.
-    # KOLU_E2E_LOCK=0 opts out (e.g. deliberate side-by-side local runs).
+    #
+    # The lock ALSO keeps two invocations in ONE checkout apart, which the
+    # harness needs: they share `packages/tests/reports/` — the message stream
+    # and its reduction (`messages.ndjson`, `e2e-timing.json`), the HTML
+    # report, and the per-worker server and padi logs, one of which a deploy
+    # step reads to decide the deploy landed. So KOLU_E2E_LOCK=0 opts out for
+    # runs in SEPARATE checkouts only (e.g. deliberate side-by-side local
+    # runs); `ci::e2e-prod` and its run's suite share a checkout and take turns.
+    lock_start="$(date +%s)"
     if [ "${KOLU_E2E_LOCK:-1}" != 0 ]; then
         # `lock` is what cleanup() rms — assign it ONLY after mkdir succeeds.
-        # A waiter that set lock=path then died on `sleep 15` used to delete
+        # A waiter that set lock=path then died while sleeping used to delete
         # a live peer's suite lock (cleanup saw a non-empty path).
+        #
+        # Polled every second: the holder is usually a short lane beside this
+        # one (two scenarios), and a 15 s poll made the full suite sit idle for
+        # most of a poll after the lock was free. "waiting" is said once.
         candidate=/tmp/kolu-e2e-suite.lock
         deadline=$(( $(date +%s) + 3600 ))
+        said_waiting=0
         while true; do
             if mkdir "$candidate" 2>/dev/null; then
                 lock=$candidate
@@ -645,10 +789,15 @@ test: install
                 echo "e2e-lock: waited 60m on pid ${owner:-?}; proceeding unlocked"
                 break
             fi
-            echo "e2e-lock: another suite holds $candidate (pid ${owner:-?}); waiting..."
-            sleep 15
+            if [ "$said_waiting" = 0 ]; then
+                echo "e2e-lock: another suite holds $candidate (pid ${owner:-?}); waiting..."
+                said_waiting=1
+            fi
+            sleep 1
         done
     fi
+    # Always printed, 0 when nothing held the lock (or the lock is opted out).
+    echo "e2e-lock: waited $(( $(date +%s) - lock_start ))s"
     # Each shard of a sharded `ci::e2e` is its own box with its own lease, so
     # this stays a per-host decision: the odu venue pool leases each CI host
     # exclusively, so external load is not an input to capacity. Size
@@ -658,10 +807,13 @@ test: install
     # measured platform cap above and a minimum of one. In particular, never
     # sample the one-minute load average here: it trails the Nix build that runs
     # before Cucumber and made an idle 10-core venue start just one worker.
+    # Last, never more workers than scenarios to give them (`scenarios` above):
+    # a worker with nothing to run still costs its boot.
     par=$(( (cores + 2) / 3 ))
     if (( par < 1 )); then par=1; fi
     if (( par > cap )); then par=$cap; fi
-    echo "e2e: workers=$par (cores=$cores cap=$cap)"
+    if (( scenarios >= 1 && scenarios < par )); then par=$scenarios; fi
+    echo "e2e: workers=$par (cores=$cores cap=$cap scenarios=$scenarios)"
     # No `pnpm install` here: the `install` dep (and, in CI, the ci::install
     # node) already installed the whole workspace, packages/tests included. A
     # second `pnpm install` re-links the shared workspace `node_modules/.bin`,
@@ -670,7 +822,12 @@ test: install
     # very "two recipes shelling out to pnpm install race and corrupt each
     # other's node_modules" hazard ci/mod.just documents. CI invokes this recipe
     # with `just --no-deps test` so even the `install` dep can't race the unit lane.
-    KOLU_SERVER="$KOLU_SERVER" CUCUMBER_PARALLEL="$par" {{ nix_shell_e2e }} pnpm test
+    #
+    # The wall-clock second cucumber starts at, so a run record's node times
+    # can be read against it.
+    echo "e2e: cucumber-start epoch=$(date +%s)"
+    KOLU_SERVER="$KOLU_SERVER" KOLU_SERVER_NEXT_BUILD="$KOLU_SERVER_NEXT_BUILD" \
+        CUCUMBER_PARALLEL="$par" {{ nix_shell_e2e }} pnpm test
 
 # Fast self-contained e2e tests (no nix build, no separate dev server).
 # Builds client via pnpm, spawns server from source on random ports.
@@ -697,7 +854,10 @@ test-quick *args: install
     wrapper="$PWD/scripts/kolu-source-wrapper.sh"
     cd packages/tests
     {{ nix_shell_e2e }} pnpm install
-    KOLU_SERVER="$wrapper" CUCUMBER_PARALLEL={{ cucumber_parallel }} \
+    # The source wrapper reads the padi build id from its env, so the deploy's
+    # second build is the same wrapper started with another id (hooks.ts).
+    KOLU_SERVER="$wrapper" KOLU_SERVER_NEXT_BUILD="$wrapper" \
+        CUCUMBER_PARALLEL={{ cucumber_parallel }} \
         {{ nix_shell_e2e }} pnpm test {{ args }}
 
 # Dev-mode smoke: boot `just dev` on random ports, load Kolu in a real browser,
@@ -757,6 +917,12 @@ smoke:
 # What a `deltas` frame costs the client, before vs after the store rewrite
 # (juspay/kolu surface deltas frame). Prints the two arms per collection shape and
 # their relative speed — READ THE RATIO, not the absolute number.
+#
+# Runs in the `bench` vitest project, which resolves Solid's PRODUCTION tier —
+# what ships, and the only tier this is measurable in: the full dev-tier run,
+# with the attribution engine installed through the test projects' inherited
+# setup file (`@kolu/solid-test-setup`), died out of memory. The bench file
+# refuses the dev tier at module load, and only this project collects benches.
 bench-collection-deltas: install
     cd packages/surface && {{ nix_shell }} pnpm exec vitest bench --run src/solid/collectionDeltas.bench.ts
 

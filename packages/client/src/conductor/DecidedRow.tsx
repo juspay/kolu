@@ -1,0 +1,126 @@
+/** ONE THING DECIDED FOR THE HUMAN, on the work's own card — what the
+ *  question was, what it picked and why, when, and whether they have read it
+ *  back. A press opens the whole question, every option with the picked one
+ *  marked, and how this decision handed the work's pull request over on
+ *  green.
+ *
+ *  The card is the work's own page, so this row says nothing about which work
+ *  it is on; the works board draws the same decisions as an index beside their
+ *  record instead ({@link ./DecidedDesk}). Everything it says is read off the
+ *  item; the mark is the human's alone and moves the work's record through
+ *  `conductor.markDecisions`, so every device reads the one value.
+ */
+
+import { Option } from "effect";
+import type { MadeForYou } from "kolu-work";
+import { type Component, createSignal, Show } from "solid-js";
+import { useShownClock } from "../ui/shown";
+import DecidedDetail from "./DecidedDetail";
+import { followUpDraft, reverseDraft } from "./decidedDrafts";
+import { useConductor } from "./useConductor";
+import { ACTION } from "./WorkCardActions";
+import { pickedWords, whenOf } from "./workReadings";
+
+const DecidedRow: Component<{
+  readonly item: MadeForYou;
+}> = (props) => {
+  const [opened, setOpened] = createSignal(false);
+  const conductor = useConductor();
+  // "TODAY", "YESTERDAY" AND A WEEKDAY need a clock, and the one the board's
+  // clocks read moves once a minute: a row mounted before midnight says
+  // "yesterday" after it.
+  const now = useShownClock();
+  const when = (at: string): string => whenOf(at, new Date(now()));
+  return (
+    <li
+      data-testid="decided-row"
+      data-unread={props.item.read.kind === "unread" ? "true" : "false"}
+      data-key={props.item.key}
+      class="min-w-0 px-2 py-1.5 text-[0.7rem]"
+    >
+      <button
+        type="button"
+        aria-expanded={opened() ? "true" : "false"}
+        class="flex w-full min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm text-start hover:bg-surface-1"
+        onClick={() => setOpened((was) => !was)}
+      >
+        <span
+          aria-hidden="true"
+          class={[
+            "mt-1 h-1.5 w-1.5 shrink-0 rounded-full",
+            props.item.read.kind === "unread"
+              ? "border border-fg-3 bg-fg-3"
+              : "border border-edge",
+          ]}
+        />
+        <span class="shrink-0 text-fg-3">{props.item.label}</span>
+        <span class="min-w-0 flex-1 truncate text-fg">
+          {" — "}
+          {pickedWords(props.item)}
+        </span>
+      </button>
+      <Show when={Option.getOrUndefined(props.item.because)}>
+        {(because) => (
+          <p class="m-0 ps-3 text-[0.66rem] text-fg-2">“{because()}”</p>
+        )}
+      </Show>
+      <p class="m-0 ps-3 text-[0.6rem] text-fg-3">{when(props.item.at)}</p>
+      <Show when={opened()}>
+        <div
+          data-testid="decided-detail"
+          class="mb-1 mt-1 border-s border-edge ps-1.5"
+        >
+          <DecidedDetail item={props.item} />
+        </div>
+      </Show>
+      <div class="flex flex-wrap gap-1.5 ps-3 pt-1">
+        <button
+          type="button"
+          data-testid={
+            props.item.read.kind === "unread"
+              ? "decided-read"
+              : "decided-unread"
+          }
+          class={ACTION}
+          onClick={() =>
+            conductor.markDecisions(
+              props.item.work,
+              [props.item.decision],
+              props.item.read.kind === "unread" ? "read" : "unread",
+            )
+          }
+        >
+          {props.item.read.kind === "unread" ? "Mark read" : "Mark unread"}
+        </button>
+        {/* REVERSE asks the Conductor for something else on the SAME work —
+            only while it is in progress, because there is nothing left to
+            change on a finished one. It points the chat at the work and puts
+            the words in the box; nothing is sent. */}
+        <Show when={props.item.stands.kind === "open"}>
+          <button
+            type="button"
+            data-testid="decided-reverse"
+            title="Tell the Conductor you want something else. Nothing is sent until you press Send."
+            class={ACTION}
+            onClick={() => reverseDraft(props.item)}
+          >
+            Reverse…
+          </button>
+        </Show>
+        {/* FOLLOW UP asks for a NEW piece of work about it, on any work — the
+            whole chat, because the request is not about this one. */}
+        <button
+          type="button"
+          data-testid="decided-follow-up"
+          title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
+          class={ACTION}
+          onClick={() => followUpDraft(props.item)}
+        >
+          Follow up…
+        </button>
+      </div>
+    </li>
+  );
+};
+
+export default DecidedRow;

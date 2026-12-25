@@ -80,9 +80,19 @@ describe("the description ANNOTATION reaches the property node", () => {
         ),
       }),
     );
+    // Since effect 4.1, an integer check also emits the SAFE-integer range
+    // (`minimum`/`maximum` = ±`Number.MAX_SAFE_INTEGER`) wherever no tighter
+    // bound replaces it.
     expect(first).toEqual({
       type: "object",
-      properties: { n: { description: "blurb", type: "integer" } },
+      properties: {
+        n: {
+          description: "blurb",
+          type: "integer",
+          minimum: -Number.MAX_SAFE_INTEGER,
+          maximum: Number.MAX_SAFE_INTEGER,
+        },
+      },
       required: ["n"],
     });
 
@@ -98,7 +108,14 @@ describe("the description ANNOTATION reaches the property node", () => {
       ),
     ).toEqual({
       type: "object",
-      properties: { n: { type: "integer", description: "blurb" } },
+      properties: {
+        n: {
+          type: "integer",
+          description: "blurb",
+          minimum: -Number.MAX_SAFE_INTEGER,
+          maximum: Number.MAX_SAFE_INTEGER,
+        },
+      },
       required: ["n"],
     });
   });
@@ -143,10 +160,15 @@ describe("screen_text args → the JSON Schema a host reads", () => {
             format: "uuid",
           },
           tail: {
+            type: "integer",
+            // The safe-integer ceiling `Schema.Int` carries since effect 4.1;
+            // its floor is replaced by the tighter `exclusiveMinimum`.
+            maximum: Number.MAX_SAFE_INTEGER,
+            exclusiveMinimum: 0,
+            // Last: the blurb is annotated onto padi's finished
+            // `ScreenTextTailSchema`, after its checks.
             description:
               "Return only the last N lines (omit for the whole scrollback).",
-            type: "integer",
-            exclusiveMinimum: 0,
           },
         },
         required: ["id"],
@@ -315,12 +337,12 @@ describe("the wait tools' args → the JSON Schema a host reads", () => {
     expect(schema.required).toEqual(["name"]);
   });
 
-  it("wait_agentState advertises the three buckets as a literal enum", () => {
+  it("wait_agentState advertises the five buckets as a literal enum", () => {
     const until = property(toInputSchema(WaitAgentStateArgsSchema), "until");
     expect(until.type).toBe("array");
     expect(until.items).toEqual({
       type: "string",
-      enum: ["working", "awaiting", "waiting"],
+      enum: ["working", "awaiting", "waiting", "starting", "fresh"],
     });
     expect(until.minItems).toBe(1);
     expect(until.description).toMatch(/working \(thinking\/tool_use\)/);

@@ -283,6 +283,7 @@ export function followingWire<T extends WireTransport>(
       // A drop is the CURRENT generation's own business — the following wire
       // adds no recovery of its own, it only forwards.
       forceReconnect: () => held.transport.wire.forceReconnect(),
+      trySecondConnection: () => held.transport.wire.trySecondConnection(),
     },
     // NOT `async`: the swap is synchronous and so is every refusal it makes. A
     // rejected promise here would let a caller's whole handover run before it

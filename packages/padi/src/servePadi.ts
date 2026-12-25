@@ -17,13 +17,15 @@
  * `setPadiActivityFeedStore`, see `./confStores.ts`); the wire members live here.
  */
 
-import { rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import {
+  DEFAULT_PADI_ROSTER,
   DEFAULT_PADI_VERSION,
   isPadiDeclaredError,
   KavalContractSkew,
   PADI_SURFACE_VERSION,
   type PadiIdentity,
+  type PadiProgramNotification,
   type PadiStatus,
   type PadiTerminal,
   type PadiWatchStatesInput,
@@ -55,25 +57,37 @@ import {
   DEFAULT_MIRROR_SCROLLBACK,
   SNAPSHOT_SCROLLBACK,
 } from "kaval";
-import { worktreeCreate, worktreeRemove } from "kolu-git";
+import { isInsideFolder, pathAbsenceOf, readProcessesInside } from "kolu-io";
+import {
+  worktreeCheck,
+  worktreeCreate,
+  worktreeRemove,
+  worktreeRetire,
+} from "kolu-git";
 import type { Logger } from "pino";
 import { createFinishQuiet } from "./activity/finishQuiet.ts";
 import { createLiveActivitySource } from "./activity/liveActivity.ts";
 import { EMPTY_URGENCY } from "./activity/urgency.ts";
+import { startProgramNotificationFeed } from "./activity/programNotifications.ts";
 import { createEdgeMemory } from "./attention/edgeMemory.ts";
 import {
   agentDistroSettingStore,
   onAgentDistroReport,
+  onAgentDistroSettingPush,
   onAgentDistroSettingWrite,
 } from "./agentDistro/agentDistro.ts";
+import { agentModelLaunch } from "./agentDistro/models.ts";
+import { listAgentModels, modelListStream } from "./agentDistro/modelList.ts";
 import { agentDistroBake } from "./agentDistro/bake.ts";
 import { createEventSeq } from "./attention/eventSeq.ts";
-import { createFleetGate } from "./attention/fleetGate.ts";
+import { createFleetGate, setServingFleetGate } from "./attention/fleetGate.ts";
 import { createSettleEvents } from "./attention/settleEvents.ts";
 import { createStateWatchHub } from "./attention/stateWatch.ts";
 import { stateWatchSource } from "./attention/stateWatchStream.ts";
 import { createWatchRegistry } from "./attention/watchRegistry.ts";
 import { specOf, watchFilterOf, watchSpecOf } from "./attention/watchSpec.ts";
+import { branchCheckoutStream } from "./branchCheckout.ts";
+import { branchPrStream } from "./branchPr.ts";
 import type {
   EndpointGrid,
   TerminalAttachFrame,
@@ -88,10 +102,13 @@ import {
   MEMORY_SAMPLE_INTERVAL_MS,
   samplePadiMemory,
 } from "./memorySampler.ts";
+import type { PadiDiagnosticsHandle } from "./diagnostics/index.ts";
+import { callScoped } from "./diagnostics/calls.ts";
 import {
   newTerminalPolicyStore,
   resolveNewTerminalTheme,
 } from "./newTerminalTheme.ts";
+import { padiSurfaceCtx } from "./padiSurfaceCtx.ts";
 import { readPreview } from "./preview.ts";
 import {
   onDaemonStatusChange,
@@ -101,6 +118,7 @@ import {
 import { recycleLocalKaval } from "./ptyHost/restartLocal.ts";
 import { pulseSource } from "./pulseSource.ts";
 import { renderScreenImage } from "./screenImage.ts";
+import { readScreenTail } from "./screenTextTail.ts";
 import { cancelPendingAutosave } from "./session/autosaveGate.ts";
 import {
   requirePadiActivityFeedStore,
@@ -123,6 +141,7 @@ import {
   requireActiveTerminal,
   requireMutableTerminal,
   snapshotFor,
+  terminalIds,
   terminalNotFound,
 } from "./terminal-registry.ts";
 import {
@@ -181,19 +200,21 @@ type PadiDeps = ImplementSurfaceDeps<typeof padiSurface.spec>;
  * it receives the AbortSignal the call's fiber owns, which is how a superseded
  * read (`fs.filePreviewTag`) still aborts mid-flight now that there is no
  * `signal` on the handler options (D10/#18).
+ *
+ * The body runs LATER, on the fiber, outside whatever async context built the
+ * handler. `callScoped` (`diagnostics/calls.ts`) captures the call scope in
+ * force NOW, runs the body inside it and marks the Effect, as one act; without
+ * the capture every call would report zero time in children.
  */
 function handle<A, E>(
   body: (signal: AbortSignal) => A | Promise<A>,
 ): Effect.Effect<A, E> {
-  return Effect.catch(
-    Effect.tryPromise({
-      try: async (signal) => body(signal),
-      catch: (err: unknown) => err,
-    }),
-    (err) =>
+  return callScoped(body, (attempt) =>
+    Effect.catch(attempt, (err) =>
       isPadiDeclaredError(err)
         ? Effect.fail(err as E)
         : (Effect.die(err) as Effect.Effect<A, E>),
+    ),
   );
 }
 
@@ -251,7 +272,15 @@ async function* attachFrames(
       signal,
       resizeTo,
     );
-  yield { kind: "snapshot", data: snapshot, topLine, reflowEpoch, grid };
+  // `grid === null` is the attachment that describes no screen — the consumer
+  // tore the attach down before kaval answered. Emit no snapshot frame for it:
+  // a snapshot states the grid its bytes are laid out at, and there are no
+  // bytes. The deltas loop below then ends immediately on the same teardown.
+  if (grid !== null) {
+    yield { kind: "snapshot", data: snapshot, topLine, reflowEpoch, grid };
+  }
+  // Deltas and `resized` frames pass through in the order the endpoint produced
+  // them — the ordering IS the guarantee a `resized` carries.
   for await (const frame of deltas) yield frame;
 }
 
@@ -266,6 +295,66 @@ const scopeRefused = (message: string, idField: "id" | "ids"): Error =>
   new Error(
     `${message} Omit \`${idField}\` to watch the whole fleet, or drop it from \`ignoreIds\`.`,
   );
+
+/** HOW MANY TERMINALS THIS HOST HOLDS STAND IN `folder` — every arm, because
+ *  a terminal's folder is a fact about its record, not about whether its PTY is
+ *  alive: an asleep one keeps the folder it will come back to, and a parked one
+ *  (waiting for a restore) names the folder it was in when the reboot killed
+ *  it. A new arm of the terminal record fails this switch's type check rather
+ *  than silently counting as "not in it". */
+function terminalsStandingIn(folder: string): number {
+  /** What a spelling of a folder came to, once per record — a fleet holds few
+   *  distinct folders, and every arm asks the same question. */
+  const seen = new Map<string, "inside" | "outside" | "unknown">();
+  let count = 0;
+  for (const record of registryMap<PadiTerminal>(composePadiTerminal).values())
+    switch (record.state) {
+      case "active":
+      case "sleeping":
+      case "parked": {
+        // COMPARED BY REAL PATH. A sleeping or parked record's `cwd` is the
+        // shell's own spelling — a home reached through a link,
+        // `/tmp` against a Mac's `/private/tmp` — and it has no program for
+        // the process read to catch it, so the record is its only guard. A
+        // spelling kolu cannot resolve is counted as inside: unknown keeps
+        // the folder.
+        let said = seen.get(record.cwd);
+        if (said === undefined) {
+          const real = realPathOf(record.cwd);
+          said =
+            real.kind === "gone"
+              ? "outside"
+              : real.kind === "unknown"
+                ? "unknown"
+                : isInsideFolder(folder, real.path)
+                  ? "inside"
+                  : "outside";
+          seen.set(record.cwd, said);
+        }
+        if (said !== "outside") count += 1;
+        break;
+      }
+      default:
+        record satisfies never;
+    }
+  return count;
+}
+
+/** A FOLDER'S REAL PATH, or why it cannot be compared: gone (nothing is in
+ *  it) or unreadable (kolu must not conclude anything). The meaning of the
+ *  failure is kolu-io's `pathAbsenceOf`, the one statement of it. */
+function realPathOf(
+  path: string,
+):
+  | { readonly kind: "at"; readonly path: string }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unknown" } {
+  try {
+    return { kind: "at", path: realpathSync(path) };
+  } catch (error) {
+    return { kind: pathAbsenceOf(error) };
+  }
+}
 
 /** The DAEMON-LIFETIME teardown for everything `buildPadiSurfaceDeps` stands up
  *  and keeps running past its own return: the finish-quiet tracker (its kaval
@@ -304,8 +393,13 @@ export function buildPadiSurfaceDeps(deps: {
   /** padi's resolved state-root — the `hostInventory` poll read resolves the
    *  held-kaval fallback address from it (`samplePadiHostInventory`). */
   stateRoot: string;
+  /** padi's diagnostics (`./diagnostics/index.ts`) — times every procedure
+   *  call and answers `diagnostics.read`. Started by the daemon boot, which
+   *  owns its lifetime. */
+  diagnostics: PadiDiagnosticsHandle;
 }): PadiDeps {
-  const { endpoint, log, startedAt, commit, lifetime, stateRoot } = deps;
+  const { endpoint, log, startedAt, commit, lifetime, stateRoot, diagnostics } =
+    deps;
   // Read the agent-distro bake NOW so a broken one (a half bake, a listing that
   // does not parse) crashes the daemon at boot rather than at the first spawn.
   agentDistroBake();
@@ -316,8 +410,19 @@ export function buildPadiSurfaceDeps(deps: {
   disposeStanding = undefined;
   // EF2 — daemon-lifetime finish tracker + standing kaval activity sub. Dual-edge
   // with terminals via `finish.project` (quiet-exit re-folds without an
-  // agent-state change).
-  const finish = createFinishQuiet({ log });
+  // agent-state change). The same window settles an agent padi is waiting on
+  // — `starting`, or `prompted` with no transcript yet: one whose screen went
+  // quiet is reported back into ITS terminal's agent detector, which publishes
+  // it `fresh` (`TerminalEndpoint.noteScreenSettled`). A terminal gone by then
+  // has no detector left to tell.
+  const finish = createFinishQuiet({
+    log,
+    onSettled: (id) => {
+      const entry = getActiveTerminal(id);
+      if (entry)
+        resolveTerminalEndpoint(entry.meta.location).noteScreenSettled(id);
+    },
+  });
 
   // SETTLE EVENTS → the standing subscriptions. One event source — "a terminal
   // just started needing someone", derived from the SAME urgency level the Dock
@@ -336,11 +441,25 @@ export function buildPadiSurfaceDeps(deps: {
   // knowable only from the frame that still had it — so it is remembered once,
   // by the producer below, and read by both.
   const watchEdges = createEdgeMemory();
-  // Has a REAL fleet been seen yet? The serve-time empty seed is gated on this,
-  // once, in the `urgency` cell below — see `fleetGate.ts` for what the frame
-  // would otherwise cost each consumer. Per-serve rather than module-scoped, so
-  // a servePadi rebuild in tests starts unseeded exactly as a fresh daemon does.
-  const fleetGate = createFleetGate();
+  // HAS THIS PADI FINISHED ADOPTING, AND WHO IS HERE? The serve-time empty seed
+  // is gated on the first half, once, in the `urgency` cell below — see
+  // `fleetGate.ts` for what the frame would otherwise cost each consumer — and
+  // both halves ride the `roster` cell as ONE value, because the consumer they
+  // cost most was across a wire (the Conductor's watch, reading "not listed" as
+  // "dead"; #2376) and a projection delivers two members apart. The census is
+  // read from the REGISTRY at publish time, which is the authority for which
+  // terminals exist. Per-serve rather than module-scoped, so a servePadi
+  // rebuild in tests starts unseeded exactly as a fresh daemon does; REGISTERED
+  // as the serving gate so the moments that move a roster for real — the boot's
+  // endpoint reconcile, the recycle routine, and each terminal registered or
+  // dropped — can reach it from the modules they live in.
+  const fleetGate = createFleetGate({
+    publish: (roster) => {
+      padiSurfaceCtx.cells.roster.set(roster);
+    },
+    census: terminalIds,
+  });
+  setServingFleetGate(fleetGate);
   const settleEvents = createSettleEvents({
     log,
     seq: watchSeq,
@@ -373,13 +492,22 @@ export function buildPadiSurfaceDeps(deps: {
   const unsubscribeSettle = settleEvents.onFrame((events) =>
     watchRegistry.acceptSettle(events),
   );
+  // Program notifications — a program's bell or OSC 9 / 99 / 777 message, kept
+  // per terminal for the `programNotifications` cell. Daemon-lifetime kaval
+  // subscriptions, stopped with the rest of the standing set.
+  const stopProgramNotifications = startProgramNotificationFeed(log);
   disposeStanding = () => {
+    // The serving gate goes with the serve it belongs to: a rebuilt padi
+    // surface must not have a dead gate publishing through its ctx.
+    setServingFleetGate(null);
+    fleetGate.dispose();
     unsubscribeSettle();
     watchRegistry.dispose();
     stateWatch.dispose();
     settleEvents.dispose();
     watchEdges.dispose();
     finish.dispose();
+    stopProgramNotifications();
   };
 
   // The padi memory / host-inventory poll cells fire on their fixed cadence AND the
@@ -434,6 +562,12 @@ export function buildPadiSurfaceDeps(deps: {
       // time, the `hello` twin every `padiMap` entry can read directly (see
       // `PadiIdentitySchema`'s doc comment in `surface.ts`).
       identity: { store: inMemoryStore(padiIdentity) },
+      // Read-only: WHETHER THE ROSTER IS EVIDENCE. Written only by the roster
+      // gate above, which is the same fact the attention folds gate their
+      // serve-time empty seed on — one fact, one writer, so the wire and padi's
+      // own consumers cannot hold two opinions. `settling` until the boot's
+      // endpoint reconcile (or a recycle's re-park) says otherwise.
+      roster: { store: inMemoryStore(DEFAULT_PADI_ROSTER) },
       // Read-only build-currency axis — the expected-kaval identity, a build
       // constant seeded once at boot (the client's kaval-update nudge — the
       // amber pip + tooltip, via `kavalStale` — reads it against the connected
@@ -446,9 +580,13 @@ export function buildPadiSurfaceDeps(deps: {
       // The Agents setting the binding kolu-server pushes. The SAME module store
       // the spawn path resolves against (`newTerminalLayer`); `onWrite`
       // publishes the host status for it. Only for a CHANGED value — the spec's
-      // `equals` drops a reconnect's identical re-push.
+      // `equals` drops a reconnect's identical re-push. `onMutate` hears EVERY
+      // push, that one included: the fact that the binder has told this
+      // process the setting at all, which a restore kolu starts by itself waits
+      // for.
       agentDistro: {
         store: agentDistroSettingStore,
+        onMutate: onAgentDistroSettingPush,
         onWrite: onAgentDistroSettingWrite,
       },
       // Read-only: written only by the agent-distro module. `off` until the
@@ -467,6 +605,13 @@ export function buildPadiSurfaceDeps(deps: {
       // card, the Ports section's "elsewhere on this host" group, and kolu-server's
       // forward reaper. In-memory: a reading is re-derived within a pass of boot.
       hostListeners: { store: inMemoryStore(UNKNOWN_HOST_LISTENERS) },
+      // The latest program notification of each terminal running no agent —
+      // written only by the program-notification feed above. In-memory: a
+      // notification is a moment, and a restarted padi has missed none it
+      // could still ring for.
+      programNotifications: {
+        store: inMemoryStore<readonly PadiProgramNotification[]>([]),
+      },
       // The running kaval + padi daemons on THIS padi's host — the "Running daemons"
       // leak diagnostic. A DERIVED member fed by a POLL source: `samplePadiHostInventory`
       // scans the host (reading padi's serve socket from the module global set at boot),
@@ -505,14 +650,18 @@ export function buildPadiSurfaceDeps(deps: {
       // dedup point. No `store`/`equals` here — the graph is the one writer.
       urgency: derived.cell(($) => {
         const terminals = $.terminals();
-        // THE SERVE-TIME EMPTY SEED, gated ONCE at the only thing that produces
-        // it. This cell runs at serve time, BEFORE the endpoint has booted and
-        // adopted kaval's terminals, so its first frame is an information-free
-        // empty registry, and every consumer downstream treats a frame as
-        // evidence. The gate (and the half that is easy to lose — it OPENS once
-        // and stays open, so a later empty fleet is a real "everything exited")
-        // is `fleetGate.ts`, where it is pinned. The frame stops HERE, and
-        // everything downstream may trust what it is fed.
+        // THE FRAMES NOBODY HAS LOOKED AT, gated ONCE at the only thing that
+        // produces them. This cell runs at serve time, BEFORE the endpoint has
+        // booted and adopted kaval's terminals, so its first frame is an
+        // information-free empty registry; and right after adoption it lists
+        // every survivor with no agent read yet. Every consumer downstream
+        // treats a frame as evidence. The gate (and the half that is easy to
+        // lose — it OPENS once and stays open, so a later empty fleet is a real
+        // "everything exited") is `fleetGate.ts`, where it is pinned. The frame
+        // stops HERE, and everything downstream may trust what it is fed; the
+        // wire is told it is not evidence (`settled: false`). `admit` also
+        // reads the gate's own generation, so the fold re-runs when the last
+        // survivor is read even if that read changed no record.
         if (!fleetGate.admit(terminals)) {
           return EMPTY_URGENCY;
         }
@@ -690,6 +839,28 @@ export function buildPadiSurfaceDeps(deps: {
         },
       },
       ...fsGit.streams,
+      // THE PULL REQUEST OF A BRANCH (7.4) — the same `subscribePr` watcher the
+      // per-terminal PR sensor runs, asked about a repository and a branch
+      // instead of about a terminal, or asked about one pull request by number
+      // for a work that already holds one. One implementation, two callers: see
+      // `./branchPr.ts` for why a branch needs a door of its own.
+      pullRequest: {
+        source: ({ repoPath, ask }) => branchPrStream({ repoPath, ask }, log),
+      },
+      // WHERE A BRANCH IS CHECKED OUT (7.13) — git's answer for a repository
+      // and a branch, followed as worktrees come and go and checkouts switch.
+      // How a Conductor work learns its folder by its own key: see
+      // `./branchCheckout.ts`.
+      branchCheckout: {
+        source: ({ repoPath, branch }) =>
+          branchCheckoutStream({ repoPath, branch }, log),
+      },
+      // THE SETUP FORM'S MODEL LIST (7.18) — remembered per harness, folder
+      // and layer, shown at once and checked again on every open. See
+      // `./agentDistro/modelList.ts`.
+      agentDistroModelList: {
+        source: ({ harness, cwd }) => modelListStream({ harness, cwd }),
+      },
       // The per-subscriber terminal byte stream — snapshot-first frame, then
       // live output, with the shipped overflow re-attach (#1591) riding on
       // through `reattachingDeltas`. Routed by the terminal's OWN location so a
@@ -733,7 +904,8 @@ export function buildPadiSurfaceDeps(deps: {
       },
     },
 
-    procedures: {
+    // Every leaf is timed under its dotted path (`diagnostics/calls.ts`).
+    procedures: diagnostics.timeProcedures({
       // Standing settle-event subscriptions. All three verbs are INSTANT — the
       // waiting happens on the caller's side, parked on `watchPulse`, so no
       // handler is held open for the minutes or hours a supervisor may idle
@@ -851,8 +1023,8 @@ export function buildPadiSurfaceDeps(deps: {
             // The old create-time `discardAllLocalParked()` traded a cosmetic parked
             // leak for silent data loss: with parked records invisible to
             // `snapshotSession`, a create then a close shrank the blob to nothing (PATH
-            // B). `session.restore` still takes the OTHER path — it CONSUMES each parked
-            // entry via the parked→active flip, never reaching here.
+            // B). `session.restore` still takes the OTHER path — it flips each parked
+            // entry to active in place, never reaching here.
             return info;
           }),
         kill: ({ input }) =>
@@ -1028,12 +1200,23 @@ export function buildPadiSurfaceDeps(deps: {
         state: ({ input }) =>
           handle(() => requireActiveTerminal(input.id).handle.getScreenState()),
         text: ({ input }) =>
-          handle(() =>
-            requireActiveTerminal(input.id).handle.getScreenText(
-              input.startLine,
-              input.endLine,
-            ),
-          ),
+          handle(() => {
+            const entry = requireActiveTerminal(input.id);
+            const { tail } = input;
+            if (tail === undefined) {
+              return entry.handle.getScreenText(input.startLine, input.endLine);
+            }
+            // The window's slack is the grid's height — the most blank viewport
+            // there can be below the cursor. A terminal no viewer has sized yet
+            // has no grid on its record; it then starts at N and widens, which
+            // costs reads, never the answer (see `readScreenTail`).
+            return readScreenTail(
+              (window) =>
+                entry.handle.getScreenText(undefined, undefined, window),
+              tail,
+              entry.snapshot.grid?.rows ?? 0,
+            );
+          }),
         history: ({ input }) =>
           handle(() =>
             requireActiveTerminal(input.id).handle.getHistory(
@@ -1139,6 +1322,69 @@ export function buildPadiSurfaceDeps(deps: {
             log.info({ worktree: input.worktreePath }, "worktree remove");
             unwrapGit(await worktreeRemove(input.worktreePath, log));
           }),
+        // THE CAREFUL REMOVAL, in the one order that can lose nothing: git's
+        // read-only check; the terminals this host holds; the programs the OS
+        // says are in the folder, LAST and after every git child above has
+        // exited; then the plain, unforced removal.
+        worktreeRetire: ({ input }) =>
+          handleEffect(
+            Effect.gen(function* () {
+              log.info(
+                { repo: input.repoPath, branch: input.branch },
+                "worktree retire",
+              );
+              const check = yield* Effect.promise(() =>
+                worktreeCheck(input.repoPath, input.branch, input.pushed),
+              );
+              if (check.kind !== "clean") return check;
+              // THE FOLDER KOLU SAVED FROM IS A GUARD, NEVER THE TARGET.
+              // After a work ends its record stops moving, so the folder kolu
+              // listed `.waterfall/` from and the folder git names now can be
+              // two different places — and a `.waterfall/` nobody copied
+              // would go with the wrong one.
+              const saved = realPathOf(input.savedFrom);
+              if (saved.kind !== "at" || saved.path !== check.path)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "folder-moved" as const },
+                };
+              const terminals = terminalsStandingIn(check.path);
+              if (terminals > 0)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "terminals" as const, count: terminals },
+                };
+              // THE LAST READ BEFORE REMOVING — a shell, a build or an editor
+              // with the folder as its cwd keeps it.
+              const processes = yield* readProcessesInside(check.path, log);
+              if (processes.kind === "unknown")
+                return {
+                  kind: "kept" as const,
+                  why: {
+                    kind: "processes-unknown" as const,
+                    words: processes.words,
+                  },
+                };
+              if (processes.count > 0)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "processes" as const, count: processes.count },
+                };
+              const answer = yield* Effect.promise(() =>
+                worktreeRetire(
+                  input.repoPath,
+                  input.branch,
+                  { path: check.path, head: check.head },
+                  log,
+                ),
+              );
+              log.info(
+                { repo: input.repoPath, branch: input.branch, answer },
+                "worktree retired",
+              );
+              return answer;
+            }),
+          ),
       },
 
       scratch: {
@@ -1233,9 +1479,13 @@ export function buildPadiSurfaceDeps(deps: {
 
       // kolu-server's word on a delivery to this host — the only way agents
       // reach it: padi records the set that landed, points `current` at its
-      // package, and publishes.
+      // package, and publishes. `models` asks the serving package which models
+      // a harness offers here — the setup form's model question — and
+      // `launch` how a launch takes one, which is all a start reads.
       agentDistro: {
         report: ({ input }) => handle(() => onAgentDistroReport(input)),
+        models: ({ input }) => handleEffect(listAgentModels(input)),
+        launch: ({ input }) => handle(() => agentModelLaunch(input)),
       },
       session: {
         restore: ({ input }) => handle(() => restoreSession(input)),
@@ -1257,6 +1507,12 @@ export function buildPadiSurfaceDeps(deps: {
         restore: ({ input }) =>
           handle(() => restorePadiStateBackup(stateRoot, input)),
       },
-    },
+
+      // Why this padi is slow — assembled when asked, from instruments that
+      // are always on (`./diagnostics/index.ts`).
+      diagnostics: {
+        read: () => handle(() => diagnostics.read()),
+      },
+    }),
   };
 }

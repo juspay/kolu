@@ -70,6 +70,8 @@ import {
 } from "kolu-common/surface";
 import { match, P } from "ts-pattern";
 import type { PaneNode } from "../../terminal/terminalTree";
+import { sameEach } from "../../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 
 // The row's PAINT fold — `DockRowBucket`, the overlay precedence, and
 // `paintDockRow` — moved out with the row itself (`@kolu/solid-dockrow`): a
@@ -109,10 +111,13 @@ function classifyDockRow(
   // a given state identically to every `agentProjection` consumer (pinned by the
   // parity test). `awaiting_user` → need, the working states → work, and
   // everything else — a `waiting` post-turn agent, an unknown state, or no
-  // agent at all — → idle. A never-touched plain shell (no agent, no recency)
-  // keeps its quieter `none` bucket below idle.
-  const agent = activeArm(meta)?.agent;
-  switch (agentUrgency(agent)) {
+  // agent at all — → idle. With no agent, the terminal's reporting program
+  // ranks through the same fold the attention partition reads, so a blocked
+  // or failed program is `awaiting` and a working one `working`. A
+  // never-touched plain shell (no agent, no program, no recency) keeps its
+  // quieter `none` bucket below idle.
+  const live = activeArm(meta);
+  switch (agentUrgency(live?.agent, live?.program)) {
     case "need":
       return "awaiting";
     case "work":
@@ -124,8 +129,9 @@ function classifyDockRow(
       // separate padi writes: the composed record carries a fresh agent before
       // `lastActivityAt` is stamped. Reading recency alone put that frame's row
       // in `none`, a bucket `rankSubRow` asserts an agent split cannot reach —
-      // and the throw escapes the dock's memo, taking the whole Dock down.
-      if (agent) return "idle";
+      // and the throw escapes the dock's memo, taking the whole Dock down. A
+      // program that has reported is not a plain shell either.
+      if (live?.agent || live?.program) return "idle";
       return meta.lastActivityAt !== null ? "idle" : "none";
   }
 }
@@ -197,18 +203,23 @@ type ShellSubDockOrderBucket = Extract<
   SubDockOrderBucket,
   "idle" | "none" | "sleeping"
 >;
-type AgentSubDockOrderBucket = Exclude<SubDockOrderBucket, "none" | "sleeping">;
+type ReportingSubDockOrderBucket = Exclude<
+  SubDockOrderBucket,
+  "none" | "sleeping"
+>;
 
-/** Kind tags the order-bucket arm once while ranking. Paint/pip/unread ride the
- * shared fold on every surface — never re-gated by kind at the render site. */
+/** Kind tags the order-bucket arm once while ranking: a `shell` split is quiet
+ *  by construction, a `reporting` one has an agent, or a program reporting its
+ *  status, that can rank it awaiting or working. Paint/pip/unread ride the
+ *  shared fold on every surface — never re-gated by kind at the render site. */
 type SubDockRow =
   | (SubDockRowCore & {
       kind: "shell";
       bucket: ShellSubDockOrderBucket;
     })
   | (SubDockRowCore & {
-      kind: "agent";
-      bucket: AgentSubDockOrderBucket;
+      kind: "reporting";
+      bucket: ReportingSubDockOrderBucket;
     });
 
 export type RankedDockRow = DockRowCore & {
@@ -283,7 +294,15 @@ export function tsRank(ts: number | null): number {
  *  very rows this projection exists to surface. It is the STORE's pane index —
  *  the same one the canvas flattens into its tab strip — so the Dock and the
  *  canvas cover the same terminals by construction rather than by two walks
- *  that have to be kept in step. */
+ *  that have to be kept in step.
+ *
+ *  WHOLE-LIST, and therefore PURE ONLY. This is the composition of the four
+ *  primitives below — {@link flattenPaneTree}, {@link rankPaneRow},
+ *  {@link prunePaneRows}, {@link rankTileRow} — and it is where the
+ *  classification rules are stated and pinned. A REACTIVE caller must not use
+ *  it: reading every tile's record and every pane's on one scope is what put
+ *  the dock's memo past the wide-scope judge (`WIDE_SCOPE_DEPS`).
+ *  `useDockOrder` folds the primitives per tile and per pane instead. */
 export function rankDockRows(
   ids: readonly TerminalId[],
   getMeta: (id: TerminalId) => TerminalMetadata | undefined,
@@ -293,30 +312,161 @@ export function rankDockRows(
 ): RankedDockRow[] {
   const rows: RankedDockRow[] = [];
   for (const id of ids) {
-    const meta = getMeta(id);
-    if (!meta) continue;
-    const subRows = rankSubTree(getPaneTree(id), getMeta, classOf, id);
-    let recencyAt = rowRecencyAt(meta);
-    for (const sub of subRows) {
-      if (tsRank(sub.ts) > tsRank(recencyAt)) recencyAt = sub.ts;
+    const subRows: SubDockRow[] = [];
+    for (const pane of flattenPaneTree(getPaneTree(id), id)) {
+      const sub = rankPaneRow(pane, getMeta, classOf);
+      if (sub) subRows.push(sub);
     }
-    const parked = isStale(recencyAt);
-    // Read the attention class ONCE and carry both answers off it: the paint
-    // bucket (class, narrowed by the dormancy overlay) and the raw membership
-    // fact (`asking`). One read, so the row's colour and the strip's membership
-    // can never come off two different frames of the same fold.
-    const klass = classOf(id);
-    rows.push({
+    const row = rankTileRow(
       id,
-      bucket: classifyDockRow(meta, parked),
-      pip: paintDockRow(meta, klass, parked),
-      asking: klass === "asking",
-      ts: recencyAt,
-      subRows,
-    });
+      prunePaneRows(id, subRows),
+      getMeta,
+      isStale,
+      classOf,
+    );
+    if (row) rows.push(row);
   }
   return rows;
 }
+
+/** ONE PANE OF A TILE, lifted out of the tile's pane TREE: which terminal it
+ *  is, which terminal it hangs under, and how deep. The tree is the parent
+ *  fact here — a row's `data-parent-id` must agree with the nesting it was
+ *  built into — so the edge travels with the pane rather than being re-read off
+ *  the metadata projection, which lags a reparent by a frame. */
+export type DockPaneRef = {
+  id: TerminalId;
+  parentId: TerminalId;
+  depth: number;
+};
+
+/** Two readings of ONE pane reference — what a pane IS, rather than the object
+ *  {@link flattenPaneTree} minted for it this run. */
+export const samePaneRef = (a: DockPaneRef, b: DockPaneRef): boolean =>
+  a.id === b.id && a.parentId === b.parentId && a.depth === b.depth;
+
+/** One tile's pane sequence, pane by pane. */
+export const samePaneRefs = sameEach(samePaneRef);
+
+/** The tile's pane TREE as the DEPTH-FIRST SEQUENCE the dock renders: each
+ *  pane immediately followed by its own panes, one level deeper. A grandchild
+ *  is a real parent→child edge — the Dock keeps that true tree, where the
+ *  canvas flattens the same panes into one tab strip (#2059) — and the depth
+ *  it carries is its indent, the only place the tree is visible once the DOM
+ *  has made every sub-entry a flat sibling.
+ *
+ *  Siblings arrive in the store's own order, never re-sorted: a tile's split
+ *  tabs used to sort needs-you-first-then-recency here, so the canvas and the
+ *  dock could show one tile's panes in two orders, and either could reshuffle
+ *  mid-glance.
+ *
+ *  Pure, and separate from the ranking below, because the ranking is per PANE:
+ *  a tile with ~28 panes whose row read every pane's metadata itself was wide
+ *  on its own row. */
+export function flattenPaneTree(
+  nodes: readonly PaneNode[],
+  parentId: TerminalId,
+  depth = 1,
+): DockPaneRef[] {
+  return nodes.flatMap((node) => [
+    { id: node.id, parentId, depth },
+    ...flattenPaneTree(node.children, node.id, depth + 1),
+  ]);
+}
+
+/** One pane's dock entry, or `undefined` while its record has not arrived.
+ *  IDs and projected metadata are independent reactive reads, so a missing
+ *  slot is this frame's answer, not an error — {@link prunePaneRows} is what
+ *  keeps the omission honest. */
+export function rankPaneRow(
+  pane: DockPaneRef,
+  getMeta: (id: TerminalId) => TerminalMetadata | undefined,
+  classOf: (id: TerminalId) => AttentionClass,
+): RankedDockRow["subRows"][number] | undefined {
+  return rankSubRow(pane.id, pane.parentId, pane.depth, getMeta, classOf);
+}
+
+/** Drop every pane whose PARENT was dropped. A row omitted for want of
+ *  metadata takes its own splits with it — an entry indented under a row that
+ *  isn't there reads as a lie — and because the sequence is depth-first, one
+ *  forward pass carrying the kept set decides it. */
+export function prunePaneRows(
+  tileId: TerminalId,
+  rows: readonly RankedDockRow["subRows"][number][],
+): RankedDockRow["subRows"][number][] {
+  const kept = new Set<TerminalId>([tileId]);
+  const out: RankedDockRow["subRows"][number][] = [];
+  for (const row of rows) {
+    if (!kept.has(row.parentId)) continue;
+    kept.add(row.id);
+    out.push(row);
+  }
+  return out;
+}
+
+/** Two readings of ONE pane's dock entry. Everything the entry carries, so a
+ *  row that holds still is a row no surface below it wakes for. */
+export const samePaneRow = (
+  a: RankedDockRow["subRows"][number],
+  b: RankedDockRow["subRows"][number],
+): boolean =>
+  a.id === b.id &&
+  a.parentId === b.parentId &&
+  a.depth === b.depth &&
+  a.kind === b.kind &&
+  a.bucket === b.bucket &&
+  a.pip === b.pip &&
+  a.asking === b.asking &&
+  a.ts === b.ts;
+
+/** The TILE's own row, over panes that are already ranked. Its recency is the
+ *  newest clock in the family (its own, or any pane's), which is what the
+ *  activity window parks the whole tile on. */
+export function rankTileRow(
+  id: TerminalId,
+  subRows: readonly RankedDockRow["subRows"][number][],
+  getMeta: (id: TerminalId) => TerminalMetadata | undefined,
+  isStale: (lastActivityAt: number | null) => boolean,
+  classOf: (id: TerminalId) => AttentionClass,
+): RankedDockRow | undefined {
+  const meta = getMeta(id);
+  if (!meta) return undefined;
+  let recencyAt = rowRecencyAt(meta);
+  for (const sub of subRows) {
+    if (tsRank(sub.ts) > tsRank(recencyAt)) recencyAt = sub.ts;
+  }
+  const parked = isStale(recencyAt);
+  // Read the attention class ONCE and carry both answers off it: the paint
+  // bucket (class, narrowed by the dormancy overlay) and the raw membership
+  // fact (`asking`). One read, so the row's colour and the strip's membership
+  // can never come off two different frames of the same fold.
+  const klass = classOf(id);
+  return {
+    id,
+    bucket: classifyDockRow(meta, parked),
+    pip: paintDockRow(meta, klass, parked),
+    asking: klass === "asking",
+    ts: recencyAt,
+    subRows,
+  };
+}
+
+/** Two readings of ONE tile's row. Its panes are compared by REFERENCE —
+ *  {@link samePaneRow} already gave each pane row a stable identity, so an
+ *  unchanged family is an unchanged array. */
+export const sameTileRow = (
+  a: RankedDockRow | undefined,
+  b: RankedDockRow | undefined,
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.id === b.id &&
+    a.bucket === b.bucket &&
+    a.pip === b.pip &&
+    a.asking === b.asking &&
+    a.ts === b.ts &&
+    sameMembers(a.subRows, b.subRows));
 
 /** Either half of a tile: the top-level row, or one of its splits at any depth.
  *  Spelled through `subRows` so `SubDockRow` stays module-private. */
@@ -380,52 +530,10 @@ export function needsYouEntries(row: RankedDockRow): NeedsYouEntry[] {
   return blocked.map((b) => ({ tile: row, blocked: b }));
 }
 
-/** Fold the tile's pane TREE into its dock sub-entries: siblings in the store's
- *  own order, each one immediately followed by its own splits, one level
- *  deeper. A grandchild is a real parent→child edge — the Dock keeps that true
- *  tree, where the canvas flattens the same panes into one tab strip (#2059).
- *
- *  Siblings used to sort needs-you-first-then-recency here, which meant a
- *  tile's split tabs could sit in one order on the canvas and another in the
- *  dock, and either could reshuffle mid-glance. Taking the store's order
- *  verbatim is what makes the two surfaces agree by construction.
- *
- *  The tree ARRIVES from the store (`getPaneTree`), the same index whose flat
- *  shape the canvas paints; this module only classifies it. Ranking
- *  used to walk the raw one-hop parent edge itself and stopped at depth 1, so a
- *  split of a split had a canvas tab and no dock row at all — a live terminal
- *  the Dock could not reach. Consuming the shared index is what makes that
- *  unspellable here: there is no traversal left to under-walk, and cycles /
- *  orphans are already resolved once, identically for both surfaces. */
-function rankSubTree(
-  nodes: readonly PaneNode[],
-  getMeta: (id: TerminalId) => TerminalMetadata | undefined,
-  classOf: (id: TerminalId) => AttentionClass,
-  /** The parent the nodes in `nodes` hang under — the tile for the first level,
-   *  then each split as the walk descends. Carried down rather than re-read off
-   *  the metadata edge: the tree IS the parent fact here, and a row's
-   *  `data-parent-id` must agree with the nesting it was built into. */
-  parentId: TerminalId,
-  depth = 1,
-): SubDockRow[] {
-  return nodes.flatMap((node) => {
-    const row = rankSubRow(node.id, parentId, depth, getMeta, classOf);
-    // IDs and projected metadata are independent reactive reads. Match the
-    // top-level row contract above: reading a missing slot subscribes this memo
-    // to its arrival, so omit the not-yet-paintable row for this frame; the
-    // reactive recomputation includes it. Its own splits wait with it — an
-    // entry indented under a row that isn't there reads as a lie.
-    if (!row) return [];
-    return [
-      row,
-      ...rankSubTree(node.children, getMeta, classOf, node.id, depth + 1),
-    ];
-  });
-}
-
 /** One split's entry. A sub-entry shares its parent's activity window fate, so
- *  it is never independently parked. Agent urgency buckets the entry; an
- *  agentless split naturally falls into the quiet tail. */
+ *  it is never independently parked. Agent urgency — or, with no agent, the
+ *  reporting program's — buckets the entry; a split with neither naturally
+ *  falls into the quiet tail. */
 function rankSubRow(
   id: TerminalId,
   parentId: TerminalId,
@@ -449,8 +557,8 @@ function rankSubRow(
     pip: paintDockRow(meta, klass, false),
     asking: klass === "asking",
   };
-  const agent = activeArm(meta)?.agent;
-  if (!agent) {
+  const live = activeArm(meta);
+  if (!live?.agent && !live?.program) {
     return match(bucket)
       .with(P.union("idle", "none", "sleeping"), (shellBucket) => ({
         ...core,
@@ -459,20 +567,20 @@ function rankSubRow(
       }))
       .with(P.union("awaiting", "working"), (invalidBucket) => {
         throw new Error(
-          `rankDockRows: agentless split ${id} classified as ${invalidBucket}`,
+          `rankDockRows: quiet split ${id} classified as ${invalidBucket}`,
         );
       })
       .exhaustive();
   }
   return match(bucket)
-    .with(P.union("awaiting", "working", "idle"), (agentBucket) => ({
+    .with(P.union("awaiting", "working", "idle"), (reportingBucket) => ({
       ...core,
-      kind: "agent" as const,
-      bucket: agentBucket,
+      kind: "reporting" as const,
+      bucket: reportingBucket,
     }))
     .with(P.union("none", "sleeping"), (invalidBucket) => {
       throw new Error(
-        `rankDockRows: agent split ${id} classified as ${invalidBucket}`,
+        `rankDockRows: reporting split ${id} classified as ${invalidBucket}`,
       );
     })
     .exhaustive();

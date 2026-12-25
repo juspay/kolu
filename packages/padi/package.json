@@ -26,18 +26,21 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test:daemon": "vitest run --exclude src/upgradeWindow/previousRelease.e2e.test.ts"
+    "test:daemon": "vitest run --project=!on-request"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
+    "@kolu/detect": "workspace:*",
     "@juspay/agent-distro": "workspace:*",
     "@kolu/agent-distro": "workspace:*",
     "@kolu/padi-client": "workspace:*",
     "@kolu/serve-dir": "workspace:*",
+    "@kolu/shell-quote": "workspace:*",
     "@kolu/surface": "workspace:*",
     "@kolu/surface-daemon": "workspace:*",
     "@kolu/surface-daemon-supervisor": "workspace:*",
     "@kolu/surface-remote": "workspace:*",
+    "@kolu/terminal-protocol": "workspace:*",
     "@kolu/terminal-vocab": "workspace:*",
     "@odu/service-client": "workspace:*",
     "anyagent": "workspace:*",
@@ -66,11 +69,10 @@
     "@babel/parser": "^7.29.2",
     "@kolu/daemon-test-gate": "workspace:*",
     "@kolu/log": "workspace:*",
-    "@kolu/shell-quote": "workspace:*",
     "@types/columnify": "^1.5.4",
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.1"
   }
 }

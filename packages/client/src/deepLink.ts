@@ -16,15 +16,22 @@
  *    #/t/<host>/<terminalId>                     → that host + the tile focused
  *    #/t/<host>/<terminalId>/code?path=<p>&line=<n>  → the Code tab, <p> open (at <n>)
  *    #/t/<host>/<terminalId>/inspector           → the Inspector tab
+ *    #/work/<workId>                             → the Conductor, that work's card
+ *    #/work/<workId>/ask/<askId>                 → …and that question brought into view
  *    #/settings                                  → the settings dialog
  *
  *  `line` lives INSIDE the code variant (a line without a path has no encoding),
  *  and `<host>` is carried as its encoded string (decoded at route time, exactly
- *  as the notification path does), never a decoded `HostKey`. */
+ *  as the notification path does), never a decoded `HostKey`. A `<workId>` is
+ *  ONE path segment — the work's id percent-encoded whole ({@link workLink}),
+ *  since the id itself carries `/` — and must read as a work id
+ *  (`kolu-work`'s `workIdParts`), or the link is refused. */
 
-import { Result, Schema } from "effect";
+import { Option, Result, Schema } from "effect";
 import { isEncodedHostKey } from "kolu-common/hostKey";
 import { type TerminalId, TerminalIdSchema } from "kolu-common/surface";
+import { type WorkId, workIdParts } from "kolu-work";
+import { hashSegments } from "./hashPath";
 
 /** zod's `safeParse` in Effect terms — a `Result`, so a bad id segment is a
  *  BRANCH (an `invalid` verdict) rather than a throw out of the parser. */
@@ -43,7 +50,39 @@ export type DeepLink =
       line: number | null;
     }
   | { kind: "inspector"; host: string; terminalId: TerminalId }
+  | WorkRoute
   | { kind: "settings" };
+
+/** THE ROUTE TO A WORK — its id, and the question to bring into view when
+ *  there is one. What a `#/work/…` link, a notification's click and the mark
+ *  on a dock row all carry. */
+export interface WorkRoute {
+  readonly kind: "work";
+  readonly work: WorkId;
+  readonly ask: string | null;
+}
+
+/** A work route from parts read off the outside world — a link's segments,
+ *  a notification's envelope — or why it is refused. The ONE check both
+ *  apply: an id that names no work key is not a work, and an ask is a
+ *  non-empty string. */
+export function workRouteOf(
+  work: unknown,
+  ask: unknown,
+): Result.Result<WorkRoute, string> {
+  if (typeof work !== "string" || Option.isNone(workIdParts(work)))
+    return Result.fail(`not a work id: ${String(work)}`);
+  if (ask !== null && (typeof ask !== "string" || ask === ""))
+    return Result.fail(`not a question id: ${String(ask)}`);
+  return Result.succeed({ kind: "work", work, ask });
+}
+
+/** THE ADDRESS OF A WORK, as a `#/…` fragment — what the mark on a dock row
+ *  points at. */
+export const workLink = (work: WorkId, ask: string | null = null): string =>
+  `#/work/${encodeURIComponent(work)}${
+    ask === null ? "" : `/ask/${encodeURIComponent(ask)}`
+  }`;
 
 /** The parse verdict. `none` — no deep link present (empty/bare hash, the normal
  *  app load): the router does nothing, silently. `invalid` — a non-empty hash
@@ -61,44 +100,32 @@ const invalid = (reason: string): ParsedDeepLink => ({
 
 /** Parse a raw `location.hash` (with or without the leading `#`) into a verdict. */
 export function parseDeepLink(hash: string): ParsedDeepLink {
-  // Strip a single leading "#", then split the path from the query. Only the
-  // /code route reads the query; other families tolerate (ignore) a stray query
-  // rather than reject an otherwise fully-valid route.
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
-  const qIndex = raw.indexOf("?");
-  const pathPart = qIndex === -1 ? raw : raw.slice(0, qIndex);
-  const queryPart = qIndex === -1 ? "" : raw.slice(qIndex + 1);
+  // The mechanics — the `#`, the query split, the segments, the decode — are
+  // the shared leaf's (`hashPath.ts`); what is this module's is the GRAMMAR
+  // over them and what each refusal means here: a route kolu never produced
+  // is a toast, an address with no route at all is silence.
+  const read = hashSegments(hash);
+  if (read.kind === "empty") return { kind: "none" };
+  if (read.kind === "bad") return invalid(read.reason);
+  const queryPart = read.query;
 
-  // An empty or bare-slash PATH carries no route — checked AFTER the query is
-  // split off, so a root hash with an incidental query (`#/?utm=x`, a bookmark
-  // saved with a trailing `?`) is `none`, not a false "invalid" toast.
-  if (pathPart === "" || pathPart === "/") return { kind: "none" };
-
-  // Split into segments and decode each. A malformed %-escape is not a route we
-  // ever produced — reject it whole. Strip EXACTLY ONE leading empty segment
-  // (the leading "/"); any OTHER empty segment — a repeated "//", a trailing
-  // "/" — is malformed, not a member of the grammar, so reject rather than
-  // silently collapse it (the reject-whole contract). "" / "#" / "#/" already
-  // returned `none` above.
-  const rawSegments = pathPart.split("/");
-  if (rawSegments[0] === "") rawSegments.shift();
-  if (rawSegments.length === 0) return { kind: "none" };
-  if (rawSegments.some((s) => s === "")) {
-    return invalid("empty path segment (a repeated or trailing slash)");
-  }
-  let segments: string[];
-  try {
-    segments = rawSegments.map((s) => decodeURIComponent(s));
-  } catch {
-    return invalid("malformed URL-encoding in the path");
-  }
-
-  const [family, ...rest] = segments;
+  const [family, ...rest] = read.segments;
 
   if (family === "settings") {
     if (rest.length !== 0)
       return invalid("#/settings takes no further segments");
     return { kind: "settings" };
+  }
+
+  if (family === "work") {
+    const [work, word, ask] = rest;
+    if (
+      !(rest.length === 1 || (rest.length === 3 && word === "ask")) ||
+      work === undefined
+    )
+      return invalid("#/work expects <workId> or <workId>/ask/<askId>");
+    const route = workRouteOf(work, ask ?? null);
+    return Result.isFailure(route) ? invalid(route.failure) : route.success;
   }
 
   if (family === "h") {

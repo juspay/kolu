@@ -1,44 +1,42 @@
 /**
  * The ORDERING of every bound on "how long may this link be silent" — pinned,
- * because the docs make claims about it, prose drifts, and the last round of
+ * because the docs make claims about it, prose drifts, and an earlier round of
  * those docs got it wrong in a way arithmetic can catch.
  *
- * There are FOUR independent bounds, and `SshKeepalive` is only the last:
+ * A connected session leg has NO watchdog: no question it asks the peer can end
+ * it. What bounds a silence on it:
  *
- *   1. **Effect RPC's own pinger** — fatal the moment a tick finds the previous
- *      ping unanswered, so `RPC_PING_FATAL_SILENCE_MS` of silence ends a
- *      CONNECTED link. NOT a knob. Canonical account: the docstring beside
- *      `neverReconnect` in `@kolu/surface`'s `links/wire.ts`, which is also
- *      where those two constants are declared; measured by
- *      `links/stdioPingStall.test.ts`.
- *   2. **`makeSession`'s heartbeat** — ≈25s at its defaults, tunable via
- *      `MakeSessionOptions.liveness`. At its defaults and at every RAISED tuning
- *      it "never gets a vote, because the lower deadline always wins" (`wire.ts`,
- *      verbatim). Tuned BELOW the pinger's 10s it does fire first — `heartbeat.ts`
- *      sets no floor — which is why the test below pins the raised direction.
+ *   1. **ssh's dead-peer policy** (`SshKeepalive`) — the transport's own death,
+ *      30s at its defaults, answered by the far ssh daemon. ssh exits and the
+ *      connection's `closed` resolves.
+ *   2. **The link's keep-alive backstop** — `@kolu/surface` owns it
+ *      (`keepAlive.ts`, the canonical account: a ping every 5s, fatal past
+ *      `RPC_PING_TIMEOUT_MS` = 60s with no decoded frame, so 60–65s); measured
+ *      by `links/stdioPingStall.test.ts`. The link reports its own end and the
+ *      connector closes on it (`ClosedInfo`'s `link-ended`).
  *   3. **The provisioning child-lifetime budget** — group-kills a child that
  *      goes quiet. NOT one number: 30s hard deadline for a quick probe, 120s of
  *      child silence for a required build that DOUBLES per expiry to a last
  *      budgeted 960s, and a fixed 600s for the speculative closure copies. ssh
  *      keepalives are protocol traffic and produce no child stdout, so they
- *      never reset any of them.
- *   4. **ssh's dead-peer policy** (`SshKeepalive`) — the transport's own death.
+ *      never reset any of them. It bounds a child that is not yet a connected
+ *      link, so it does not compete with (1)–(2).
  *
- * The file exists to make the real ordering — pinger < heartbeat < ssh
- * keepalive, with the provisioning budget owning a blip during a build — the
- * thing a regression breaks against. Its previous shape pinned only (2) against
- * (4), which reads as though raising the heartbeat alongside the keepalive buys
- * a connected link something. It does not; (1) is below both. Sibling of
- * `livenessOrdering.test.ts`, which pins the pre-connected backstop the same way.
+ * The browser leg's heartbeat (≈25s at its defaults) is not one of them — it
+ * starts a second-connection test and drops nothing by itself — but its verdict
+ * still enters the backstop's derivation: twice the slowest default verdict.
+ * Sibling of `livenessOrdering.test.ts`, which pins the pre-connected backstop
+ * the same way.
  */
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_HEARTBEAT_TIMEOUT_MS,
-  MAX_HEARTBEAT_INTERVAL_MS,
-  MAX_HEARTBEAT_TIMEOUT_MS,
 } from "@kolu/surface/heartbeat";
-import { RPC_PING_FATAL_SILENCE_MS } from "@kolu/surface/links/wire";
+import {
+  RPC_PING_FATAL_SILENCE_MS,
+  RPC_PING_TIMEOUT_MS,
+} from "@kolu/surface/keepAlive";
 import { CI_KEEPALIVE } from "./controlDir.testutil";
 import {
   DEFAULT_SSH_KEEPALIVE,
@@ -53,10 +51,6 @@ import {
   PROVISION_STEP_SILENCE_BASE_MS,
 } from "./nixCopy";
 
-/** Worst-case wall time before the heartbeat calls a connected link stale. */
-const heartbeatVerdictMs = (intervalMs: number, timeoutMs: number): number =>
-  intervalMs + timeoutMs;
-
 /** Wall time before ssh calls the peer dead. The product is derived by
  *  `keepaliveToleranceS` — the same one the bound checks and both error
  *  messages print — so this test cannot drift from the value it is comparing. */
@@ -65,58 +59,34 @@ const keepaliveVerdictMs = (k: {
   readonly countMax: number;
 }): number => keepaliveToleranceS(k) * 1_000;
 
-/** The heartbeat at its defaults, the number every doc sentence quotes. */
-const defaultHeartbeatMs = heartbeatVerdictMs(
-  DEFAULT_HEARTBEAT_INTERVAL_MS,
-  DEFAULT_HEARTBEAT_TIMEOUT_MS,
-);
+/** The browser heartbeat's worst-case verdict at its defaults (interval +
+ *  timeout) — the number every doc sentence quotes. */
+const defaultHeartbeatMs =
+  DEFAULT_HEARTBEAT_INTERVAL_MS + DEFAULT_HEARTBEAT_TIMEOUT_MS;
 
 describe("what actually ends a CONNECTED link", () => {
-  it("is Effect's pinger — below the heartbeat and below any ssh keepalive", () => {
-    // The whole ordering, in one line: pinger < heartbeat < ssh keepalive.
-    expect(RPC_PING_FATAL_SILENCE_MS).toBeLessThan(defaultHeartbeatMs);
-    expect(defaultHeartbeatMs).toBeLessThan(
-      keepaliveVerdictMs(DEFAULT_SSH_KEEPALIVE),
+  it("is ssh's dead-peer check, then the link's own keep-alive backstop", () => {
+    // The ordering on a session leg: ssh keepalive < backstop. The backstop's
+    // EARLIEST death (just past the timeout) is above ssh's default verdict,
+    // so a host that vanished silently is ended by ssh first.
+    expect(keepaliveVerdictMs(DEFAULT_SSH_KEEPALIVE)).toBeLessThan(
+      RPC_PING_TIMEOUT_MS,
     );
-    // The concrete numbers the docs quote, so a re-tune has to update both.
-    expect(defaultHeartbeatMs).toBe(25_000);
-    expect(keepaliveVerdictMs(DEFAULT_SSH_KEEPALIVE)).toBe(30_000);
-  });
-
-  it("dominates even the LOOSEST pairing a consumer can express", () => {
-    // Both knobs wound to their ceilings, which is the most a consumer can ask
-    // for. The pinger is still the first verdict, by two orders of magnitude —
-    // which is why the docs must never advise "raise liveness alongside
-    // keepalive to survive a blip". There is no pairing that survives one.
-    const loosestHeartbeatMs = heartbeatVerdictMs(
-      MAX_HEARTBEAT_INTERVAL_MS,
-      MAX_HEARTBEAT_TIMEOUT_MS,
+    // The derivation `keepAlive.ts` states: twice the slowest default verdict
+    // (the browser heartbeat's, or ssh's).
+    expect(RPC_PING_TIMEOUT_MS).toBe(
+      2 *
+        Math.max(defaultHeartbeatMs, keepaliveVerdictMs(DEFAULT_SSH_KEEPALIVE)),
     );
-    expect(loosestHeartbeatMs).toBe(420_000);
-    expect(RPC_PING_FATAL_SILENCE_MS).toBeLessThan(loosestHeartbeatMs);
+    // The loosest ssh policy a consumer may state does not lengthen a
+    // CONNECTED link's life past the backstop; it only bounds the transport.
     expect(RPC_PING_FATAL_SILENCE_MS).toBeLessThan(
       MAX_SSH_KEEPALIVE_TOLERANCE_S * 1_000,
     );
-  });
-
-  it("leaves the heartbeat with no vote at every RAISED tuning", () => {
-    // The direction that matters, stated as a general fact rather than one
-    // example: raising the heartbeat can only move it further above the pinger's
-    // deadline, so no `liveness` a consumer reaches for in order to tolerate
-    // MORE silence ever gets to decide anything. (Tuned the other way — below
-    // 10s — the heartbeat does fire first; that is tightening, not surviving,
-    // and `heartbeat.ts` sets no floor. `MakeSessionOptions.liveness` is a
-    // legitimate knob for its own reasons: a cheaper or quieter `system.live`
-    // round-trip, or turning the watchdog off. Never for riding out a blip.)
-    for (const [intervalMs, timeoutMs] of [
-      [DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS],
-      [60_000, 30_000],
-      [MAX_HEARTBEAT_INTERVAL_MS, MAX_HEARTBEAT_TIMEOUT_MS],
-    ] as const) {
-      const verdictMs = heartbeatVerdictMs(intervalMs, timeoutMs);
-      expect(verdictMs).toBeGreaterThanOrEqual(defaultHeartbeatMs);
-      expect(RPC_PING_FATAL_SILENCE_MS).toBeLessThan(verdictMs);
-    }
+    // The concrete numbers the docs quote, so a re-tune has to update all three.
+    expect(defaultHeartbeatMs).toBe(25_000);
+    expect(keepaliveVerdictMs(DEFAULT_SSH_KEEPALIVE)).toBe(30_000);
+    expect(RPC_PING_FATAL_SILENCE_MS).toBe(65_000);
   });
 });
 

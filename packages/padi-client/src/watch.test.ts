@@ -48,9 +48,8 @@ import type { AgentInfo, TerminalId } from "@kolu/terminal-vocab/schema";
 import { Effect, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import type { PadiSurfaceClient } from "./dial.ts";
-import { TerminalNotFound } from "./errors.ts";
-import type { PadiTerminal } from "./surface.ts";
-import { WAIT_STATES } from "./terminalVocab.ts";
+import { TerminalNotActive, TerminalNotFound } from "./errors.ts";
+import type { PadiRoster, PadiTerminal } from "./surface.ts";
 import {
   awaitAgentState,
   awaitOutputSettled,
@@ -121,10 +120,6 @@ describe("matchingActiveAgent — the wait predicate over a composed record", ()
         awaitingOrWaiting,
       ),
     ).toBeNull();
-  });
-
-  it("every WAIT_STATES bucket is a real agentBucket value (no dead target)", () => {
-    expect(WAIT_STATES).toEqual(["working", "awaiting", "waiting"]);
   });
 });
 
@@ -212,9 +207,10 @@ class FakeSource<T> {
   }
 }
 
-/** A structural `PadiSurfaceClient` over exactly the three members the match wait
- *  touches: the attach feed, the exit event, and the `terminals` key set the
- *  lost-feed discrimination reads. Each verb hands back a `Stream` SYNCHRONOUSLY,
+/** A structural `PadiSurfaceClient` over exactly the members the match wait
+ *  touches: the attach feed, the exit event, the `terminals` key set the
+ *  lost-feed discrimination reads, and the `roster` standing that says whether
+ *  that key set is a census. Each verb hands back a `Stream` SYNCHRONOUSLY,
  *  the shape every member ref has under Effect.
  *
  *  `attach` is a FACTORY (not a stream): the retry fence re-runs the whole call on
@@ -224,11 +220,18 @@ function matchClient(parts: {
   attach?: () => Stream.Stream<AttachFrame, unknown>;
   exit?: () => Stream.Stream<{ code: number }, unknown>;
   keys?: () => Stream.Stream<readonly TerminalId[], unknown>;
+  /** The host's ROSTER STANDING — `established` unless a case says otherwise,
+   *  which is what makes a missing id an absence rather than a daemon that has
+   *  not finished adopting its terminals. */
+  roster?: () => Stream.Stream<PadiRoster, unknown>;
   /** The `terminals` COLLECTION values the mirror replays — only the agent
    *  condition subscribes them. */
   get?: (key: TerminalId) => Stream.Stream<PadiTerminal, unknown>;
   /** `screen.text`, the read `screenTail` stamps a met with. */
-  screenText?: () => Effect.Effect<string, unknown>;
+  screenText?: (input: {
+    id: TerminalId;
+    tail?: number;
+  }) => Effect.Effect<string, unknown>;
 }): PadiSurfaceClient {
   return {
     surface: {
@@ -248,24 +251,38 @@ function matchClient(parts: {
           Stream.fail(
             new Error("terminals.keys must not be read in this case"),
           ),
+        // The engine reads the RECORD before it subscribes anything (the
+        // dormant refusal — kolu#2361), so an unstubbed `get` answers a LIVE
+        // record rather than failing: "this terminal is awake" is the default
+        // every case but the sleeping ones means.
         get: (input: { key: TerminalId }) =>
-          parts.get?.(input.key) ??
-          Stream.fail(new Error("terminals.get must not be read in this case")),
+          parts.get?.(input.key) ?? Stream.make(activeWithAgent(null)),
+      },
+      roster: {
+        get: () =>
+          parts.roster?.() ??
+          Stream.make({
+            kind: "established",
+            at: 1,
+            ids: [T as TerminalId],
+          } as PadiRoster),
       },
       screen: {
-        text: () =>
-          parts.screenText?.() ??
+        text: (input: { id: TerminalId; tail?: number }) =>
+          parts.screenText?.(input) ??
           Effect.fail(new Error("screen.text must not be read in this case")),
       },
     },
   } as unknown as PadiSurfaceClient;
 }
 
-/** A `terminals.keys` snapshot that does NOT contain the watched terminal — the
- *  membership answer that turns a lost feed into `gone`. The cases below use it
- *  when they only need the wait to END so its verdict can be asserted. */
-const keysWithout = (): Stream.Stream<readonly TerminalId[], unknown> =>
-  Stream.make([] as readonly TerminalId[]);
+/** A ROSTER whose census does NOT contain the watched terminal — the membership
+ *  answer that turns a lost feed into `gone`. It rides the roster cell, not the
+ *  `terminals` collection beside it, because a standing and a list on two wire
+ *  members can be delivered apart (#2376). The cases below use it when they
+ *  only need the wait to END so its verdict can be asserted. */
+const censusWithout = (): Stream.Stream<PadiRoster, unknown> =>
+  Stream.make({ kind: "established", at: 1, ids: [] } as PadiRoster);
 
 const T = "t1";
 
@@ -360,7 +377,7 @@ describe("the `match:` wait over a fake attach feed", () => {
     const outcome = await matchWait(
       matchClient({
         attach: () => (attempt++ === 0 ? first.stream() : second.stream()),
-        keys: keysWithout,
+        roster: censusWithout,
       }),
       // No timeout: the fence's own ~1s retry delay must not race a deadline.
       { id: T, pattern: /SENTINEL/ },
@@ -379,7 +396,7 @@ describe("the `match:` wait over a fake attach feed", () => {
     attach.end();
 
     const outcome = await matchWait(
-      matchClient({ attach: () => attach.stream(), keys: keysWithout }),
+      matchClient({ attach: () => attach.stream(), roster: censusWithout }),
       { id: T, pattern: /SENTINEL/, timeoutMs: 5000 },
     );
 
@@ -423,7 +440,7 @@ describe("the `match:` wait over a fake attach feed", () => {
     attach.end();
 
     const outcome = await matchWait(
-      matchClient({ attach: () => attach.stream(), keys: keysWithout }),
+      matchClient({ attach: () => attach.stream(), roster: censusWithout }),
       { id: T, pattern, timeoutMs: 20_000 },
     );
 
@@ -449,7 +466,7 @@ describe("the `match:` wait over a fake attach feed", () => {
 
     const started = Date.now();
     const outcome = await matchWait(
-      matchClient({ attach: () => attach.stream(), keys: keysWithout }),
+      matchClient({ attach: () => attach.stream(), roster: censusWithout }),
       { id: T, pattern: /a*Z/ },
     );
     const elapsed = Date.now() - started;
@@ -457,6 +474,30 @@ describe("the `match:` wait over a fake attach feed", () => {
     expect(outcome).toMatchObject({ kind: "gone" });
     expect(elapsed).toBeLessThan(8000);
   }, 30_000);
+
+  it("does NOT call a terminal gone when the host has not finished adopting", async () => {
+    // #2376 on this face: the daemon the wait was talking to was replaced, and
+    // the fresh one has not adopted the terminals it supervises yet, so it says
+    // so — `settling`, and no census at all. There is no list to be missing
+    // from, so the honest outcome is `closed` — the one whose documented
+    // meaning is "retry; conclude nothing about the agent" — never `gone`.
+    const attach = new FakeSource<AttachFrame>();
+    attach.push(delta("still working\n"));
+    attach.end();
+
+    const outcome = await matchWait(
+      matchClient({
+        attach: () => attach.stream(),
+        roster: () => Stream.make({ kind: "settling" } as PadiRoster),
+      }),
+      { id: T, pattern: /SENTINEL/, timeoutMs: 5000 },
+    );
+
+    expect(outcome).toMatchObject({
+      kind: "closed",
+      error: expect.stringContaining("has not finished adopting"),
+    });
+  });
 
   it("a LATCHED match stops scanning — a later line never overwrites the one that fired", async () => {
     // The latch is what keeps `matchedLine` honest, and nothing else pinned it:
@@ -503,7 +544,7 @@ describe("the `match:` wait over a fake attach feed", () => {
     attach.push(delta("Z\n"));
 
     const outcome = await matchWait(
-      matchClient({ attach: () => attach.stream(), keys: keysWithout }),
+      matchClient({ attach: () => attach.stream(), roster: censusWithout }),
       { id: T, pattern: new RegExp(`${emoji}b+Z`, "u"), timeoutMs: 5000 },
     );
 
@@ -664,29 +705,45 @@ describe("awaitTerminalCondition — `--settled`, the quiescence conjunct", () =
   });
 });
 
-describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
-  const screen = "prompt$ run\nall 12 passed\n\n\n\n";
+describe("awaitTerminalCondition — `screenTail`, the screen stamp", () => {
+  const screen = "prompt$ run\nall 12 passed";
 
-  it("stamps the met with the terminal's rendered screen, whole", async () => {
-    // The engine captures; BOUNDING the capture is the face's decision (`kolu
-    // wait --snapshot N` slices with `tailLines`), and it is not even a wire
-    // saving — the read passes no line range, so the buffer already crossed.
+  it("stamps the met with the screen padi cut to the asked tail", async () => {
+    // padi owns the cut (`screen.text { tail }`), so only the tail crosses the
+    // wire: the engine asks for exactly the caller's N and stamps the reply
+    // as it came, without re-slicing it.
     const attach = new FakeSource<AttachFrame>();
     attach.push(snapshot("worker\n"));
+    const asked: unknown[] = [];
     const outcome = await awaitTerminalCondition(
       matchClient({
         attach: () => attach.stream(),
-        screenText: () => Effect.succeed(screen),
+        screenText: (input) => {
+          asked.push(input);
+          return Effect.succeed(screen);
+        },
       }),
       {
         id: T as TerminalId,
         condition: { kind: "idle", idleMs: 40 },
-        captureScreen: true,
+        screenTail: 2,
         timeoutMs: 5000,
         retryAdvice: "re-run the wait",
       },
     );
+    expect(asked).toEqual([{ id: T, tail: 2 }]);
     expect(outcome).toMatchObject({ kind: "met", fired: "idle", screen });
+  });
+
+  it("refuses a tail that is not a positive whole number before subscribing", async () => {
+    await expect(
+      awaitTerminalCondition(matchClient({}), {
+        id: T as TerminalId,
+        condition: { kind: "idle", idleMs: 40 },
+        screenTail: 0,
+        retryAdvice: "re-run the wait",
+      }),
+    ).rejects.toThrow(RangeError);
   });
 
   it("DISCARDS a screen the terminal moved under, and stamps the next quiet one", async () => {
@@ -720,7 +777,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
         id: T as TerminalId,
         condition: { kind: "idle", idleMs: 40 },
         settledMs: 40,
-        captureScreen: true,
+        screenTail: 40,
         timeoutMs: 5000,
         retryAdvice: "re-run the wait",
       },
@@ -744,12 +801,59 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
       {
         id: T as TerminalId,
         condition: { kind: "idle", idleMs: 40 },
-        captureScreen: true,
+        screenTail: 40,
         timeoutMs: 5000,
         retryAdvice: "re-run the wait",
       },
     );
     expect(outcome).toMatchObject({ kind: "gone" });
+  });
+
+  it("REFUSES a wait on a SLEEPING terminal instead of waiting on it (kolu#2361)", async () => {
+    // A dormant terminal has no attach feed to open and no bucket to enter, so
+    // every outcome would be a lie: `gone` says it died, `closed` says retry a
+    // subscription that can never open, and `timeout` charges the caller its
+    // whole window. The engine refuses BEFORE it subscribes anything — note
+    // that neither `attach` nor `keys` is stubbed here, so touching either
+    // would fail this test — and the refusal is padi's own declared error,
+    // carrying the arm the record is in.
+    const err = await awaitTerminalCondition(
+      matchClient({
+        get: () =>
+          Stream.make({ state: "sleeping" } as unknown as PadiTerminal),
+      }),
+      {
+        id: T as TerminalId,
+        condition: { kind: "idle", idleMs: 40 },
+        timeoutMs: 5000,
+        retryAdvice: "re-run the wait",
+      },
+    ).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(TerminalNotActive);
+    expect((err as TerminalNotActive).state).toBe("sleeping");
+    expect((err as TerminalNotActive).id).toBe(T);
+  });
+
+  it("REFUSES a wait on a PARKED terminal the same way", async () => {
+    const err = await awaitTerminalCondition(
+      matchClient({
+        get: () => Stream.make({ state: "parked" } as unknown as PadiTerminal),
+      }),
+      {
+        id: T as TerminalId,
+        condition: { kind: "idle", idleMs: 40 },
+        timeoutMs: 5000,
+        retryAdvice: "re-run the wait",
+      },
+    ).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(TerminalNotActive);
+    expect((err as TerminalNotActive).state).toBe("parked");
   });
 
   it("DISCARDS a screen whose quiet window re-fired under it — not just one whose flags flipped", async () => {
@@ -784,7 +888,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
         id: T as TerminalId,
         condition: { kind: "idle", idleMs: 20 },
         settledMs: 20,
-        captureScreen: true,
+        screenTail: 40,
         timeoutMs: 5000,
         retryAdvice: "re-run the wait",
       },
@@ -815,7 +919,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
       const outcome = await awaitTerminalCondition(
         matchClient({
           attach: () => attach.stream(),
-          keys: keysWithout,
+          roster: censusWithout,
           screenText: () =>
             Effect.promise(async () => {
               reads += 1;
@@ -829,7 +933,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
         {
           id: T as TerminalId,
           condition: { kind: "match", pattern: /DONE/ },
-          captureScreen: true,
+          screenTail: 40,
           timeoutMs: 3000,
           retryAdvice: "re-run the wait",
         },
@@ -875,7 +979,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
             kind: "agent",
             targets: new Set(["awaiting", "waiting"]),
           },
-          captureScreen: true,
+          screenTail: 40,
           timeoutMs: 3000,
           retryAdvice: "re-run the wait",
         },
@@ -908,7 +1012,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
       matchClient({
         attach: () => attach.stream(),
         exit: () => exit.stream(),
-        keys: keysWithout,
+        roster: censusWithout,
       }),
       {
         id: T as TerminalId,
@@ -945,7 +1049,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
       matchClient({
         attach: () => attach.stream(),
         exit: () => exit.stream(),
-        keys: keysWithout,
+        roster: censusWithout,
         // Reading it would be the bug; a real padi answers TerminalNotFound.
         screenText: () => Effect.fail(new TerminalNotFound({ id: T })),
       }),
@@ -953,7 +1057,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
         id: T as TerminalId,
         condition: { kind: "match", pattern: /DONE/ },
         settledMs: 60_000,
-        captureScreen: true,
+        screenTail: 40,
         timeoutMs: 5000,
         retryAdvice: "re-run the wait",
       },
@@ -976,9 +1080,14 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
     const outcome = await awaitTerminalCondition(
       matchClient({
         attach: () => attach.stream(),
-        // No exit event, and the terminal is STILL IN the key set: the feed
+        // No exit event, and the terminal is STILL IN the census: the feed
         // dropped under a live terminal.
-        keys: () => Stream.make([T] as readonly TerminalId[]),
+        roster: () =>
+          Stream.make({
+            kind: "established",
+            at: 1,
+            ids: [T as TerminalId],
+          } as PadiRoster),
       }),
       {
         id: T as TerminalId,
@@ -1002,7 +1111,7 @@ describe("awaitTerminalCondition — `captureScreen`, the screen stamp", () => {
 // advertises an option that does nothing), and a key the wrapper lets through
 // onto a published wire.
 describe("awaitAgentState / awaitOutputSettled — forwarding, and the wire frames", () => {
-  const screen = "prompt$ run\nall 12 passed\n\n\n\n";
+  const screen = "prompt$ run\nall 12 passed";
 
   it("forwards `settledMs` — bytes still moving keep an already-matching bucket open", async () => {
     // The kolu#2139 failure, reached through the wrapper: the agent's bucket is
@@ -1028,7 +1137,7 @@ describe("awaitAgentState / awaitOutputSettled — forwarding, and the wire fram
     }
   });
 
-  it("forwards `captureScreen`, and the met frame gains `screen` WITHOUT gaining `fired`", async () => {
+  it("forwards `screenTail`, and the met frame gains `screen` WITHOUT gaining `fired`", async () => {
     // `met: {agent, elapsedMs}` is `wait_agentState`'s documented frame. The
     // engine's own met carries a `fired` tag; letting it through here would put
     // it on that wire. `screen` is additive — a reader that never asks for one
@@ -1039,13 +1148,14 @@ describe("awaitAgentState / awaitOutputSettled — forwarding, and the wire fram
     const outcome = await awaitAgentState(
       matchClient({
         attach: () => attach.stream(),
-        screenText: () => Effect.succeed(screen),
+        screenText: ({ tail }) =>
+          tail === 40 ? Effect.succeed(screen) : Effect.die("wrong tail"),
         ...agents.parts,
       }),
       {
         id: T as TerminalId,
         targets: new Set(["awaiting", "waiting"]),
-        captureScreen: true,
+        screenTail: 40,
         timeoutMs: 5000,
       },
     );
@@ -1073,15 +1183,16 @@ describe("awaitAgentState / awaitOutputSettled — forwarding, and the wire fram
     expect(Object.keys(outcome)).not.toContain("screen");
   });
 
-  it("awaitOutputSettled forwards `captureScreen` — the whole buffer, for the face to bound", async () => {
+  it("awaitOutputSettled forwards `screenTail` to padi's read", async () => {
     const attach = new FakeSource<AttachFrame>();
     attach.push(snapshot("worker\n"));
     const outcome = await awaitOutputSettled(
       matchClient({
         attach: () => attach.stream(),
-        screenText: () => Effect.succeed(screen),
+        screenText: ({ tail }) =>
+          tail === 20 ? Effect.succeed(screen) : Effect.die("wrong tail"),
       }),
-      { id: T, idleMs: 40, captureScreen: true, timeoutMs: 5000 },
+      { id: T, idleMs: 40, screenTail: 20, timeoutMs: 5000 },
     );
     expect(outcome).toMatchObject({ kind: "met", fired: "idle", screen });
   });

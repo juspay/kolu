@@ -12,16 +12,24 @@
  *  chrome bar owns global controls.
  *
  *  Sheet machinery (open state, drag-to-dismiss, overlay, portal) is
- *  owned by `MobileTileView` via `@corvu/drawer`. This component only
+ *  owned by `MobileTileView` via `@corvu-next/drawer`. This component only
  *  renders the sheet's contents; `onClose` is called after a user
  *  action so the parent can close the drawer. */
 
 import { useSurfaceApp } from "@kolu/surface-app/solid";
-import { type Component, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
+import MobileHostRow from "./host/MobileHostRow";
 import { ACTIONS } from "./input/actions";
 import { formatKeybind } from "./input/keyboard";
-import MobileHostRow from "./host/MobileHostRow";
 import { daemonTransportLive, serverDot } from "./kaval/useDaemonStatus";
+import {
+  useConductorAway,
+  useConductorBadge,
+} from "./conductor/useConductorFacts";
+import {
+  enterConductorMode,
+  conductorMode,
+} from "./conductor/useConductorMode";
 import { useRightPanel } from "./right-panel/useRightPanel";
 import type { WsStatus } from "./rpc/rpc";
 import SettingsPopover from "./settings/SettingsPopover";
@@ -41,7 +49,16 @@ const MobileChromeSheet: Component<{
 }> = (props) => {
   const rightPanel = useRightPanel();
   const pwa = useSurfaceApp();
-  let settingsTriggerRef!: HTMLButtonElement;
+  // The conversation's one badge — the same derivation the desktop tab wears.
+  const badge = useConductorBadge();
+  // ... and the same ONE away derivation: the entry is marked wherever the
+  // conversation is drawn.
+  const away = useConductorAway();
+  // The trigger as a SIGNAL, passed to the popover as a READ: a bare
+  // identifier prop is a snapshot taken at creation, so a plain `let` hands
+  // the popover `undefined` whenever the button is built later.
+  const [settingsTriggerEl, setSettingsTriggerEl] =
+    createSignal<HTMLButtonElement>();
 
   return (
     <div data-testid="mobile-chrome-sheet" class="flex flex-col">
@@ -66,11 +83,66 @@ const MobileChromeSheet: Component<{
         />
       </div>
 
+      {/* The conductor FIRST, as on the desktop tab row: this sheet is the
+       *  phone's tab row, and the conversation is the one place that reaches
+       *  every host. It is not a host — no status dot, no hue, nothing in the
+       *  host row below. Selecting it shows the chat over the whole screen
+       *  under the pull handle, and the handle opens this same sheet from
+       *  there, so a host chip below is the way back. EXACTLY ONE place looks
+       *  current: while the conversation is on screen this entry is lit and no
+       *  host chip is (`useActiveHostSelector`). */}
+      <div class="border-b border-edge/50 px-3 py-2">
+        <button
+          type="button"
+          data-testid="conductor-tab"
+          data-away={away() !== null}
+          data-active={conductorMode() ? "" : undefined}
+          aria-current={conductorMode() ? "page" : undefined}
+          class={[
+            "relative flex min-h-[44px] w-full items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
+            {
+              "border-accent/60 bg-accent/12 text-accent": conductorMode(),
+              "border-edge bg-surface-2 text-fg-2 active:bg-surface-3":
+                !conductorMode(),
+            },
+          ]}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            enterConductorMode();
+            props.onClose();
+          }}
+          aria-label={ACTIONS.toggleConductor.label}
+        >
+          {/* The mark carries the accent at rest here too — one destination,
+              one hue, whichever layout you reach it from; and hollow while
+              the human is away, off the same shared derivation the desktop
+              tab reads. */}
+          <span aria-hidden="true" class={{ "text-accent": !conductorMode() }}>
+            {away() === null ? "◆" : "◇"}
+          </span>
+          <span>Conductor</span>
+          {/* THE SAME ONE BADGE the desktop tab wears, from the same memo:
+              how many things are waiting on YOU. Violet, always; absent at
+              zero. */}
+          <Show when={badge.waiting() > 0}>
+            <span
+              data-testid="conductor-badge"
+              data-asking=""
+              data-waiting={badge.waiting()}
+              class="ml-auto min-w-5 rounded-full bg-alert px-1.5 text-center text-[0.68rem] font-semibold leading-5 text-surface-0"
+            >
+              {badge.waiting()}
+            </span>
+          </Show>
+        </button>
+      </div>
+
       {/* Host row — the mobile face of the keyed padi host map: per-host chips
-       *  (tap to switch), attention pills, and the in-sheet add-host section.
-       *  Closes the sheet on a switch so the canvas is visible immediately. The
-       *  desktop `HostSelectorStrip` is `isDesktop()`-gated, so this is the
-       *  ONLY host chrome the touch layout has. */}
+       *  (tap to switch — from the Conductor too, which a tap leaves), attention
+       *  pills, and the in-sheet add-host section. Closes the sheet on a switch
+       *  so the canvas is visible immediately. The desktop `HostSelectorStrip`
+       *  is `isDesktop()`-gated, so this is the ONLY host chrome the touch
+       *  layout has. */}
       <MobileHostRow onSwitch={props.onClose} />
 
       {/* Client out of sync with the server — the actionable mobile form of the
@@ -115,7 +187,7 @@ const MobileChromeSheet: Component<{
         <div>
           <button
             type="button"
-            ref={settingsTriggerRef}
+            ref={setSettingsTriggerEl}
             data-testid="settings-trigger"
             class="h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3"
             onPointerDown={(e) => e.stopPropagation()}
@@ -127,28 +199,32 @@ const MobileChromeSheet: Component<{
           <SettingsPopover
             open={settingsOpen()}
             onOpenChange={setSettingsOpen}
-            triggerRef={settingsTriggerRef}
+            triggerRef={settingsTriggerEl()}
           />
         </div>
-        <button
-          type="button"
-          data-testid="inspector-toggle"
-          class="h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3"
-          classList={{
-            "bg-surface-3 text-fg": rightPanel.drawerOpen(),
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            // Mobile drawer is session-local — do NOT call togglePanel,
-            // which writes the desktop chrome preference. This is the
-            // whole reason `drawerOpen` exists as a separate signal.
-            rightPanel.setDrawerOpen(!rightPanel.drawerOpen());
-            props.onClose();
-          }}
-          aria-label={ACTIONS.toggleRightPanel.label}
-        >
-          <InspectorToggleIcon active={rightPanel.drawerOpen()} />
-        </button>
+        {/* The inspector is about a host's terminal, so — as on the desktop
+         *  bar — it is not offered while the Conductor is the current place. */}
+        <Show when={!conductorMode()}>
+          <button
+            type="button"
+            data-testid="inspector-toggle"
+            class={[
+              "h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3",
+              { "bg-surface-3 text-fg": rightPanel.drawerOpen() },
+            ]}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              // Mobile drawer is session-local — do NOT call togglePanel,
+              // which writes the desktop chrome preference. This is the
+              // whole reason `drawerOpen` exists as a separate signal.
+              rightPanel.setDrawerOpen(!rightPanel.drawerOpen());
+              props.onClose();
+            }}
+            aria-label={ACTIONS.toggleRightPanel.label}
+          >
+            <InspectorToggleIcon active={rightPanel.drawerOpen()} />
+          </button>
+        </Show>
       </div>
     </div>
   );

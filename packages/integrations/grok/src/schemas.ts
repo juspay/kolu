@@ -4,7 +4,13 @@
  *  the schema without pulling the package root, which imports `node:fs`.
  *  Mirrors the `kolu-codex/schemas` precedent. */
 
-import { type AgentVocab, type FlagArity, TaskProgressSchema } from "anyagent";
+import {
+  type AgentVocab,
+  type FlagArity,
+  NODE_CLI_SHIMS,
+  TaskProgressSchema,
+  UUID_RE,
+} from "anyagent";
 import { Schema } from "effect";
 
 export type { TaskProgress } from "anyagent";
@@ -58,6 +64,7 @@ export const grokVocab: AgentVocab<GrokInfo> = {
   mark: GROK_MARK,
   cli: {
     basename: "grok",
+    shims: NODE_CLI_SHIMS,
     stableFlags: new Map<string, FlagArity>([
       ["--model", "value"],
       ["-m", "value"],
@@ -72,16 +79,27 @@ export const grokVocab: AgentVocab<GrokInfo> = {
       ["--reasoning-effort", "value"],
       ["--effort", "value"],
     ]),
-    extraExitFlags: new Set<string>(),
-    nonSessionFlags: new Set<string>(),
-    nonSessionSubcommands: new Set<string>(),
   },
   resume: {
-    last: "-c",
     byId: (id) => `--resume ${id}`,
-    idPattern:
-      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+    idPattern: UUID_RE,
     ref: (info) => info.sessionId,
+  },
+  // DOCS-ONLY: grok is the one agent kolu detects that is not installed on the
+  // machine this was written on, so this recipe is xAI's own keyboard
+  // reference rather than a run — https://docs.x.ai/build/keyboard-shortcuts
+  // (read 2026-11-13): Enter sends at the prompt, and "while a turn is
+  // running: Enter queues the prompt; the turn picks up the prompt at its next
+  // tool or model step". Grok also has a send-now chord (Ctrl+Enter / Ctrl+I)
+  // which CANCELS the running turn — not what `agent_say` promises, so it is
+  // deliberately not the recipe. The `steer` follow-up behaviour is a user's
+  // config.toml setting kolu cannot read from here, so the delivery recorded
+  // is the documented DEFAULT.
+  say: {
+    idle: ["Enter"],
+    working: { keys: ["Enter"], delivery: "queue" },
+    verified:
+      "docs only (grok not installed here): https://docs.x.ai/build/keyboard-shortcuts, read 2026-11-13",
   },
   infoSchema: GrokInfoSchema,
 };

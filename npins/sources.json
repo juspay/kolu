@@ -9,9 +9,36 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "ee7320bb5f23b3a5f23fe56da910716824c743bb",
-      "url": "https://github.com/juspay/agent-distro/archive/ee7320bb5f23b3a5f23fe56da910716824c743bb.tar.gz",
-      "hash": "sha256-bdu3AtC6vuBI5SigvMo76xWIxQWE8Fp7PBnvf+mO+QU="
+      "revision": "58c96b51e363ef0782101c01a8a4594c4bbf9a3e",
+      "url": "https://github.com/juspay/agent-distro/archive/58c96b51e363ef0782101c01a8a4594c4bbf9a3e.tar.gz",
+      "hash": "sha256-/beInkCaJvHrbtrKF3ZXl9NFPJlW3OS0N34yhTXlAgw="
+    },
+    "agent-distro-pre-models": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "juspay",
+        "repo": "agent-distro"
+      },
+      "branch": "main",
+      "submodules": false,
+      "revision": "c484767289442a956cc7681147a1b223382ab45f",
+      "url": "https://github.com/juspay/agent-distro/archive/c484767289442a956cc7681147a1b223382ab45f.tar.gz",
+      "hash": "sha256-bVBeX2g3CENEk6DRbmIFVE8ABFkcc+fs1OymekaQ/kQ="
+    },
+    "corvu-next": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "opencenter-cloud",
+        "repo": "corvu-next"
+      },
+      "branch": "main",
+      "submodules": false,
+      "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+      "url": "https://github.com/opencenter-cloud/corvu-next/archive/b9366af91e633cd92f18e1af283c3c4a86d96eab.tar.gz",
+      "hash": "sha256-3488iiaFHfEovg2ykFyxedHGF6A8F8/WFOcR7w8KbJ0=",
+      "frozen": true
     },
     "iTerm2-Color-Schemes": {
       "type": "Git",
@@ -35,9 +62,9 @@
       },
       "branch": "nixos-26.05",
       "submodules": false,
-      "revision": "21a67dc470149f337cecafbe965d8d252a390518",
-      "url": "https://github.com/nixos/nixpkgs/archive/21a67dc470149f337cecafbe965d8d252a390518.tar.gz",
-      "hash": "sha256-ugpsyk3NM2s87vXfUiIIiibbJ4Pp0JPS5p/3mfs+q+c="
+      "revision": "0dc498bfe49baeb18b0f9891e800b53bb2603193",
+      "url": "https://github.com/nixos/nixpkgs/archive/0dc498bfe49baeb18b0f9891e800b53bb2603193.tar.gz",
+      "hash": "sha256-s/0jq8usZtLVOolYBwmyUmd3JsfAu7w3FU+a0dgMqSY="
     },
     "odu": {
       "type": "Git",
@@ -48,9 +75,9 @@
       },
       "branch": "master",
       "submodules": false,
-      "revision": "f4ba5da2c691f9bbf17ced13a745be17cf7a6d13",
-      "url": "https://github.com/juspay/odu/archive/f4ba5da2c691f9bbf17ced13a745be17cf7a6d13.tar.gz",
-      "hash": "sha256-igk7du00oDcnynWNdbTeS1Y2EbCyaINdVfCCT85jIWs="
+      "revision": "069accdb14201a5d96bd5451faa67bccbde635f0",
+      "url": "https://github.com/juspay/odu/archive/069accdb14201a5d96bd5451faa67bccbde635f0.tar.gz",
+      "hash": "sha256-SnMoPF0ds8gwOrR7Ent1bTtX+D13JTt0hpQRtYZBXDc="
     },
     "osfacts": {
       "type": "Git",
@@ -61,9 +88,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "0af7e8df98423aa3c62e7c43770bd38581ae7e18",
-      "url": "https://github.com/juspay/osfacts/archive/0af7e8df98423aa3c62e7c43770bd38581ae7e18.tar.gz",
-      "hash": "sha256-7JWV5Emh42+NCN82L9mTwi3mJRf9UwzblxmbjJC1ShY="
+      "revision": "8e083b733583f9f587d9493af6009e831ad19f8e",
+      "url": "https://github.com/juspay/osfacts/archive/8e083b733583f9f587d9493af6009e831ad19f8e.tar.gz",
+      "hash": "sha256-nuIc+/bKbWHFvKGRO2xUgEauLcyY47xy/VDhze9GK+k="
     },
     "rhai-lsp": {
       "type": "Git",

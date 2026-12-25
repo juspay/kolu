@@ -7,7 +7,8 @@
  *  test bans a hand-rolled `kolu.dev` literal anywhere else under
  *  `packages/client/src`, so this is the only place a doc URL is spelled. */
 
-import type { Component, JSX } from "solid-js";
+import type { Component } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 /** Every product-docs page under `website/src/content/docs/`. Keep in lock-step
  *  with the basenames there — the set-equality test enforces both directions. */
@@ -19,6 +20,10 @@ export const DOC_SLUGS = [
   "canvas",
   "clipboard",
   "code-tab",
+  "conductor-away",
+  "conductor-setup",
+  "conductor-memory",
+  "conductor-waterfall",
   "concepts",
   "deployment",
   "dock",
@@ -31,10 +36,13 @@ export const DOC_SLUGS = [
   "mobile",
   "notifications",
   "operations",
+  "conductor",
   "padi",
   "philosophy",
   "power-features",
+  "program-status",
   "quickstart",
+  "read-a-plan",
   "remote-access",
   "remote-hosts",
   "right-panel",
@@ -46,6 +54,8 @@ export const DOC_SLUGS = [
   "theming",
   "tiles",
   "troubleshooting",
+  "work-card",
+  "worktree",
 ] as const;
 
 export type DocSlug = (typeof DOC_SLUGS)[number];

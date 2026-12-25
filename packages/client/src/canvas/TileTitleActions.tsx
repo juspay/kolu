@@ -13,7 +13,13 @@
  *  tile `id` and its `host` (the agents-staleness check reads that host's
  *  status). Extracted from App.tsx per kolu#626. */
 
+import {
+  agentRestartAction,
+  agentRestartReady,
+  agentStalenessOf,
+} from "@kolu/agent-distro/status";
 import { activeArm, sleepingArm } from "@kolu/padi-client/surface";
+import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { type Component, createMemo, Show } from "solid-js";
 import AgentProfileChip, { type ChipRestart } from "../agents/AgentProfileChip";
@@ -22,12 +28,9 @@ import {
   agentsWhere,
   hostAgentStatusOf,
 } from "../agents/useAgentDistro";
-import {
-  agentRestartAction,
-  agentRestartReady,
-  agentStalenessOf,
-} from "@kolu/agent-distro/status";
 import { ACTIONS } from "../input/actions";
+import { armComposerMention } from "../conductor/drafts";
+import { enterConductorMode } from "../conductor/useConductorMode";
 import { useRightPanel } from "../right-panel/useRightPanel";
 import { runAction, runActionPromise, type UiAction } from "../runAction";
 import { screenshotTerminal } from "../screenshotTerminal";
@@ -49,7 +52,6 @@ import {
 import Tip from "../ui/Tip";
 import { useCommandPalette } from "../useCommandPalette";
 import { useThemeManager } from "../useThemeManager";
-import type { HostKey } from "kolu-common/hostKey";
 
 /** Tile chrome buttons share this affordance. Theme pill is wider — it shows
  *  the theme name. Other buttons are square. */
@@ -108,7 +110,7 @@ const TileTitleActions: Component<{
   const themeName = () => getTerminalThemeName(props.id);
   const subCount = () => store.getDisplayInfo(props.id)?.subCount ?? 0;
   const splitExpanded = () =>
-    subCount() > 0 && !subPanel.peekSubPanel(props.id).collapsed;
+    subCount() > 0 && !subPanel.savedSplit(props.id).collapsed;
   // The ↻ Restart's arm, owned by the shared root so the palette's "Restart
   // terminal" arms and confirms the very same guard (`crud.requestRestart`).
   const restartArmed = () => crud.restartArmed(props.id);
@@ -179,9 +181,12 @@ const TileTitleActions: Component<{
                 // The agent indicator is an Inspector entry point — the agent's
                 // metadata lives on the Inspector tab. Select it explicitly
                 // before revealing, otherwise a fresh terminal (whose Code tab
-                // is the default surface) would open on Code instead.
-                rightPanel.showInspector();
-                rightPanel.reveal();
+                // is the default surface) would open on Code instead. Both
+                // calls NAME this tile: `setActiveSilently` above is staged, so
+                // a panel verb that read the focus itself would still act on
+                // the tile the click left.
+                rightPanel.showInspector(props.id);
+                rightPanel.reveal(props.id);
               })
             }
             title="Open inspector"
@@ -233,8 +238,10 @@ const TileTitleActions: Component<{
           <button
             type="button"
             data-testid="tile-split-toggle"
-            class={`${TILE_BUTTON_CLASS} gap-1 px-1.5`}
-            classList={{ "bg-black/20": splitExpanded() }}
+            class={[
+              `${TILE_BUTTON_CLASS} gap-1 px-1.5`,
+              { "bg-black/20": splitExpanded() },
+            ]}
             style={{ color: "var(--color-fg-3, currentColor)" }}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) =>
@@ -266,6 +273,29 @@ const TileTitleActions: Component<{
             aria-label={ACTIONS.findInTerminal.label}
           >
             <SearchIcon />
+          </button>
+        </Tip>
+        <Tip label="Ask the Conductor about this">
+          <button
+            type="button"
+            data-testid="tile-ask-conductor"
+            class={`${TILE_BUTTON_CLASS} w-7`}
+            style={{ color: "var(--color-fg-3, currentColor)" }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) =>
+              onTile(e, () => {
+                // ARM, then open: the composer's text is a singleton that
+                // outlives the pane, so the mention is in the box by the time
+                // the conversation is on screen — and whatever was already
+                // half-typed there is kept, because arming is an addition.
+                const name = store.getDisplayInfo(props.id)?.key.label;
+                if (name !== undefined) armComposerMention(name);
+                enterConductorMode();
+              })
+            }
+            aria-label="Ask the Conductor about this"
+          >
+            ◆
           </button>
         </Tip>
         <button
@@ -305,11 +335,13 @@ const TileTitleActions: Component<{
             type="button"
             data-testid="tile-restart"
             data-armed={restartArmed() ? "" : undefined}
-            class={`${TILE_BUTTON_CLASS} w-7`}
-            classList={{
-              "bg-warning/15": restartArmed(),
-              "opacity-50 cursor-wait": restartBusy(),
-            }}
+            class={[
+              `${TILE_BUTTON_CLASS} w-7`,
+              {
+                "bg-warning/15": restartArmed(),
+                "opacity-50 cursor-wait": restartBusy(),
+              },
+            ]}
             style={{ color: "var(--color-fg-3, currentColor)" }}
             disabled={restartBusy()}
             onPointerDown={(e) => e.stopPropagation()}

@@ -57,8 +57,7 @@
  * raises the cost of the dodge; a determined dodger still has room.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import { collectHits, lineOf } from "./scanText";
 import { blankNonCode } from "./runEdges";
 
 const IDENT = "[A-Za-z_$][A-Za-z0-9_$]*";
@@ -119,9 +118,6 @@ function boundNames(pattern: string): string[] {
   return names;
 }
 
-const lineOf = (code: string, index: number): number =>
-  code.slice(0, index).split("\n").length;
-
 /** Every `await`-on-a-face in `source`, with 1-based line numbers. Comments and
  *  string literals are blanked first (this ban is NAMED in prose in several
  *  files, including this one). */
@@ -162,20 +158,6 @@ export function findAwaitedFaceCalls(source: string): AwaitedFaceHit[] {
   return hits.sort((a, b) => a.line - b.line);
 }
 
-/** Directories with nothing to police. Deliberately SHORTER than the run-edge
- *  scan's list: `example` trees are consumer code people COPY, so a silently
- *  dead call there is worse than one inside a package, not exempt from it. */
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
-  }
-}
-
 /** Scan EVERY TypeScript file under `packages/` — production, tests, testlibs
  *  and examples alike. Tests are in scope here where they are out of scope for
  *  the run-edge budget, and the difference is the point: a test IS a legitimate
@@ -184,16 +166,7 @@ function walk(dir: string, out: string[]): void {
  *  one — it is the bug that hides the others. One such test shipped green while
  *  the drain it existed to prove never fired. */
 export function collectAwaitedFaceCalls(repoRoot: string): AwaitedFaceHit[] {
-  const files: string[] = [];
-  walk(path.join(repoRoot, "packages"), files);
-  const out: AwaitedFaceHit[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    const source = readFileSync(full, "utf8");
-    for (const hit of findAwaitedFaceCalls(source))
-      out.push({ ...hit, path: file });
-  }
-  return out;
+  return collectHits(repoRoot, findAwaitedFaceCalls, { roots: ["packages"] });
 }
 
 /** Throw unless nothing awaits a member face. There is no allowlist: unlike a

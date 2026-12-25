@@ -50,8 +50,11 @@ import {
 } from "./endpointClaim.ts";
 import { type LinkLossHealer, startLinkLossHealer } from "./linkLoss.ts";
 import {
+  type ConvergeHooks,
   type ConvergeVerdict,
   convergeAndReconcile,
+  healConvergeHooks,
+  type NotAdoptedWhy,
 } from "./reconcileConverged.ts";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -424,6 +427,189 @@ describe("mid-session link loss re-converges itself (#2182)", () => {
     healer.observe("degraded");
     await delay(40);
     expect(converges).toBe(0);
+  });
+});
+
+/**
+ * A rendezvous for the boot's own converge, fork-free like `residentKaval`, in
+ * the shape the case names:
+ *
+ * - `empty` — nothing at the rendezvous and nothing for the probe to see;
+ * - `skewed` — the probe characterizes a resident on ANOTHER contract, under
+ *   kaval's production `recycle` policy. Its gate is left FREE: a recycle reaps
+ *   the gate holder, and a gate naming this vitest process would SIGTERM the
+ *   runner (the reap itself is the supervisor's, pinned in
+ *   `recycleForeignGate.test.ts`). The converge still decides `recycle` off the
+ *   probe and binds a FRESH daemon, which is the outcome under test;
+ * - `resident` — a same-contract survivor that is adopted, as in
+ *   `residentKaval`. `vacate()` closes its listener and drops its gate and
+ *   socket, what reaping it would leave, so a fail-closed recycle that follows
+ *   finds the rendezvous free and spawns rather than reaping the runner.
+ *
+ * `driver.spawn` listens afresh, after which the probe sees a same-contract
+ * daemon.
+ */
+async function bootRendezvous(shape: "empty" | "skewed" | "resident") {
+  const dir = mkdtempSync(join(tmpdir(), "converge-why-"));
+  const socketPath = join(dir, "k.sock");
+  const gatePath = join(dir, "k.pid");
+  let server: Server | undefined;
+  let spawns = 0;
+  const listen = async (): Promise<void> => {
+    const s = createServer((c) => c.on("error", () => {}));
+    await new Promise<void>((resolve, reject) => {
+      s.once("error", reject);
+      s.listen(socketPath, () => resolve());
+    });
+    server = s;
+    writeFileSync(gatePath, `${process.pid}\n`);
+  };
+  if (shape === "resident") await listen();
+  const seen = (): ConvergenceIdentity | null => {
+    if (spawns > 0 || shape === "resident") return residentIdentity;
+    if (shape === "skewed")
+      return { contractVersion: "1.0", build: daemonBuild("yesterday") };
+    return null;
+  };
+  const endpoint = createEndpointForKoluTest<
+    PtyHostClient,
+    PtyHostIdentity,
+    KavalConnectionMetadata
+  >({
+    hostId: "local-kaval-test",
+    home: { dir, gatePath, socketPath },
+    policy: { ...residentPolicy, onContractSkew: { kind: "recycle" as const } },
+    probe: () =>
+      Effect.sync(() => {
+        const identity = seen();
+        return identity === null
+          ? null
+          : {
+              capability: "not-drainable" as const,
+              identity,
+              instanceKey: instanceKeyFromStartedAt(STARTED_AT),
+              dispose: () => {},
+            };
+      }),
+    driver: {
+      spawn: Effect.promise(async () => {
+        spawns += 1;
+        await listen();
+      }),
+    },
+    connect: () =>
+      Effect.sync(() => ({
+        client: {} as PtyHostClient,
+        identity: { staleKey: "", navigableCommit: "" },
+        startedAt: STARTED_AT,
+        metadata: {
+          contractVersion: CONTRACT,
+          pid: 4242,
+          dispatch: unreachableDispatch,
+        },
+        dispose: () => {},
+        onClose: () => {},
+      })),
+    log: silentLogger,
+    onStatus: () => {},
+    socketReadyMs: 200,
+    socketPollMs: 5,
+    adoptConnectAttempts: 1,
+    adoptConnectRetryMs: 1,
+  });
+  const vacate = (): void => {
+    server?.close();
+    server = undefined;
+    rmSync(socketPath, { force: true });
+    rmSync(gatePath, { force: true });
+  };
+  return {
+    endpoint,
+    spawns: () => spawns,
+    vacate,
+    dispose: () => {
+      vacate();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+const rendezvous: Array<{ dispose(): void }> = [];
+afterEach(() => {
+  for (const r of rendezvous.splice(0)) r.dispose();
+});
+
+/** The BOOT's hooks, recording what each converge told the saved session. */
+const bootHooks = (
+  whys: NotAdoptedWhy[],
+  onAdopted?: ConvergeHooks["onAdopted"],
+): ConvergeHooks => ({
+  onAdopted,
+  onNotAdopted: (why) => {
+    whys.push(why);
+  },
+  onAdoptFailure: "recycle",
+});
+
+describe("what the boot's converge tells the saved session, over the real converge", () => {
+  it("a SKEWED resident is replaced: kolu-replaced-it", async () => {
+    const r = await bootRendezvous("skewed");
+    rendezvous.push(r);
+    const whys: NotAdoptedWhy[] = [];
+    const verdict = await Effect.runPromise(
+      convergeAndReconcile(r.endpoint, bootHooks(whys)),
+    );
+    expect(verdict).toBe("no-survivors");
+    expect(r.spawns()).toBe(1);
+    expect(whys).toEqual<NotAdoptedWhy[]>(["kolu-replaced-it"]);
+  });
+
+  it("an EMPTY rendezvous is a fresh start: none-was-running", async () => {
+    const r = await bootRendezvous("empty");
+    rendezvous.push(r);
+    const whys: NotAdoptedWhy[] = [];
+    const verdict = await Effect.runPromise(
+      convergeAndReconcile(r.endpoint, bootHooks(whys)),
+    );
+    expect(verdict).toBe("no-survivors");
+    expect(r.spawns()).toBe(1);
+    expect(whys).toEqual<NotAdoptedWhy[]>(["none-was-running"]);
+  });
+
+  it("an adopted resident whose reconcile FAILS is recycled fail-closed: kolu-replaced-it", async () => {
+    const r = await bootRendezvous("resident");
+    rendezvous.push(r);
+    const whys: NotAdoptedWhy[] = [];
+    const failing = Effect.suspend(() => {
+      r.vacate();
+      return Effect.fail(new Error("reconcile could not finish"));
+    });
+    await Effect.runPromise(
+      convergeAndReconcile(r.endpoint, bootHooks(whys, failing)),
+    );
+    expect(r.spawns()).toBe(1);
+    expect(r.endpoint.current()).toBeDefined();
+    expect(whys).toEqual<NotAdoptedWhy[]>(["kolu-replaced-it"]);
+  });
+
+  it("a HEAL that replaces a skewed kaval PARKS — it never runs the boot's restore", async () => {
+    const r = await bootRendezvous("skewed");
+    rendezvous.push(r);
+    let parks = 0;
+    const verdict = await Effect.runPromise(
+      convergeAndReconcile(
+        r.endpoint,
+        healConvergeHooks({
+          onHealed: Effect.void,
+          park: () => {
+            parks += 1;
+          },
+        }),
+      ),
+    );
+    expect(verdict).toBe("no-survivors");
+    expect(r.spawns()).toBe(1);
+    expect(parks).toBe(1);
   });
 });
 

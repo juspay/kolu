@@ -12,11 +12,22 @@
 
 import * as assert from "node:assert";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { After, Then, When } from "@cucumber/cucumber";
-import { ACTIVE_TERMINAL, readBufferText } from "../support/buffer.ts";
+import {
+  ACTIVE_TERMINAL,
+  readBufferText,
+  waitForBufferContains,
+} from "../support/buffer.ts";
 import { nudgeDir, nudgeFiles } from "../support/nudge.ts";
 import { pollFor } from "../support/poll.ts";
+import {
+  checkStatus,
+  expectStatusCheckAnswered,
+  statusReports,
+} from "../support/programStatus.ts";
+import { redeployUnderThisPage } from "../support/redeploy.ts";
 import {
   HYDRATION_TIMEOUT,
   type KoluWorld,
@@ -381,6 +392,17 @@ let mockCwd: string | null = null;
 let mockSessionFile: string | null = null;
 let mockProjectDir: string | null = null;
 let mockTranscriptPath: string | null = null;
+/** The launched stand-in's private scratch directory (`mkdtemp`, owner-only):
+ *  the pid marker it writes (`echo $$`) and the staged transcript live here,
+ *  never under a guessable name in the shared temp dir. Removed on cleanup. */
+let mockScratchDir: string | null = null;
+/** The launched stand-in's own pid — what its session file is keyed on, and what
+ *  `the session ends` waits to see gone. */
+let mockAgentPid: number | null = null;
+/** Where a prompt's transcript bytes wait for the stand-in to write them. */
+let mockStagePath: string | null = null;
+/** Distinguishes one scenario's prompts from another's in the heard echo. */
+let promptCounter = 0;
 
 function cleanup() {
   if (mockSessionFile && fs.existsSync(mockSessionFile)) {
@@ -395,57 +417,316 @@ function cleanup() {
     mockProjectDir = null;
   }
   mockTranscriptPath = null;
+  if (mockScratchDir && fs.existsSync(mockScratchDir)) {
+    fs.rmSync(mockScratchDir, { recursive: true, force: true });
+  }
+  mockScratchDir = null;
+  mockStagePath = null;
+  mockAgentPid = null;
 }
 
 After(() => {
   cleanup();
 });
 
+/** The stand-in's own output markers, each assembled INSIDE bash from two halves
+ *  (see {@link claudeMockPayload}) so the whole string never appears in the
+ *  command line the shell echoes — only the process's own `printf` can satisfy a
+ *  wait on it (dev/skills/e2e-testing). */
+const HEARD_HALVES = ["claude-stand-in", "-heard"] as const;
+const CLAUDE_HEARD_MARKER = HEARD_HALVES.join("");
+
+/** The status reports the stand-in can send, by the name a scenario types
+ *  (`report <name>`). Bodies in the shape Claude Code's own record writer
+ *  builds: `state=…`, `app=claude-code`, then `kind=…` when blocked. */
+const CLAUDE_REPORTS = statusReports({
+  "blocked-question": "state=blocked:app=claude-code:kind=question",
+  "blocked-permission": "state=blocked:app=claude-code:kind=permission",
+  working: "state=working:app=claude-code",
+});
+
+/**
+ * The fake `claude` process's payload — a bash copy that behaves like Claude
+ * Code's own on-disk lifecycle:
+ *
+ *   - at START it writes `<sessions dir>/<its own pid>.json`, which is exactly
+ *     when and where the real CLI writes it, and then the pid marker the step
+ *     polls (that order, so a step holding the pid is holding a session file
+ *     that already exists);
+ *   - its TRANSCRIPT stays absent until the process is PROMPTED, because
+ *     Claude writes its JSONL at the first prompt and not before. The terminal
+ *     in between is an agent with no session to read — the `starting` / `fresh`
+ *     presence padi publishes off the foreground alone;
+ *   - it stays resident reading stdin, so the tile's foreground really is
+ *     `claude` for the scenario's whole life (a compound command keeps bash
+ *     itself in front, so `/proc/<pid>/comm` stays `claude`).
+ *
+ * Its vocabulary: `check` asks the terminal whether it takes status reports
+ * (OSC 7501), as the real CLI does once at start, and prints whether it got
+ * the answer; `report <name>` sends one of {@link CLAUDE_REPORTS}, the way
+ * the real CLI says whose turn it is; `quit` ends the process; and ANY OTHER
+ * line is a prompt — which writes the staged transcript and echoes the words
+ * with the heard marker.
+ *
+ * The payload is written to a script file the fake binary runs.
+ */
+function claudeMockPayload(opts: {
+  sessionsDir: string;
+  cwd: string;
+  pidMarker: string;
+  transcriptPath: string;
+  stagePath: string;
+}): string {
+  const assembleHeard = `h="${HEARD_HALVES[0]}"; h="$h""${HEARD_HALVES[1]}"`;
+  const sessionJson = [
+    String.raw`printf "{\"pid\":%s,\"sessionId\":\"%s\",\"cwd\":\"%s\",\"startedAt\":%s}\n"`,
+    `"$$" "${SESSION_ID}" "${opts.cwd}" "$(date +%s)000"`,
+    `> "${opts.sessionsDir}/$$.json"`,
+  ].join(" ");
+  const onPrompt = [
+    `if [ -f "${opts.stagePath}" ]`,
+    `then cat "${opts.stagePath}" >> "${opts.transcriptPath}"`,
+    `rm -f "${opts.stagePath}"`,
+    "fi",
+    String.raw`printf "%s %s\n" "$h" "$ccline"`,
+  ].join("; ");
+  const cases = [
+    `check) ${checkStatus("claude").join("; ")} ;;`,
+    ...CLAUDE_REPORTS.verbs,
+    "quit) break ;;",
+    `*) ${onPrompt} ;;`,
+  ].join(" ");
+  return [
+    `mkdir -p "${opts.sessionsDir}"`,
+    `mkdir -p "${path.dirname(opts.transcriptPath)}"`,
+    String.raw`printf "\033]0;claude\007"`,
+    sessionJson,
+    `echo $$ > "${opts.pidMarker}"`,
+    assembleHeard,
+    `while IFS= read -r ccline; do case "$ccline" in ${cases} esac; done`,
+    ":",
+  ].join(" ; ");
+}
+
+/** Write a mock Claude Code session for `pid` the way a session kolu never
+ *  watched come up presents itself: the JSONL transcript first, then the
+ *  session file (the "trigger" the SESSIONS_DIR watcher fires on).
+ *
+ *  Used only by the NOTED-terminal step, where the session has to appear while
+ *  the keyboard belongs to the Conductor and no stand-in can be launched: a
+ *  session kolu FINDS (an adopted or resumed one) rather than one it watched
+ *  come up. Every other scenario gets its session file from the stand-in
+ *  itself, keyed to that process's own pid, and its transcript from a prompt. */
+function writeFoundClaudeSession(
+  pid: number,
+  cwd: string,
+  state: MockState,
+): void {
+  const sessionsDir = getSessionsDir();
+  const projectsDir = getProjectsDir();
+  if (!sessionsDir || !projectsDir) {
+    throw new Error(
+      "KOLU_CLAUDE_SESSIONS_DIR and KOLU_CLAUDE_PROJECTS_DIR must be set",
+    );
+  }
+  mockCwd = cwd;
+  fs.mkdirSync(projectsDir, { recursive: true });
+  mockProjectDir = path.join(projectsDir, cwd.replace(/[/.]/g, "-"));
+  fs.mkdirSync(mockProjectDir, { recursive: true });
+  mockTranscriptPath = path.join(mockProjectDir, `${SESSION_ID}.jsonl`);
+  fs.writeFileSync(mockTranscriptPath, buildTranscript(state));
+  fs.mkdirSync(sessionsDir, { recursive: true });
+  mockSessionFile = path.join(sessionsDir, `${pid}.json`);
+  fs.writeFileSync(
+    mockSessionFile,
+    JSON.stringify({ pid, sessionId: SESSION_ID, cwd, startedAt: Date.now() }),
+  );
+}
+
+/** STAGE the transcript the stand-in writes at its next prompt — the bytes of a
+ *  session already in `state`, plus the sidecar artifacts that state implies (a
+ *  workflow journal, a `/fork` sub-agent). The scenario composes them; the
+ *  PROCESS performs the write that puts a transcript on disk. */
+function stageClaudePrompt(state: MockState): void {
+  if (!mockStagePath || !mockProjectDir) {
+    throw new Error("No Claude stand-in is running — start one first");
+  }
+  fs.writeFileSync(mockStagePath, buildTranscript(state));
+  if (state === "running_background") writeWorkflowJournal(mockProjectDir);
+  if (state === "orphaned_workflow")
+    writeWorkflowJournal(mockProjectDir, { stale: true });
+  if (state === "fork") writeForkSubagent(mockProjectDir);
+}
+
+/**
+ * Start the fake `claude` binary as the terminal's FOREGROUND process, and wait
+ * for the pid it writes — the arrangement's proof. The marker is a file the
+ * PROCESS writes, so no echo of the command line can satisfy it, and a launch
+ * that never ran (a missing binary, an rc still initializing) fails here rather
+ * than surfacing later as an indicator that never lit.
+ *
+ * The fake is a copy of bash, so `<bin> <script file>` keeps it resident and the
+ * agent's own flags ride AFTER the script — the argv the stable-flag filter
+ * sees is exactly `… <script file> <the flags the scenario named>`, and the file
+ * path, a positional, falls out of it. Only that launch line is typed: a typed
+ * program is hundreds of keystrokes, which under load is what ran a start
+ * step out of time (dev/skills/e2e-testing).
+ */
+async function startFakeClaude(world: KoluWorld, args = ""): Promise<void> {
+  const bin = process.env.KOLU_FAKE_CLAUDE_BIN;
+  if (!bin) throw new Error("KOLU_FAKE_CLAUDE_BIN must be set");
+  const sessionsDir = getSessionsDir();
+  const projectsDir = getProjectsDir();
+  if (!sessionsDir || !projectsDir) {
+    throw new Error(
+      "KOLU_CLAUDE_SESSIONS_DIR and KOLU_CLAUDE_PROJECTS_DIR must be set",
+    );
+  }
+  cleanup();
+  // Unique CWD per scenario to avoid parallel worker collisions. Named for the
+  // TEST process, because the agent's own pid is not known until it reports it.
+  const cwd = `/tmp/claude-test-${process.pid}-${Date.now()}`;
+  mockCwd = cwd;
+  fs.mkdirSync(projectsDir, { recursive: true });
+  mockProjectDir = path.join(projectsDir, cwd.replace(/[/.]/g, "-"));
+  fs.mkdirSync(mockProjectDir, { recursive: true });
+  mockTranscriptPath = path.join(mockProjectDir, `${SESSION_ID}.jsonl`);
+  mockScratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-claude-agent-"));
+  const marker = path.join(mockScratchDir, "pid");
+  mockStagePath = path.join(mockScratchDir, "stage");
+
+  const program = path.join(mockScratchDir, "claude-stand-in.sh");
+  fs.writeFileSync(
+    program,
+    claudeMockPayload({
+      sessionsDir,
+      cwd,
+      pidMarker: marker,
+      transcriptPath: mockTranscriptPath,
+      stagePath: mockStagePath,
+    }),
+  );
+  await world.page.keyboard.type(
+    `${bin} ${program}${args === "" ? "" : ` ${args}`}`,
+  );
+  await world.page.keyboard.press("Enter");
+
+  const agentPid = await pollFor({
+    observe: async () =>
+      fs.existsSync(marker)
+        ? Number(fs.readFileSync(marker, "utf8").trim())
+        : null,
+    isDone: (pid) => pid !== null && Number.isFinite(pid) && pid > 0,
+    onTimeout: (_, ms) =>
+      new Error(`fake claude agent never reported its pid within ${ms}ms`),
+    timeoutMs: POLL_TIMEOUT,
+  }).catch(async (err: Error) => {
+    // Quote the terminal's own last lines: a launch that never ran reads
+    // exactly like a product bug in the bare timeout message.
+    const buffer = await readBufferText(world.page);
+    throw new Error(`${err.message}\n— terminal tail:\n${buffer.slice(-600)}`);
+  });
+  if (agentPid === null) throw new Error("fake claude agent pid missing");
+  mockAgentPid = agentPid;
+  // The session file is the PROCESS's own write (see the payload); this is just
+  // the path cleanup and the nudges need.
+  mockSessionFile = path.join(sessionsDir, `${agentPid}.json`);
+}
+
+/** PROMPT the running stand-in, the way a person does: type a line and wait for
+ *  the process to echo it back with its heard marker. The staged transcript is
+ *  written BEFORE that echo, so a caller that saw it is looking at a session
+ *  file already on disk. */
+async function promptFakeClaude(world: KoluWorld): Promise<void> {
+  promptCounter += 1;
+  const words = `fix the parser ${promptCounter}`;
+  await world.page.keyboard.type(words);
+  await world.page.keyboard.press("Enter");
+  await waitForBufferContains(world.page, `${CLAUDE_HEARD_MARKER} ${words}`);
+}
+
+/** The everyday arrangement, in the order the real agent makes it: the CLI comes
+ *  up (session file, no transcript), then a prompt lands it in `state`. */
 When(
   "a Claude Code session is mocked with state {string}",
   async function (this: KoluWorld, state: string) {
-    const sessionsDir = getSessionsDir();
-    const projectsDir = getProjectsDir();
-    if (!sessionsDir || !projectsDir) {
+    await startFakeClaude(this);
+    stageClaudePrompt(state as MockState);
+    await promptFakeClaude(this);
+  },
+);
+
+/** The shell pid is read by TYPING into the terminal, which is only possible
+ *  while the terminal has the keyboard. A scenario that must stage an agent
+ *  AFTER it has moved into the Conductor (where the keyboard is the
+ *  composer's) notes the pid first and mocks against the note. */
+When("I note the terminal's shell pid", async function (this: KoluWorld) {
+  this.notedShellPid = await getTerminalPid(this);
+});
+
+/** A session that APPEARS under a terminal kolu never watched come up — the
+ *  adopted / resumed case, and the only one that cannot launch a stand-in (the
+ *  keyboard belongs to the Conductor by now). Both files are written from here,
+ *  keyed to the terminal's own shell pid, which is the foreground pid padi reads
+ *  while the shell sits idle. */
+When(
+  "a Claude Code session is mocked with state {string} on the noted terminal",
+  async function (this: KoluWorld, state: string) {
+    const pid = this.notedShellPid;
+    if (pid === undefined) throw new Error("no terminal's shell pid was noted");
+    cleanup();
+    writeFoundClaudeSession(
+      pid,
+      `/tmp/claude-test-${pid}-${Date.now()}`,
+      state as MockState,
+    );
+  },
+);
+
+/**
+ * The recent-agents arrangement: a stand-in launched with the FLAGS a scenario
+ * names, prompted into a readable session.
+ *
+ * This is the only honest way to produce a recent-agents row: the MRU is fed by
+ * a DETECTED LIVE agent (an OS-derived session identity plus the process's
+ * argv), never by a captured command line.
+ *
+ * Waits for kolu to DETECT the agent, so the caller's next step (opening the
+ * palette) cannot race the MRU write.
+ */
+When(
+  "a fake Claude Code agent is running with the arguments {string}",
+  async function (this: KoluWorld, args: string) {
+    await startFakeClaude(this, args);
+    stageClaudePrompt("thinking");
+    await promptFakeClaude(this);
+
+    try {
+      await pollFor({
+        observe: () =>
+          this.page.evaluate(
+            () =>
+              document
+                .querySelector(
+                  '[data-testid="canvas-tile"] [data-testid="agent-indicator"]',
+                )
+                ?.getAttribute("data-agent-kind") ?? null,
+          ),
+        isDone: (kind) => kind === "claude-code",
+        onTimeout: (last, ms) =>
+          new Error(
+            `fake claude agent was never detected (kind=${last ?? "null"}) within ${ms}ms`,
+          ),
+        timeoutMs: POLL_TIMEOUT,
+      });
+    } catch (err) {
+      // Quote the terminal's own last lines: a start that never reached the
+      // detector is indistinguishable from a UI bug in the bare timeout message.
+      const buffer = await readBufferText(this.page);
       throw new Error(
-        "KOLU_CLAUDE_SESSIONS_DIR and KOLU_CLAUDE_PROJECTS_DIR must be set",
+        `${(err as Error).message}\n— terminal tail:\n${buffer.slice(-600)}`,
       );
     }
-
-    cleanup();
-
-    const pid = await getTerminalPid(this);
-
-    // Unique CWD per scenario to avoid parallel worker collisions
-    mockCwd = `/tmp/claude-test-${pid}-${Date.now()}`;
-    const encodedCwd = mockCwd.replace(/[/.]/g, "-");
-
-    // Write the JSONL transcript and project dir BEFORE the session file (the
-    // "trigger"). As of juspay/kolu#1754 the watcher subscribes unconditionally
-    // on the deterministic transcript path and the append-robust floor recovers
-    // a late-appearing JSONL, so the old "waiting on project dir + a second
-    // fs.watch event" fragility is gone — but writing data-then-trigger stays the
-    // clean setup (the tile lights up on the session file without a poll wait).
-    fs.mkdirSync(projectsDir, { recursive: true });
-    mockProjectDir = path.join(projectsDir, encodedCwd);
-    fs.mkdirSync(mockProjectDir, { recursive: true });
-    mockTranscriptPath = path.join(mockProjectDir, `${SESSION_ID}.jsonl`);
-    fs.writeFileSync(mockTranscriptPath, buildTranscript(state as MockState));
-    if (state === "running_background") writeWorkflowJournal(mockProjectDir);
-    if (state === "orphaned_workflow")
-      writeWorkflowJournal(mockProjectDir, { stale: true });
-    if (state === "fork") writeForkSubagent(mockProjectDir);
-
-    // Now the trigger — session file last.
-    fs.mkdirSync(sessionsDir, { recursive: true });
-    const sessionData = {
-      pid,
-      sessionId: SESSION_ID,
-      cwd: mockCwd,
-      startedAt: Date.now(),
-    };
-    mockSessionFile = path.join(sessionsDir, `${pid}.json`);
-    fs.writeFileSync(mockSessionFile, JSON.stringify(sessionData));
   },
 );
 
@@ -472,18 +753,6 @@ function nudgeMockFiles() {
  *  indicator — symmetric with the appearance-side nudge. */
 function nudgeSessionsDir() {
   nudgeDir(getSessionsDir());
-}
-
-/** Paint a block of lines into the live PTY via a single `printf` invocation.
- *  Used by step definitions that simulate Claude prompts on screen so the
- *  server-side screen-scrape poll sees the rendered chrome. */
-async function paintLinesToTerminal(
-  page: KoluWorld["page"],
-  lines: string[],
-): Promise<void> {
-  const printf = `printf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")}`;
-  await page.keyboard.type(printf);
-  await page.keyboard.press("Enter");
 }
 
 When(
@@ -531,62 +800,83 @@ When(
   },
 );
 
+/** The agent's state changes while kolu is DOWN — the server and padi are
+ *  gone, kaval and the agent keep running — and the page reloads onto the
+ *  redeployed kolu. Nothing kolu runs saw the change happen. */
 When(
-  "the terminal renders a Claude AskUserQuestion prompt",
+  "the kolu server is redeployed while the Claude Code session changes to {string}",
+  { timeout: 180_000 },
+  async function (this: KoluWorld, state: string) {
+    const transcript = mockTranscriptPath;
+    if (!transcript) throw new Error("No mock transcript to update");
+    await redeployUnderThisPage(this, () =>
+      fs.writeFileSync(transcript, buildTranscript(state as MockState)),
+    );
+  },
+);
+
+/** Ask the terminal whether it takes status reports, as Claude Code does once
+ *  at start, and stop loudly unless kolu answers. */
+When(
+  "the Claude Code process checks for status reports",
   async function (this: KoluWorld) {
-    // #905: an `AskUserQuestion` prompt never reaches the JSONL while it's
-    // pending (the SDK buffers it), so the transcript stays `waiting`. kolu
-    // recovers `awaiting_user` by scraping the *rendered screen* server-side.
-    // Paint the prompt's real v2.1.162 signature — the `↑/↓ to navigate` select
-    // footer — into the live PTY so the screen-scrape poll (which reads
-    // `getScreenText` off the buffer) sees exactly what Claude paints.
-    await paintLinesToTerminal(this.page, [
-      " Which database do you prefer?",
-      "",
-      "❯ 1. Postgres",
-      "  2. SQLite",
-      "",
-      " Enter to select · ↑/↓ to navigate · Esc to cancel",
-    ]);
+    await this.page.keyboard.type("check");
+    await this.page.keyboard.press("Enter");
+    await expectStatusCheckAnswered(this.page, "claude");
+  },
+);
+
+/** An `AskUserQuestion` prompt never reaches the JSONL while it's pending (the
+ *  SDK buffers it), so the transcript stays on whatever came before. Claude
+ *  Code reports the open dialog itself. */
+When(
+  "the Claude Code process reports that it is blocked on a question",
+  async function (this: KoluWorld) {
+    await CLAUDE_REPORTS.send(this.page, "blocked-question");
+  },
+);
+
+/** A tool-permission gate's call sits on disk (`tool_use`) while its approval
+ *  lives only in the dialog; Claude Code reports the dialog itself. */
+When(
+  "the Claude Code process reports that it is blocked on a permission",
+  async function (this: KoluWorld) {
+    await CLAUDE_REPORTS.send(this.page, "blocked-permission");
   },
 );
 
 When(
-  "the terminal renders a Claude AskUserQuestion prompt with a notes hint",
+  "the Claude Code process reports that it is working",
   async function (this: KoluWorld) {
-    // claude-code v2.1.173 added a `· n to add notes` segment to the footer,
-    // landing between `to navigate` and `Esc to cancel`. The old marker required
-    // those two adjacent, so the prompt stopped promoting (the dock looked idle).
-    // Paint the real v2.1.173 footer so the screen scrape sees exactly what
-    // Claude paints now — the awaiting promotion must still fire.
-    await paintLinesToTerminal(this.page, [
-      " Which package decomposition is cleanest?",
-      "",
-      "❯ 1. Entry with behaviour",
-      "  2. Supervisor owns the entry",
-      "",
-      " Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel",
-    ]);
+    await CLAUDE_REPORTS.send(this.page, "working");
   },
 );
 
-When(
-  "the terminal renders a Claude permission prompt",
-  async function (this: KoluWorld) {
-    // A tool-permission gate (here the edit-family one) is on screen while the
-    // tool call sits on disk — so the session reads as `tool_use`. Paint its real
-    // v2.1.162 signature — the `Tab to amend` footer — into the live PTY.
-    await paintLinesToTerminal(this.page, [
-      " Do you want to create notes.txt?",
-      "❯ 1. Yes",
-      "  2. Yes, allow all edits during this session (shift+tab)",
-      "  3. No",
-      " Esc to cancel · Tab to amend",
-    ]);
-  },
-);
-
+/** THE AGENT LEAVES. Presence is a PROCESS fact now, so a session that "ends"
+ *  by deleting its files while the binary is still in front has not ended at
+ *  all — the terminal would still carry an agent (its `fresh` presence) and the
+ *  indicator would stay. So the stand-in is told to quit, and the step waits
+ *  until its pid is really gone before the files go with it. */
 When("the Claude Code session ends", async function (this: KoluWorld) {
+  const pid = mockAgentPid;
+  if (pid !== null) {
+    await this.page.keyboard.type("quit");
+    await this.page.keyboard.press("Enter");
+    await pollFor({
+      observe: async () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      isDone: (alive) => alive === false,
+      onTimeout: (_last, ms) =>
+        new Error(`the fake claude (pid ${pid}) was still alive after ${ms}ms`),
+      timeoutMs: POLL_TIMEOUT,
+    });
+  }
   cleanup();
 });
 

@@ -79,7 +79,6 @@ export {
 } from "./daemonHome.ts";
 export {
   anchorGone,
-  DAEMON_BIND_PID_ENV,
   type DaemonExit,
   type DaemonLifetime,
   type DaemonLifetimeInfo,
@@ -119,6 +118,13 @@ export {
   throwIfGateUnreadable,
 } from "./pidGate.ts";
 export { isPrivateOwnedDir } from "./privateOwnedDir.ts";
+export {
+  DAEMON_BIND_PID_ENV,
+  PID_WATCH_POLL_MS,
+  runIsLive,
+  runTieFromEnv,
+  watchRun,
+} from "./runTie.ts";
 export {
   armRuntimeFaultExit,
   DAEMON_RUNTIME_FAULT_MARKER,

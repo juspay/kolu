@@ -1,0 +1,227 @@
+---
+title: The Conductor
+description: "One chat that runs your fleet: an agent that opens a piece of work, creates terminals on any host, briefs them, and wakes when they finish or ask."
+order: 52.5
+section: "Agents & Attention"
+koluHero:
+  eyebrow: a chat, not a terminal
+  headline: |
+    Talk to one agent.
+    It runs {the fleet}.
+---
+
+import Aside from "../../components/docs/Aside.astro";
+import LinkCard from "../../components/docs/LinkCard.astro";
+import Steps from "../../components/docs/Steps.astro";
+
+The **Conductor** is one chat with an agent that runs the agents in your terminals. You say what you want done; it opens a piece of work, creates terminals on the host that work belongs on, briefs their agents, and answers their questions or brings them to you.
+
+<Aside type="caution" title="alpha">
+  The Conductor is alpha, and its shape is still changing. Upgrading kolu can start a new, empty conversation, without the old transcript. Keep what it should know in its [memory](/conductor-memory).
+</Aside>
+
+## What it is
+
+The Conductor is a conversation with Claude, run by kolu-server (the kolu process your browser talks to) in the `$HOME` of its machine. Its tools are kolu's own [MCP tools](/mcp), across every host: it opens terminals, speaks to their agents, reads their screens and closes them.
+
+A terminal's name includes its host, such as `local/3f29…` or `remote:nix@prod/9a1b…`. Add a host mid-conversation and its terminals appear; remove one and they report themselves gone.
+
+There is one Conductor, on the machine running kolu-server. While that machine is off, nothing supervises your other hosts.
+
+## Open it
+
+<Steps>
+
+1. Click the **Conductor** tab, first in the chrome bar, marked `◆`. Or press <kbd>Cmd</kbd>/<kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd>.
+2. Type what you want done, and press <kbd>Enter</kbd>. For example: `waterfall fix the login error in ~/code/app`.
+3. To get back, click a host tab, or press <kbd>Cmd</kbd>/<kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> again for the host you came from.
+
+</Steps>
+
+On a phone, the Conductor is the first entry in the pull-down chrome sheet.
+
+Leaving it does not close it: you come back to everything as you left it, half-typed message included. To ask about one terminal, use its tile action **Ask the Conductor about this**.
+
+## Type a message
+
+| You type | What happens |
+| --- | --- |
+| text, then <kbd>Enter</kbd> | Sends the message. |
+| <kbd>Shift</kbd> + <kbd>Enter</kbd> | Starts a new line. |
+| `@` | Completes a piece of work, or a terminal from any host, into a chip. |
+| `/` | Completes one of the agent's own commands. |
+| <kbd>Alt</kbd> + <kbd>Enter</kbd> | Steers the running turn (see below). |
+
+`@` offers pieces of work before terminals: those needing you, then the rest in progress, then the finished ones still listed. Type part of a title to find one. A terminal in an open work reads as its part in it, such as **planner of «fix the login error»**.
+
+## Talk to it while it works
+
+The message box never locks. While a turn is running:
+
+- <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn and the messages queued behind it at the agent, marked _cancelled before it ran_ with **send again**.
+- <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn, and the Conductor reads them at its next step. A long step makes them wait; **Stop** halts at once. While a queued message still waits, the steer goes with it. The status line shows **↯ Alt+⏎ steers** when you can.
+
+kolu holds what you queue during its wake, marked _queued_, and sends it once the wake ends. A steer the agent cannot take is queued instead, as is a message with attachments and any message you send while one is already waiting.
+
+A typed `/clear` is refused; use **New session**.
+
+If the agent idles a minute with a message unanswered, a line names what releases it: your next message, or **Stop**. kolu cancels an unanswered wake of its own. A message kolu holds is sent once the turn ends, even after **Stop**.
+
+## The status line
+
+The line above the message box says what the Conductor is doing:
+
+| Part | What it says |
+| --- | --- |
+| state | **working** (on what, and for how long, including a turn the agent starts by itself, such as after a background command finishes), **asking you**, or **idle** |
+| **N pieces of work · M need you** | what it has in flight, and how many need you: each work waiting on you, plus any question asked outside a work. Hidden at zero. On a phone, tap it to open the **Work** tab. |
+| waiting | how many wakes are held until the turn ends |
+| **↯ Alt+⏎ steers** | shown while you can steer |
+
+A **piece of work** is one kolu stores and has not finished, so a waterfall on three terminals counts once.
+
+## What wakes it
+
+The Conductor does not sit waiting, on a terminal or on you. It says what it has set going and ends its turn. kolu starts its next turn when one of these happens in a member terminal:
+
+| Wake | What happened |
+| --- | --- |
+| `ready` | An agent has started and has not been prompted: the Conductor briefs it now. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
+| `stopped` | An agent the Conductor has spoken to finished its turn, or a [program](/program-status) in the terminal reported done. |
+| `asking` | The agent stopped to ask a question, or a program reported blocked or failed. |
+| `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
+| `asleep` | The terminal was put to sleep. Sent once; it stays in the work. |
+| `cut-off` | kolu restarted the terminal daemon under the terminal, which ended its agent, and the terminal waits to be restored. It stays in the work; you restore it on that machine. |
+| `resumed-mid-turn` | The terminal was taken down and is back: put to sleep and woken, or brought back after kolu restarted the terminal daemon. Its agent resumed in the middle of a turn, so the Conductor tells it to carry on. |
+| `resumed-idle` | The terminal was taken down and is back, and its agent resumed its session. It was idle when it went, so nothing was interrupted. |
+| `exited` | The agent quit or crashed, and the terminal is back at its shell prompt. |
+| `ended` | A command it started finished and no agent ever appeared. |
+| `taken-over` | You took the terminal over. |
+| `handed-back` | You gave it back. |
+
+An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it. So the Conductor can only speak to a member of a work in progress: kolu refuses anything it says to another terminal, and it adopts that terminal into a work first.
+
+A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never folded into it: each is a turn of its own.
+
+What wakes cannot tell it:
+
+- A command the shell refuses before anything starts, such as `omp: command not found`, wakes nothing. That includes the command kolu types to resume an agent after a sleep or a restart.
+- No wake says whether a program succeeded; the Conductor reads the screen.
+- A wake kolu cannot deliver is kept, posted once as a notice saying why, and tried again when the conversation goes idle.
+
+## What it is working on
+
+A **piece of work is a branch**: one machine, one repository, one branch, or a terminal you asked kolu to watch. Opening it again gives that work back, reopened if ended, so a branch never has a second card. Its files are its branch's, wherever its terminals stand. The Conductor asks which host first.
+
+Every terminal joins with a **role**: planner, implementor, or other. It is in one work at a time, and the Conductor can adopt one you point it at, re-join one that left, or drop one whose part is done. The tools are on [the MCP page](/mcp#the-conductors-pieces-of-work).
+
+Losing terminals never ends a work: the card says **no terminals** and the Conductor is told once. A work holds one pull request, by number, taking one up only if it was open on its branch during the work. kolu reads it with no terminal left, so a merge or close still ends the work; an unreachable host concludes nothing.
+
+### What a work holds
+
+A work holds its timeline, the decisions you made, its member terminals and, once it ends, its outcome, what became of its worktree, and the files kolu kept. Each timeline line names who it was: you, an agent, CI or kolu. [The work card](/work-card) shows all of it, and says what a timeline keeps.
+
+### Who is typing
+
+While a work is open, each member terminal is read-only to you, bordered in the Conductor's colour. [Tiles](/tiles#a-terminal-the-conductor-is-driving) says how to take one over.
+
+### Where the works are
+
+The works take the wide side of the Conductor, and the conversation is a panel on the right. On a phone they are two tabs, **Work** and **Chat**. [The work card](/work-card) says what a card shows and where the board puts it.
+
+## Read the conversation
+
+The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/200k`), the [**Away**](/conductor-away) switch, **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
+
+| ⋯ menu item | What it does |
+| --- | --- |
+| **New session** | Starts an empty conversation: the messages and their attached files are deleted. The pieces of work and the memory stay. It asks first, and there is no undo. |
+| **Memory** | Opens the [Memory sheet](/conductor-memory#the-memory-sheet). |
+| **Sign in again…** | Opens the sign-in, even while signed in. **Sign in…** when not. |
+| **Copy transcript** | Copies the whole conversation as plain text. |
+| **How to use** | Opens the help, the sheet the header's **?** opens. On a phone this is the way to it. |
+| tool servers | `kolu ✓` when kolu's tools are attached, or the agent's reason when they are not. |
+
+In the transcript:
+
+- Tool calls between two messages fold into one **Details** line with a count. Running calls, failed calls, questions and your messages stay outside it.
+- Each turn names its pieces of work as chips (colour, title, repository), under your message or the wake-up: hover one for where it stands, click it to pick that work. A file a reply names opens [that work's copy](/read-a-plan#open-a-file).
+- A card for a terminal the Conductor created shows the agent's state, **Look**, and **open tile**.
+- **Look** opens [a live window](/tiles#look-from-the-conductor) on that terminal, over the chat. A [picked work](/work-card#the-picked-work) shows its terminals live beside it.
+- A ` ```mermaid ` block draws as a [diagram](/code-tab#markdown-and-artifacts) once complete, and shows as code until then.
+- A Markdown table appears once its header is complete, and scrolls sideways when too wide.
+- A `— new session —` line means kolu could not resume the conversation after a restart. The agent remembers nothing above it.
+
+### Point the chat at one work
+
+Picking a work points the chat at that work, and so does **About this work** in a work chip's hover card. A bar over the chat then reads **Only**, the work's chip and **N of M turns**, with **Show all** beside it.
+
+The chat then shows only the turns about that work, and the box carries it as a chip. **← All work** ends it. A reload, **Show all**, or the × beside that chip ends it and keeps the work picked.
+
+## When it asks you
+
+A question from the Conductor, or a permission its agent needs, appears as a form in the chat and on the work's card. Nothing is held open: the Conductor ends its turn and is idle while you think. Your answer wakes it, and dismissing the form declines. A question about a work outlasts **New session** and a restart.
+
+A form says the question and has a button per option, any description under its label, and a box for your answer. Under the options it shows one preview (a mockup, say) as written: the option reached by keyboard, else your pick, else the first with one.
+
+The Conductor tab's badge counts what needs you: each piece of work waiting on an answer of yours or on you to merge its green pull request, plus any question asked outside a work. It is violet and absent at zero.
+
+Beside it, a quieter mark says how many decisions the Conductor made for you are unread: **N to read**, outlined and in neutral ink. It is not violet because nothing waits on you there; it is something to [read back](/conductor-away#read-back-what-it-decided).
+
+kolu chimes as each appears, and notifies when you are elsewhere; a reply to a message you typed rings once you have left. [What the Conductor rings for](/notifications#what-the-conductor-rings-for) has the rules.
+
+## While you are away
+
+Click **Away** in the header and pick how long you will be gone. The Conductor then decides what it may, records each decision on the work with its reason, and holds the rest for you, turning itself off when that time runs out. [While you are away](/conductor-away) has the details.
+
+## Attach a file
+
+Paste an image into the message box, or drop a file onto the chat. A chip shows what is attached, and you can remove it before sending.
+
+| File | What the agent gets |
+| --- | --- |
+| an image | the image |
+| a text file | its text |
+| anything else | a link to where kolu saved it |
+
+There are two limits: 10 MiB per file and 20 MiB per message. The message box says so before anything is sent, and an agent that does not accept a kind of file is refused out loud.
+
+## Sign in
+
+Without a sign-in the agent cannot run a turn, and the Conductor offers its own ways in. **Sign in again…** opens the same row while signed in; a refusal for the account (a usage limit, billing) offers it too.
+
+kolu runs Claude's sign-in command, shows the links, takes the code, then restarts the agent into the conversation you were in. **Signed in elsewhere** does that for a login made outside kolu, on every row. A restart is refused while a turn runs; one that fails leaves you signed in, and says so. There is no box for an API key.
+
+A sign-in kolu cannot run shows as a command to type, not a button.
+
+## Run a waterfall
+
+A **waterfall** takes a change from request to merged PR. Ask for one, or ask the Conductor to build something end to end. A full one has a planner who plans and reviews and an implementor who builds; a trivial one is one implementor. [Run a waterfall](/conductor-waterfall) has the steps, in order.
+
+The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever [Away](/conductor-away) changes.
+
+## After a restart
+
+kolu-server restarts when it is upgraded. The conversation comes back with its transcript and model, and so does every piece of work. A model no longer offered is not put back, and a line says so.
+
+An agent that finished while kolu-server was down still wakes the Conductor, and nothing wakes it twice. A running turn and held wakes are lost.
+
+### What a backup of kolu holds
+
+kolu's [rotated snapshots](/troubleshooting#kolu-lost-my-session-or-my-settings-look-wrong) hold the pieces of work with their members and Code views, and the memory. Restoring one puts them back live, without the conversation or a finished work's kept files.
+
+<LinkCard
+  title="Agent Fleets"
+  href="/agent-fleets"
+  description="The pattern the Conductor runs: one driver, many agents, questions routed up."
+/>
+<LinkCard
+  title="MCP"
+  href="/mcp"
+  description="The tools the Conductor uses. The same server you can point any agent at."
+/>
+<LinkCard
+  title="Add another machine"
+  href="/remote-hosts"
+  description="The hosts the Conductor reaches."
+/>

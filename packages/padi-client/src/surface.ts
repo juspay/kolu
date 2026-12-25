@@ -83,13 +83,16 @@ import {
   FsReadFileTextOutputSchema,
   HostListenersSchema,
   hostListenersEqual,
+  PrResultSchema,
   RepoChangePulseSchema,
   TerminalIdSchema,
+  TerminalProgramSchema,
   UNKNOWN_HOST_LISTENERS,
 } from "@kolu/terminal-vocab/schema";
 import { oduServiceSurface } from "@odu/service-client/surface";
 import { Effect, Schema } from "effect";
 import {
+  BranchCheckoutSchema,
   FsListAllInputSchema,
   FsListAllOutputSchema,
   FsListDirectoryInputSchema,
@@ -103,11 +106,14 @@ import {
   WorktreeCreateInputSchema,
   WorktreeCreateOutputSchema,
   WorktreeRemoveInputSchema,
+  WorktreeRetireInputSchema,
+  WorktreeRetireOutputSchema,
 } from "kolu-git/schemas";
 import {
   CanvasLayoutSchema,
   RightPanelPerTerminalStateSchema,
 } from "./chromeVocab.ts";
+import { PadiDiagnosticsSchema } from "./diagnostics.ts";
 import {
   AgentDistroReceiptSchema,
   AgentDistroSettingSchema,
@@ -121,12 +127,20 @@ import {
   EMPTY_AGENT_DISTRO_RECEIPT,
   TerminalAgentsSchema,
 } from "@kolu/agent-distro/schema";
+import {
+  AgentLaunchSchema,
+  AgentModelsSchema,
+} from "@kolu/agent-distro/models";
 import type { ClientErrorPolicy } from "./clientPolicy.ts";
 import {
+  AgentLaunchUnavailable,
+  AgentModelsUnavailable,
   FsGitReadErrorSchema,
+  GitBaseReadErrorSchema,
   KavalContractSkew,
   PreviewTooLarge,
   ScratchWriteRejected,
+  TerminalGateErrorSchema,
   TerminalNotFound,
   TerminalParentCycle,
   TranscriptNoAgent,
@@ -172,11 +186,16 @@ import {
 // (`./chromeVocab.ts`, split out in L17) rides the same entry, so the export set is
 // unchanged — a chrome schema is still `@kolu/padi-client/surface`'s to give.
 export * from "./chromeVocab.ts";
+// `diagnostics.read`'s answer (`./diagnostics.ts`) rides the same entry.
+export * from "./diagnostics.ts";
 // kolu's app-owned client-error-policy union (SR11) — declared here (not kolu-common)
 // so `padiSurface`'s per-host members below can reference it without `@kolu/padi`
 // importing `kolu-common` (the seal forbids that arrow); `kolu-common/surface`
 // re-exports it for `koluSurface` and the client. See `./clientPolicy.ts`.
 export type { ClientErrorPolicy, ToastOnlyPolicy } from "./clientPolicy.ts";
+// The `branchCheckout` stream's answer is kolu-git's own shape, named where a
+// consumer reaches the member that carries it.
+export type { BranchCheckout } from "kolu-git/schemas";
 // The DECLARED error vocabulary (PLAN D4) rides the same entry: the classes are
 // both the wire schema this surface declares and the value a client narrows on,
 // so a consumer reaches them where it reaches the members that raise them.
@@ -203,6 +222,10 @@ export * from "./vocab.ts";
 // `Transcript` / `TranscriptSchema` / `TranscriptHtmlMode` arrived through a
 // second. A consumer should not have to know which half it wants.
 export * from "./transcriptSchema.ts";
+// The CONDUCTOR's wire vocabulary is NOT here: kolu-server hosts the one
+// conversation now, so `ConductorStateSchema` and its family live beside
+// `koluSurface` in `kolu-common/conductor`. padi serves terminals; what a
+// supervisor says to them is the app's contract, not the daemon's.
 
 // ── Version ─────────────────────────────────────────────────────────────
 
@@ -610,8 +633,330 @@ export * from "./transcriptSchema.ts";
  *  stack (`name`, `description`, `source`). The `agentDistroResolved` cell is
  *  GONE: kolu-server resolves a profile when it builds it, so a host has
  *  nothing to ask. A major because a member was removed and no arm decodes
- *  across the change. */
-export const PADI_SURFACE_VERSION = "7.0";
+ *  across the change.
+ *
+ *  7.1 (additive · minor) — `screen.text` takes `tail`: the last N rendered
+ *  lines, the blank viewport below the cursor dropped first, cut by padi so
+ *  only the tail crosses the wire (every face used to read the whole
+ *  scrollback and slice it). `tail` beside `startLine`/`endLine` is refused at
+ *  the decode. The minor carries the 5.6 obligation: a 7.0 padi STRIPS the
+ *  unknown key and answers the whole scrollback as if it were the tail — a
+ *  behavioural lie, not a graceful degradation — so a 7.1 face REFUSES a
+ *  surviving 7.0 padi at the gate, and convergence drain-and-respawns the
+ *  straddler.
+ *
+ *  7.2 (additive · minor) — the ACTIVE-TERMINAL gate answers TWO errors. A new
+ *  declared `TerminalNotActive` ({@link TerminalNotActive}: `id` + `state`,
+ *  `sleeping | parked`) joins `TerminalNotFound` on every member behind
+ *  `requireActiveTerminal` — `screen.state`/`text`/`history`/`image`,
+ *  `scratch.write`, `transcript.exportHtml` and `lifecycle.create`'s
+ *  `child-of` parent — as {@link TerminalGateErrorSchema}. Until now a
+ *  SLEEPING terminal's screen read answered "Terminal <id> not found", which
+ *  every face repeated: an agent told a terminal it can see in the roster does
+ *  not exist drops it instead of waking it.
+ *
+ *  A WIDENED ERROR CHANNEL is the 5.3 case, not the `resizeTo` case: a 7.1
+ *  consumer's decoder refuses a `TerminalNotActive` frame, so the minor rule is
+ *  what keeps it from ever meeting one (a newer binder against a 7.1 padi
+ *  drains it before consuming its surface; an older binder against a 7.2 padi
+ *  is build-mismatched and drains it first). For the gate-only faces (`kolu`,
+ *  the MCP face — #1313) it is the 5.4/7.1 obligation: a 7.2 face asked to
+ *  read a sleeping terminal must not be answered the old lie by a surviving
+ *  7.1 padi, so it REFUSES one at the gate and convergence respawns the
+ *  straddler. The two STREAM members keep answering `TerminalNotFound` for a
+ *  dormant id — a `StreamSpec` has no error channel to widen, and the client's
+ *  attach loop ends on that tag (`requireAttachableTerminal`).
+ *
+ *  7.3 (additive · minor) — an agent is PRESENT before it has a session. The
+ *  record's `agent` gains a member, `AgentPresenceSchema` (`kolu-agents/vocab`):
+ *  `{ kind, state: "starting" | "fresh" | "prompted", sessionId: string | null }`
+ *  with every transcript field `null` — padi now publishes an agent from its
+ *  FOREGROUND alone (the registry's `cli` match), `starting` while its screen
+ *  is drawn, `fresh` once it has settled with nothing submitted to it, and
+ *  `prompted` once padi has forwarded a submit to it and no transcript has
+ *  spoken yet, where a 7.2 padi published `agent: null` until the agent's
+ *  transcript existed (most agents write none until their first prompt; omp
+ *  none until its first reply is done). The wait/watch bucket vocabulary
+ *  (`WAIT_STATES`) gains `starting` and `fresh` with it: `watch.open`'s and
+ *  `watchStates`' `states` accept them, and a state event may carry them;
+ *  `prompted` buckets as `working`, so it needs no new word on that wire.
+ *
+ *  A WIDENED EMITTED UNION, so the 5.3 class: a 7.2 decoder refuses a record
+ *  whose agent is a presence, and the minor rule is what keeps it from ever
+ *  meeting one (a newer binder against a 7.2 padi drains it before consuming
+ *  its surface; an older binder against a 7.3 padi is build-mismatched and
+ *  drains it first). For the gate-only faces (`kolu`, the MCP face — #1313) it
+ *  is the 7.1 obligation: a 7.3 face that waits for `fresh` or says to a fresh
+ *  agent must not be served by a surviving 7.2 padi, which would answer
+ *  "no agent — a plain shell" about the very terminal it is waiting on, so it
+ *  REFUSES one at the gate and convergence respawns the straddler. A consumer
+ *  that reads agent state only through the `agentProjection` folds needs no
+ *  code change: the folds decide all three states (`starting`/`fresh` quiet for
+ *  attention, idle for urgency, buckets of their own; `prompted` is work). One
+ *  that narrows an `AgentInfo` to one kind's info must now rule a presence out
+ *  first (`isAgentPresence`).
+ *
+ *  7.4 (additive · minor) — THE ROSTER IS A FACT, not an absence. A new
+ *  read-only `roster` cell ({@link PadiRosterSchema}) carries THE CENSUS of the
+ *  terminals padi supervises, or says it has not taken one: `settling` while
+ *  the kaval endpoint is being booted-and-reconciled (or recycled),
+ *  `established` once it has — with the epoch it was, and the ids it holds.
+ *  padi knew this already — the serve-time empty seed its `urgency` fold gates
+ *  on (`attention/fleetGate.ts`) — and kept it to itself, so every consumer of
+ *  the `terminals` collection had to guess whether an empty roster meant
+ *  "nothing is running" or "nothing has been adopted YET". The Conductor's
+ *  watch guessed wrong: a redeploy's fresh padi served one information-free
+ *  frame and every member terminal of every work was recorded `gone` (#2376).
+ *  The ids ride this cell rather than being read off `terminals.keys` beside it
+ *  because a reader of TWO members can be told `established` by one and an
+ *  empty list by the other — which is what a projection of this surface does
+ *  while its collections are still folding ({@link PadiRosterSchema}).
+ *
+ *  A NEW MEMBER, so the 6.0 class in reverse: a 7.4 binder subscribing `roster`
+ *  against a surviving 7.3 padi meets a tag nobody serves. The minor rule is
+ *  what keeps it from ever meeting one (a newer binder against a 7.3 padi drains
+ *  it before consuming its surface; an older binder against a 7.4 padi is
+ *  build-mismatched and drains it first), and a 7.3 CONSUMER is unaffected: it
+ *  never asks. A member ADDED is a minor; only a member removed or reshaped —
+ *  which breaks a consumer that already reads it — forces the major.
+ *
+ *  7.4 also ADDS the `pullRequest` STREAM — the pull request of a BRANCH in a
+ *  REPOSITORY on this host, snapshot-then-changes ({@link PrResultSchema}, the
+ *  same reading the per-terminal `pr` field carries, resolved by the same
+ *  `subscribePr` watcher on the same 30 s cadence). It exists because a pull
+ *  request belongs to a BRANCH, not to a terminal: kolu's Conductor watches a
+ *  piece of work keyed `(host, repo, branch)`, and asking a member terminal's
+ *  record for the PR meant the one fact that ENDS a work (the merge) had no
+ *  observer the moment the terminals were closed — which is the ordinary end of
+ *  a Conductor-run waterfall (#2376). No terminal has to exist for this one.
+ *  Same member class as `roster` above: added, so a minor.
+ *
+ *  7.4 also NARROWS one field of an existing member: a saved terminal's `id`
+ *  on the `session` cell is a `TerminalId`, not a bare string
+ *  (`SavedTerminalIdSchema`). It is the same member class as an added one for
+ *  every READER — the value was always a terminal id and still decodes as a
+ *  string — and the narrowing is what makes the WRITER honest: restore now
+ *  re-spawns each saved terminal UNDER ITS SAVED ID, so a blob naming a terminal
+ *  "0" (only an e2e fixture ever did) asks padi to open a PTY called "0" and to
+ *  publish it on the `roster` census above, whose `ids` encode as `TerminalId` —
+ *  an outbound encode failure that unwinds the whole mirror kolu-server holds,
+ *  leaving every padi procedure answering "no live upstream link" with the
+ *  daemon alive and idle (#2376).
+ *
+ *  7.5 (additive · minor) — THE ATTACH STREAM SAYS WHEN THE PTY RESIZED. A new
+ *  `resized` arm on {@link PadiTerminalAttachFrameSchema} carries the pty's new
+ *  grid AT ITS POSITION in the byte stream, and the `snapshot` arm's `grid`
+ *  becomes REQUIRED. Together they let a consumer change its own terminal's
+ *  size at exactly the points the pty's mirror changed its own, which is the
+ *  only way the two screens can be made to agree: a viewer used to resize when
+ *  its own box moved and the pty resized when that grid reached it a settle
+ *  window later, so everything written in between was laid out for one size and
+ *  parsed at the other — a cursor row apart, different lines out of scrollback,
+ *  and a full-screen program's relative repaint then erasing the wrong rows on
+ *  the viewer's side only (#2362, #2372).
+ *
+ *  A WIDENED EMITTED UNION plus a field made required, so the 5.3/7.3 class, not
+ *  the `resizeTo` class: a 7.4 decoder refuses a `resized` frame outright, and a
+ *  7.4 PADI omits a grid a 7.5 consumer's decoder now demands. The minor rule is
+ *  what keeps either from happening (a newer binder against a 7.4 padi drains it
+ *  before consuming its surface; an older binder against a 7.5 padi is
+ *  build-mismatched and drains it first), and draining a padi is not what
+ *  draining a kaval is — padi hands its terminals back. The kaval contract this
+ *  rides on top of took the MAJOR it needed for the same shape (9.0), because
+ *  there a skew costs live PTYs.
+ *
+ *  One LOCAL consequence worth stating, since the wire now forbids what the code
+ *  used to permit: an attach torn down before kaval answers describes no screen
+ *  at all, so padi emits NO snapshot frame for it rather than one carrying an
+ *  invented grid.
+ *
+ *  7.6 (additive · minor) — WHICH MODELS A HARNESS OFFERS on this host. A new
+ *  procedure, `agentDistro.models` (`{ harness, cwd }` →
+ *  {@link AgentModelsSchema}): padi runs its serving package's
+ *  `agent-distro --models <harness>` in `cwd`, with the profiles a new
+ *  terminal here would get, and answers upstream's word — the ids the harness
+ *  listed, or `unlisted` for one that cannot list, and how a launch takes a
+ *  model. A list command that fails, a host whose agents are not ready, or a
+ *  serving package OLDER than `--models` (it says what it answers itself, in
+ *  its `share/agent-distro/answers`) is the declared
+ *  {@link AgentModelsUnavailable} with the words — never an empty list, and
+ *  never an older picker's error read as one. kolu's setup form fills its
+ *  model question from it, kolu-server checks a model answer against it, and
+ *  the fleet face reads a planner's launch words off it. And the
+ *  `agentDistroStatus` cell's `ready` arm gains `answers` (what the serving
+ *  package answers), so kolu-server refuses a harness question for a host
+ *  whose agents are too old before any form exists. A member added and a
+ *  required field on an emitted arm — the 7.4 and 5.3/7.3 classes: a
+ *  minor.
+ *
+ *  7.7 (additive · minor) — HOW A LAUNCH TAKES A MODEL, asked on its own. A
+ *  new procedure, `agentDistro.launch` (`{ harness }` →
+ *  {@link AgentLaunchSchema}): padi runs its serving package's
+ *  `agent-distro --launch <harness>`, which reads the harness's adapter and
+ *  runs nothing, so a start never depends on a list that fails today — the
+ *  fleet face reads a planner's launch words off this now, not off
+ *  `agentDistro.models`. A host whose agents are not ready, or a package
+ *  older than `--launch`, is the declared {@link AgentLaunchUnavailable}.
+ *  And `agentDistro.models` runs its list in the environment a new terminal
+ *  there ends up with — the person's shell, after their dotfiles — so a key
+ *  only an rc file exports reaches it; a shell that cannot be asked is
+ *  {@link AgentModelsUnavailable} naming it. A member added — the 7.4 class:
+ *  a minor.
+ *
+ *  7.8 (additive · minor) — WHAT THE NEWEST PROMPT SAID. The omp and pi arms of
+ *  the record's `agent` gain `lastPromptText` beside `lastPromptId`: the newest
+ *  user entry's words, whitespace collapsed and cut to 512 characters, or
+ *  `null` when there is none. `agent_say` reports a steer `landed` only when
+ *  the prompt that moved carries the words it sent. A required field on an
+ *  emitted arm — the 5.3/7.3 class: a minor.
+ *
+ *  7.9 (additive · minor) — PADI SAYS WHY IT IS SLOW. A new procedure
+ *  namespace, `diagnostics`, with one input-less verb: `diagnostics.read`
+ *  answers {@link PadiDiagnosticsSchema} — the child processes padi started in
+ *  the last minute (per kind: runs, still running, time inside the start call,
+ *  start-to-exit, and why each `gh` ran), event-loop stalls, one row per file
+ *  watcher with who asked for it, padi's memory, and per-procedure call time
+ *  with the part spent in children (#2387). A procedure rather than a cell: it
+ *  costs nothing until somebody asks.
+ *
+ *  A MEMBER ADDED, so the `pullRequest` class: a newer binder against a
+ *  surviving 7.8 padi drains it before consuming its surface, so nobody asks a
+ *  7.8 padi for a verb it does not serve, and a 7.8 consumer never asks. No
+ *  existing member changes shape.
+ *
+ *  7.10 (additive · minor) — A REPO WITH NO WORKING TREE SAYS SO, AND A MISSING
+ *  BASE BRANCH CROSSES THE WIRE. Two changes, one minor. The record's `git`
+ *  fact ({@link GitInfoSchema}) gains `isBare`: true when the repo has no
+ *  working tree at its root, so the Code tab reads that folder from disk
+ *  instead of asking git for a file list it cannot give (#2392). And
+ *  `git.getStatus` / `git.getDiff` declare {@link GitBaseReadErrorSchema},
+ *  adding {@link WorktreeBaseBranchMissing} — the class their handler always
+ *  raised for a Branch comparison whose `origin` default was never fetched, and
+ *  which failed the response encode because neither member declared it. A
+ *  required field on an emitted value and a widened emitted error union — the
+ *  5.3/7.3 class: a minor.
+ *
+ *  7.11 (additive · minor) — A PULL REQUEST SAYS WHETHER IT IS A DRAFT. The
+ *  forge's `PrInfo` gains a required `isDraft`: GitHub retired its `DRAFT`
+ *  merge state for this field, so a draft with green checks read as mergeable
+ *  (#2410). `PrInfo` rides the record's `pr` fact, the `pullRequest` stream,
+ *  and the saved terminals of the `session` cell and the `session.import` and
+ *  `test__set` payloads. A required field on an emitted value — the 5.3/7.3
+ *  class: a minor. A newer binder drains a surviving 7.10 padi, so no reading
+ *  without `isDraft` reaches a consumer. The session side is still a minor: an
+ *  older client that SENDS a session whose resolved PR lacks `isDraft` is
+ *  refused at the decode, loudly, and nothing is overwritten; padi's own saved
+ *  file is brought up by its state rung 1.6.0 (`backfillPrDraft`).
+ *
+ *  7.12 (additive · minor) — THE URGENCY FOLD SAYS WHEN IT IS NOT YET
+ *  EVIDENCE. `PadiUrgency` gains `settled`: false while padi has not finished
+ *  looking — before it adopts kaval's terminals, while it re-reads each
+ *  adopted survivor's agent for the first time, and through a kaval recycle's
+ *  drain — and true otherwise. An empty list in an unsettled frame means
+ *  nobody has looked, not that nothing is happening; a reader that took it as
+ *  fact dropped every unread mark and then rang for every idle agent after a
+ *  redeploy. It rides the value, not the `roster` cell beside it, because two
+ *  members arrive apart. A decoding default of `true`: a frame from a 7.11
+ *  padi, which omits the key, reads as it always did.
+ *
+ *  7.13 (additive · minor) — WHERE A BRANCH IS CHECKED OUT. A new STREAM,
+ *  `branchCheckout` (`{ repoPath, branch }` → {@link BranchCheckoutSchema}),
+ *  snapshot-then-changes: the repository's root, by the rule the record's
+ *  `git.mainRepoRoot` is read by, and the folder git says the branch is
+ *  checked out in, or none — re-asked when a worktree is added or removed
+ *  and when any checkout's HEAD moves. It exists for the reason `pullRequest`
+ *  did in 7.4: a work's folder belongs to its BRANCH, not to a terminal.
+ *  kolu's Conductor read a work's folder off the first member terminal that
+ *  was in any repository, so a terminal standing in another worktree lent
+ *  the work that worktree's files. No terminal has to exist for this one. A
+ *  member added, the `pullRequest` class: a minor.
+ *
+ *  7.14 (additive · minor) — PI CAN BE AWAITING YOU. The pi arm of the
+ *  record's `agent` gains `awaiting_user` in its `state`: pi reports its own
+ *  state into the terminal (OSC 7501), and a `blocked` report — an extension
+ *  dialog, a sign-in — now shows as awaiting the person, which pi's
+ *  transcript could never say. A value added to an emitted union — the
+ *  5.3/7.3 class, like the error union 7.10 widened: a minor.
+ *
+ *  7.15 (additive · minor) — THE DAEMON STATUS SAYS WHEN IT IS SLOW, AND WHY
+ *  IT WAS REPLACED. The `connected` arm gains `slowSince` (padi's clock, an
+ *  identity for "this daemon is answering slowly, nothing has been restarted")
+ *  and `autoRecoveredWhy` (`no-answer` / `not-listening` /
+ *  `lost-on-reconnect`), set together with `autoRecoveredAt`. Two optional keys
+ *  on one arm: an older padi omits both, and a newer reader treats their
+ *  absence as it always did.
+ *
+ *  7.16 (additive · minor) — A PULL REQUEST SAYS WHEN IT CLOSED. The forge's
+ *  `PrInfo` gains `closedAt`: the instant it stopped being open, as the forge
+ *  spells it, or `null` while it is open. It is what tells a work whether a
+ *  merged or closed pull request was open during that work. A decoding
+ *  default of `null`: a 7.15 frame, and an older saved session, read as "not
+ *  said", so no state rung is needed. A new field on an emitted value with a
+ *  decoding default — the 7.12 class: a minor.
+ *
+ *  And the `pullRequest` stream's input changes shape: the branch becomes an
+ *  `ask` — the pull request of a branch, found from its checkout, or one
+ *  pull request by number. A reshaped procedure input is the 4.5 class:
+ *  still a minor, because convergence drains the mismatched peer before it
+ *  speaks. A branch checked out nowhere on the host answers `pending`.
+ *
+ *  7.17 (additive · minor) — A PROGRAM CAN ASK FOR YOU. A new CELL,
+ *  `programNotifications`: the latest bell or OSC 9 / 99 / 777 message of
+ *  each terminal that ran no agent when it arrived, stamped with padi's
+ *  clock, from kaval's 9.2 `programNotification` stream. A member added, the
+ *  1.2 `hostInventory` / 7.13 `branchCheckout` class: a minor.
+ *
+ *  7.18 (additive · minor) — THE FORM'S MODEL LIST, REMEMBERED AND CHECKED.
+ *  A new STREAM, `agentDistroModelList` (`{ harness, cwd }` →
+ *  {@link AgentModelListFrameSchema}): padi remembers the last list it READ
+ *  for a harness, folder and agent layer, so a form opens on it at once and
+ *  checks it again in the background on every open. Frames name their state:
+ *  `asking` (nothing remembered), `checking` (the remembered list), `read` (a
+ *  list just read), and `failed` (the host's words; the remembered list is
+ *  kept for the next open). The form counts its own check's seconds, so no
+ *  frame carries a stamp: a host's clock is not the browser's.
+ *  `agentDistro.models` still answers a list read NOW — it never answers the
+ *  remembered one — and what it reads is remembered. The memory is padi's and
+ *  its alone: a process restart starts empty. A member added — the
+ *  `pullRequest` class: a minor.
+ *
+ *  7.20 (additive · minor) — A MERGED WORK'S WORKTREE CAN BE RETIRED. A new
+ *  member, `git.worktreeRetire` (`{ repoPath, branch, pushed, savedFrom }` →
+ *  {@link WorktreeRetireOutputSchema}): remove the branch's worktree git says
+ *  it is checked out in if nothing in it could be lost, and the local branch
+ *  only by compare-and-delete at the commit the check saw. `savedFrom` is the
+ *  folder kolu listed and saved the work's files from, a GUARD: git's answer
+ *  for another folder is `kept: folder-moved`, never a removal. It answers
+ *  `removed` (with whether the branch went), `kept` with a closed reason, or
+ *  `absent` (the branch is checked out nowhere). A member added — the
+ *  `pullRequest` class: a minor.
+ *
+ *  7.19 (additive · minor) — kolu RESTORES BY ITSELF when it replaced a kaval
+ *  at start. `daemonStatus`'s `autoRecoveredWhy` gains `replaced-at-start` — a
+ *  NEW EMITTED VARIANT, the 4.1 class: a newer binder against an older padi
+ *  fails the minor rule and drains it first, and an older binder against a
+ *  newer padi is build-mismatched and drained by the build axis, so no client
+ *  schema without the literal ever reads a status that carries it. kaval and
+ *  its contract are untouched.
+ *
+ *  7.21 (additive · minor) — A PROGRAM THAT IS NOT AN AGENT SAYS HOW IT IS.
+ *  The ACTIVE arm gains `program`: the terminal's main Program Status record
+ *  (OSC 7501, from kaval's 9.3 `programStatus` stream) when no agent is
+ *  detected there and the record's name is not one a known agent reports
+ *  under — its state, kind, name, cleaned message and progress — or `null`.
+ *  It is a live fact, so the sleeping and parked arms and every saved session
+ *  are untouched. The `urgency` lists now fold it in: a blocked or failed
+ *  program is in `awaitingIds`, a working one in `workingIds`, a done one in
+ *  `finishedIds`. A new field on an emitted value with a decoding default —
+ *  the 7.12 / 7.16 class, the rolling-deploy precedent of `finishedIds`: a
+ *  7.20 padi's record omits the key and reads as "no program".
+ *
+ *  The same release gives the `urgency` cell `programs`: which of the ids in
+ *  its lists are a program's, with the state each reported — ids and states
+ *  only, never the words — so an alert for a host that is not on screen says
+ *  what the program did. Decodes to `[]` from a 7.20 padi, whose lists hold
+ *  agents only. */
+export const PADI_SURFACE_VERSION = "7.21";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -623,6 +968,40 @@ export type PadiVersion = typeof PadiVersionSchema.Type;
 export const DEFAULT_PADI_VERSION: PadiVersion = {
   contractVersion: PADI_SURFACE_VERSION,
 };
+
+/** ONE FRAME OF THE FORM'S LIVE MODEL LIST — the state of padi's remembered
+ *  list for a harness, folder and agent layer:
+ *
+ *  - `asking`: nothing remembered, a check started now;
+ *  - `checking`: a remembered list, being checked;
+ *  - `read`: a list just read (and remembered for the next open);
+ *  - `failed`: the check failed, in the host's own words. The remembered list
+ *    is not erased; the next open offers it again.
+ *
+ *  No frame carries a stamp: the form counts the seconds of its own attempt,
+ *  and a host's clock is not the browser's.
+ *
+ *  Snapshot-then-changes: the first frame is the state as it stands, and a
+ *  layer change re-emits the new key's snapshot. DELTA/fail-through: a replayed
+ *  late frame would describe another key's check. */
+export const AgentModelListFrameSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("asking"),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("checking"),
+    models: AgentModelsSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("read"),
+    models: AgentModelsSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("failed"),
+    why: Schema.String,
+  }),
+]);
+export type AgentModelListFrame = typeof AgentModelListFrameSchema.Type;
 
 // ── Identity (padi's own build commit · surfaceVersion · boot time) ───────
 
@@ -695,6 +1074,78 @@ export type PadiStatus = typeof PadiStatusSchema.Type;
 /** The value a fresh `status` subscriber sees before padi seeds it — no expected
  *  kaval known yet. */
 export const DEFAULT_PADI_STATUS: PadiStatus = {};
+
+// ── Roster (has this padi finished adopting its terminals?) ───────────────
+
+/** The `roster` cell payload — THE CENSUS OF THIS HOST'S TERMINALS, or the
+ *  statement that there isn't one yet.
+ *
+ *  Not the rows (those are the `terminals` collection): WHICH IDS THIS HOST
+ *  HAS, as one frame padi states about itself. padi serves its surface BEFORE
+ *  it boots the kaval endpoint and reconciles the saved session, so its first
+ *  frame is an information-free empty registry, and a kaval recycle empties the
+ *  registry again between the drain and the re-park. In both windows "that id
+ *  is not listed" means NOTHING HAS BEEN ADOPTED YET, not "that terminal is
+ *  dead" — a distinction padi already draws for its own attention folds
+ *  (`attention/fleetGate.ts`) and now states out loud, because every consumer
+ *  of an absence needs it: kolu-server's Conductor watch (`gone` requires a
+ *  Ready host), the client's per-terminal standing, the deep-link gone-verdict.
+ *
+ *  THE CENSUS RIDES THE SAME FRAME AS THE STANDING, and that is the point. A
+ *  reader that takes the standing from one member and the list from another can
+ *  be told "established" by one and an empty list by the other — which is
+ *  exactly what a PROJECTION of this surface does, because kolu-server's
+ *  per-host mirror marks a session connected on its first folded CELL frame
+ *  while the `terminals` collection it mirrors has not folded yet. The
+ *  Conductor's watch read that pair and recorded every member of every work
+ *  `gone` on a redeploy whose terminals were adopted, alive, under the same ids
+ *  (#2376). Two members cannot be made to arrive together; one member cannot be
+ *  made to arrive apart. So the ids are HERE, and a census that has not been
+ *  taken has nowhere to be written down.
+ *
+ *  A SUM, not a boolean: `established` carries WHEN the roster became
+ *  authoritative, which is the one thing a reader debugging a false absence
+ *  wants (and what distinguishes "established at boot" from "re-established
+ *  after a recycle" in a log). There is nowhere to put a timestamp — or a
+ *  census — on a `settling` roster, because there isn't one. */
+export const PadiRosterSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("settling") }),
+  Schema.Struct({
+    kind: Schema.Literal("established"),
+    at: Schema.Number,
+    /** Every terminal id this host holds — the SAME keys the `terminals`
+     *  collection carries records for, stated by the registry that is their
+     *  authority. A record may still be on its way; membership is answered
+     *  here. */
+    ids: Schema.Array(TerminalIdSchema),
+  }),
+]);
+export type PadiRoster = typeof PadiRosterSchema.Type;
+
+/** The honest pre-adopt value, and the cell's default: a padi that has not said
+ *  otherwise has not finished adopting. A fresh subscriber therefore learns
+ *  "settling" rather than an empty roster it would read as an absence — the
+ *  whole point of the member. */
+export const DEFAULT_PADI_ROSTER: PadiRoster = { kind: "settling" };
+
+/** Is this roster EVIDENCE — may a reader conclude that a terminal missing from
+ *  it is really gone? The one fold both sides read, so the browser's standing
+ *  and kolu-server's watch cannot answer it differently.
+ *
+ *  A PREDICATE, so a caller that goes on to read the census does not have to
+ *  re-spell the arm test to get at it.
+ */
+export const rosterIsEstablished = (
+  roster: PadiRoster,
+): roster is Extract<PadiRoster, { readonly kind: "established" }> =>
+  roster.kind === "established";
+
+/** Does this host hold that terminal? `null` when the roster is settling — the
+ *  question has no answer yet, which is NOT `false`. The one place a caller's
+ *  "is it there?" is decided, so nobody re-derives it from a list that may be a
+ *  projection's empty seed. */
+export const rosterHolds = (roster: PadiRoster, id: string): boolean | null =>
+  roster.kind === "established" ? roster.ids.some((held) => held === id) : null;
 
 // ── Host-daemon inventory rows (the "Running daemons" leak diagnostic) ─────
 //
@@ -926,8 +1377,11 @@ export function tileTerminalOf(
  *  carried on the wire. */
 export const PadiUrgencySchema = Schema.Struct({
   /** The ids of the terminals whose agent is awaiting the user
-   *  (`awaiting_user`) — for a badge deep-link to focus one, and for the badge
-   *  COUNT (`.length`), read at the consumer, never duplicated here. */
+   *  (`awaiting_user`) — or, with no agent, whose program reports `blocked`
+   *  or `error` (`attentionClass`; the other lists take a program the same
+   *  way: `working` here is working, `done` is finished) — for a badge
+   *  deep-link to focus one, and for the badge COUNT (`.length`), read at the
+   *  consumer, never duplicated here. */
   awaitingIds: Schema.Array(TerminalIdSchema),
   /** The ids of the terminals whose agent just FINISHED its turn and is idling
    *  (`waiting`) — the other half of the attention model. Carried so the ONE
@@ -973,28 +1427,69 @@ export const PadiUrgencySchema = Schema.Struct({
   lingerIds: Schema.Array(TerminalIdSchema).pipe(
     Schema.withDecodingDefaultKey(Effect.sync(() => [])),
   ),
+  /** Whether this frame is EVIDENCE. `false` while padi has not finished
+   *  looking: before it adopts kaval's terminals, while it reads each adopted
+   *  survivor's agent for the first time, and through a kaval recycle's drain.
+   *  The lists of an unsettled frame are empty because nobody has looked, not
+   *  because nothing is happening, so a reader keeps what it last knew rather
+   *  than taking them as fact. `true` for every frame padi folded from a fleet
+   *  it has seen.
+   *
+   *  Decodes to `true` when ABSENT: a 7.11 padi never says, and every frame it
+   *  served reads as it always did. */
+  settled: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(true)),
+  ),
+  /** WHICH OF THE TERMINALS IN THE LISTS ABOVE ARE A PROGRAM'S, and the state
+   *  each reported — every terminal whose class came from a program that is
+   *  not an agent (OSC 7501), written in the same `recomputeUrgency` pass,
+   *  under the same no-agent rule the partition reads. An alert for a host
+   *  that is not on screen has these ids and nothing else, so this is what
+   *  lets it say what the PROGRAM did ("failed") instead of naming an agent.
+   *
+   *  Ids and states ONLY, never the program's words: this cell is read for
+   *  every host, and a program's untrusted line stays on its terminal record.
+   *  In the lists' order; every id here is also in one of the lists.
+   *
+   *  Decodes to `[]` when ABSENT, the `finishedIds` precedent: a padi that
+   *  predates it lists agents only, so every id it serves is an agent's. */
+  programs: Schema.Array(
+    Schema.Struct({
+      id: TerminalIdSchema,
+      state: TerminalProgramSchema.fields.state,
+    }),
+  ).pipe(Schema.withDecodingDefaultKey(Effect.sync(() => []))),
 });
 export type PadiUrgency = typeof PadiUrgencySchema.Type;
 
 /** Two urgency readings are equal when they carry the same ids in ALL FOUR
- *  lists, each in the same order — the urgency cell's `equals`, so the ~150 ms
- *  agent firehose (the `terminals` collection's write-triggers, which the derived
- *  `urgency` cell recomputes off) can't re-publish an unchanged projection.
- *  Comparing every list is load-bearing: a frame where only the finished set
- *  changed must survive this ONE wire dedup point so the finish transition
- *  reaches `useAttention` and fires, and a working→linger move (the same
- *  terminal, a different list) must reach the host tab or its activity count
- *  freezes. Every count is derived (`.length`), so comparing ids alone is
- *  already complete. Lives here beside the value schema (it
- *  is a property of the `PadiUrgency` VALUE) so the spec can declare it directly —
- *  the bridge's "equals lives at the member, once" law — without `surface.ts`
- *  reaching into the fold module. */
+ *  lists, each in the same order, AND the same `settled` — the urgency cell's
+ *  `equals`, so the ~150 ms agent firehose (the `terminals` collection's
+ *  write-triggers, which the derived `urgency` cell recomputes off) can't
+ *  re-publish an unchanged projection. Comparing every list is load-bearing: a
+ *  frame where only the finished set changed must survive this ONE wire dedup
+ *  point so the finish transition reaches `useAttention` and fires, and a
+ *  working→linger move (the same terminal, a different list) must reach the
+ *  host tab or its activity count freezes. `settled` is load-bearing the same
+ *  way: an unsettled empty frame and a settled empty one carry the same lists,
+ *  and a quiet host that finished looking must still say so. `programs` too:
+ *  a program going from blocked to failed stays in the asking list, and the
+ *  alert that names what it did must still learn of it. Every count is
+ *  derived (`.length`), so comparing these six is already complete. Lives
+ *  here beside the value schema (it is a property of the `PadiUrgency` VALUE)
+ *  so the spec can declare it directly — the bridge's "equals lives at the
+ *  member, once" law — without `surface.ts` reaching into the fold module. */
 export function urgencyEqual(a: PadiUrgency, b: PadiUrgency): boolean {
   return (
+    a.settled === b.settled &&
     sameIds(a.awaitingIds, b.awaitingIds) &&
     sameIds(a.finishedIds, b.finishedIds) &&
     sameIds(a.workingIds, b.workingIds) &&
-    sameIds(a.lingerIds, b.lingerIds)
+    sameIds(a.lingerIds, b.lingerIds) &&
+    a.programs.length === b.programs.length &&
+    a.programs.every(
+      (p, i) => p.id === b.programs[i]?.id && p.state === b.programs[i]?.state,
+    )
   );
 }
 
@@ -1008,13 +1503,58 @@ function sameIds<T>(a: readonly T[], b: readonly T[]): boolean {
   return true;
 }
 
+// ── Program notifications (a program in a terminal asked for attention) ───
+
+/** What a program asked for (`@kolu/terminal-protocol` programNotification):
+ *  a bare bell, or a message whose title and optional body are the PROGRAM's
+ *  words — already cleaned by kaval (no control or direction-flipping
+ *  characters, cut short), and never kolu's. Written here, not derived from the
+ *  protocol module, so a change there stops this contract compiling. */
+export const ProgramNotificationSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("bell") }),
+  Schema.Struct({
+    type: Schema.Literal("message"),
+    title: Schema.String,
+    body: Schema.NullOr(Schema.String),
+  }),
+]);
+export type ProgramNotification = typeof ProgramNotificationSchema.Type;
+
+/** The latest program notification a terminal holds. `at` is padi's wall
+ *  clock when it arrived, strictly increasing per terminal, so a reader that
+ *  remembers the `at` it last saw knows a NEW one from the same one sent again
+ *  (a reconnect replays the cell). Kept only for a terminal with no agent at
+ *  the moment of arrival — an agent's own state already rings — and dropped
+ *  when the terminal's PTY ends. */
+export const PadiProgramNotificationSchema = Schema.Struct({
+  id: TerminalIdSchema,
+  at: Schema.Number,
+  notification: ProgramNotificationSchema,
+});
+export type PadiProgramNotification = typeof PadiProgramNotificationSchema.Type;
+
+/** Two lists are equal when they name the same terminals with the same `at`,
+ *  in the same order — `at` moves with every new notification, so it stands
+ *  for the notification. The `programNotifications` cell's one wire dedup
+ *  point. */
+export function programNotificationsEqual(
+  a: readonly PadiProgramNotification[],
+  b: readonly PadiProgramNotification[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.id !== b[i]?.id || a[i]?.at !== b[i]?.at) return false;
+  }
+  return true;
+}
+
 // ── Procedure I/O schemas (padiSurface's own — NOT the dying root ones) ────
 //
 // These are the NEW contract shapes lifecycle/chrome/screen/bytes/session
 // migrate onto (the root `terminal.*` namespace dies across W1.R). They are
 // intentionally distinct from `kolu-common/contract`'s raw-oRPC schemas — most
 // notably `create` carries only the base chrome, never the three SERVER-DERIVED
-// authored facts (`lastActivityAt`, `lastAgentCommand`, `restoreTarget`) that padi
+// authored facts (`lastActivityAt`, `promptedAt`, `restoreTarget`) that padi
 // earns from its own observation, so they are not duplicates to fold away.
 
 /** Create input — the BASE `CreateTerminalInputSchema` (client chrome) plus the
@@ -1023,7 +1563,7 @@ function sameIds<T>(a: readonly T[], b: readonly T[]): boolean {
  *  server-derived authored facts, so the exclusion is structural, not a maintained
  *  omit list: a future field added to `RestoreOnlyMetadataSchema` can never leak to
  *  the wire by someone forgetting to extend an omit. A fresh terminal has no truth
- *  about `lastActivityAt` / `lastAgentCommand` / `restoreTarget` (the fold derives
+ *  about `lastActivityAt` / `promptedAt` / `restoreTarget` (the fold derives
  *  them from its own observation); `session.restore` threads them from the saved blob
  *  through `restoreSpawn`'s distinct `restoreOnly` arm, never this input.
  *
@@ -1071,6 +1611,12 @@ export const PadiTerminalIdInputSchema = Schema.Struct({
  *  a re-derivation per member that can drift. */
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
+/** What a legal `screen.text` `tail` is — a whole count of lines, at least one.
+ *  ONE spelling: the wire field below, the wait engine's guard (`./watch`) and
+ *  the MCP faces that produce a tail all read it, so none can pass a tail padi
+ *  refuses at the decode. */
+export const ScreenTextTailSchema = PositiveInt;
+
 /** A whole non-negative count/index — the `z.number().int().nonnegative()` of
  *  this wire (line cursors, scrollback extents).
  *
@@ -1091,6 +1637,15 @@ export const EndpointGridSchema = Schema.Struct({
   rows: PositiveInt,
 });
 
+/** The whole vocabulary of an attach's `cause`, as a list so the one hop that
+ *  reads it (kolu-server's attach telemetry) can walk the causes rather than
+ *  test for one literal and silently fold every later addition into `attach`.
+ *  The wire schema below is minted from it, so the two cannot drift. */
+export const ATTACH_CAUSES = ["attach", "foreign"] as const;
+
+/** Why an attach opened, as the client names it. */
+export type AttachCause = (typeof ATTACH_CAUSES)[number];
+
 /** Attach input: the terminal, plus — optionally — a grid to RESIZE it to
  *  first.
  *
@@ -1108,33 +1663,39 @@ export const EndpointGridSchema = Schema.Struct({
  *  mid-session as a desktop and a resumed iOS tab alternately assert. The
  *  consequences each side sees, so nobody has to re-derive them:
  *    - The asserting client gets a snapshot serialized at ITS grid. Correct.
- *    - Every OTHER attached client keeps its own xterm dimensions and receives
- *      the reflowed bytes, so it renders N columns of content inside its own
- *      2N-column pane until something makes it re-attach.
- *    - A client that re-measures mid-request refuses the stale answer and
- *      reopens at its current grid (`client/src/terminal/reattachingStream.ts`'s
- *      `StaleSnapshotGrid`), so contention costs a repaint — never the attach
- *      loop, which is the property kolu#2101 G8 restored and pins.
+ *    - Every OTHER attached client is TOLD, on its own attach stream, that the
+ *      pty is now N columns wide (the `resized` frame, 7.5), and follows — so
+ *      it renders N columns of content inside its own 2N-column box, drawn at
+ *      the size the bytes are actually laid out for, until it re-asserts.
+ *    - A client that wants a different grid re-attaches at it (kolu's pane
+ *      watches the record and waits out a settle first), so contention costs a
+ *      repaint — never the attach loop, which is the property kolu#2101 G8
+ *      restored and pins.
  *
- *  **Telling the viewer — SETTLED at 5.5, on two members, because it is two
+ *  **Telling the viewer — three facts now, because they answer three
  *  questions.** A client used to know only its own grid and the grid it asked
  *  at, so a foreign resize was silent by construction. The tempting proxy — a
  *  `reflowEpoch` bump — was never one, because the epoch also bumps on a RIS
  *  re-anchor (`xterm-kit/src/mirrorAnchor.ts`), so an indicator driven by it
- *  lights on every `clear`. What landed instead is the grid itself, twice:
- *    - **on the snapshot frame** — the cols×rows those BYTES were serialized at.
- *      Answers "is what I am about to paint laid out for my pane?", and only at
- *      the moments a snapshot exists (the initial attach, an overflow
- *      re-attach). `./attach`'s `snapshotGridMoved` is that reading.
- *    - **on the terminal record** (`TerminalSnapshot.grid`) — the grid the pty
- *      is at NOW, published by padi's own resize path. Answers "is the terminal
- *      still my size?", CONTINUOUSLY, which is the half the frame cannot cover:
- *      a foreign resize mid-stream produces no frame at all, so a client
- *      watching only frames keeps painting reflowed bytes forever. `./attach`'s
- *      rule 2c is that reading, and kolu's pane consumes it.
+ *  lights on every `clear`. What the stream carries instead:
+ *    - **the snapshot frame's `grid`** (REQUIRED at 7.5) — the cols×rows those
+ *      BYTES are laid out at. The consumer sizes its terminal to it and then
+ *      paints, so painting a screen at the wrong width is no longer a state it
+ *      can reach.
+ *    - **the `resized` frame** (7.5) — the pty's mirror changed size HERE,
+ *      between these two bytes. This is the half nothing could express before:
+ *      a foreign resize mid-stream produced no frame at all, so a client
+ *      watching only frames painted reflowed bytes forever. It also carries the
+ *      consumer's OWN resize back to it, which is what puts the two screens in
+ *      step (the pty resizes a settle window after the box moved, not when).
+ *    - **the terminal record's grid** (`TerminalSnapshot.grid`) — the grid the
+ *      pty is at NOW, published by padi's own resize path. A standing fact
+ *      rather than an event, so a client that was not attached at the time can
+ *      still see that the terminal is not its size. kolu's pane re-asserts off
+ *      this one.
  *  The ping-pong above is unchanged and remains the whole policy — what changed
- *  is that the losing side can now SEE it lost, which is what makes "contention
- *  costs a repaint" true for every viewer instead of only the asserting one.
+ *  is that the losing side both SEES it lost and keeps a correct screen while it
+ *  has lost, instead of painting bytes whose layout nothing ever told it about.
  *
  *  The fusion is the point. The snapshot is bytes laid out for a specific
  *  cols×rows — cursor moves and wraps only mean anything at the width they were
@@ -1167,6 +1728,33 @@ export const PadiTerminalAttachInputSchema = Schema.Struct({
   // wire — `Schema.optional` would round-trip an explicit `undefined` through
   // `null`, which is a value no peer ever sent.
   resizeTo: Schema.optionalKey(EndpointGridSchema),
+  //
+  // `cause` (additive · optional · UN-versioned) — WHY the attach was opened,
+  // for the relaying server's telemetry and for nothing else. kolu-server
+  // counts the PTY resizes a `resizeTo` actually performs (`server/src/padi/
+  // attachTelemetry.ts`), and the one fact it cannot derive from the wire is
+  // whether an open was a user looking at a terminal or the client's
+  // foreign-grid watcher re-asserting a grid some other viewer moved: both are
+  // an ordinary subscribe carrying a grid, byte for byte. Only the client knows
+  // which it just did, so only the client can say.
+  //
+  // A DESCRIPTION, never a command: padi reads `id` and `resizeTo` and nothing
+  // else, so a `cause` changes no behaviour on any hop. That is what makes the
+  // strippable-optional argument airtight here — a peer that drops it (an older
+  // padi decoding a newer client, a client too old to send it) degrades to an
+  // attach whose cause is unknown, which is EXACTLY the reading every log had
+  // before this key existed and the baseline the telemetry is written against.
+  // The `resizeTo` class above, then — absence degrades to an observable
+  // baseline — and not the `nagCount` class, whose absence would make the line
+  // assert something untrue. So NO `PADI_SURFACE_VERSION` bump: the version
+  // exists to drain daemons a consumer cannot be served by, and a bump bought
+  // here would force-recycle a surviving daemon (killing live PTYs) to buy a
+  // telemetry breakdown that degrades gracefully by construction.
+  //
+  // `optionalKey`, never `optional`, for the grid's own reason: an attach that
+  // names no cause omits the key, and no peer ever sends an explicit
+  // `undefined` here.
+  cause: Schema.optionalKey(Schema.Literals(ATTACH_CAUSES)),
 });
 
 /** One frame of the per-subscriber terminal byte stream.
@@ -1175,11 +1763,15 @@ export const PadiTerminalAttachInputSchema = Schema.Struct({
  *  `delta` is bytes to write; a `snapshot` (the first frame of any fresh
  *  stream, and every overflow re-attach) is a serialized screen that also
  *  carries the absolute mirror-line `topLine` seed for a scrollback-backfill
- *  cursor. Mirrors kaval's own `TerminalDataMsg` one hop up.
+ *  cursor and the grid its bytes are laid out at; a `resized` says the pty's
+ *  mirror changed size at this exact point between two bytes. Mirrors kaval's
+ *  own `TerminalDataMsg` one hop up.
  *
  *  NAMED and exported because a consumer has to be able to say this type to
- *  write a frame handler at all — and because only the `snapshot` arm can go
- *  STALE. See `./attach` for the rules that govern it.
+ *  write a frame handler at all. See `./attach` for the rules that govern what
+ *  a consumer must DO with each arm — in particular that a `snapshot` and a
+ *  `resized` both SET the consumer's terminal size, and that a `resized` only
+ *  means anything if it is applied in the order it arrived in.
  */
 export const PadiTerminalAttachFrameSchema = Schema.Union([
   Schema.Struct({
@@ -1209,46 +1801,43 @@ export const PadiTerminalAttachFrameSchema = Schema.Union([
     // the key is omitted, never nulled — and a non-integer is still
     // rejected. Pinned by a byte fixture in `surface.test.ts`.
     reflowEpoch: Schema.optional(NonNegativeInt),
-    /** `grid` (5.5 · additive · optional) — the cols×rows this snapshot was
-     *  SERIALIZED at, read inside the same synchronous act as the bytes and the
-     *  epoch so it cannot describe a reflow they never saw.
+    /** `grid` (5.5 · additive · optional; REQUIRED at 7.5) — the cols×rows this
+     *  snapshot was SERIALIZED at, read inside the same synchronous act as the
+     *  bytes and the epoch so it cannot describe a reflow they never saw.
      *
-     *  It is the FRAME half of the two the multi-client note above settles. Two
-     *  consumers needed it and neither could be served without it:
+     *  REQUIRED, because a consumer now SIZES ITSELF TO IT rather than merely
+     *  comparing against it. A snapshot is bytes already laid out for one
+     *  cols×rows; the consumer sets its terminal to this grid and then paints,
+     *  so "do these bytes fit my screen" stops being a question anything can
+     *  get wrong. An OPTIONAL grid could not carry that rule — absence would
+     *  mean "size however you like", which is the defect itself — and the two
+     *  readings it used to serve are both subsumed:
      *
      *    · the OBSERVE-ONLY attach — one that passes no `resizeTo` because it
      *      has no size to assert (a monitor, a read-only pane, a CLI dumping the
-     *      screen). It never learned what size it received, so it sized its
-     *      renderer by guess and a mismatched box wrapped the bytes into
-     *      garbage. The frame is self-describing now.
-     *    · the FOREIGN-RESIZE reading. Comparing this with the grid you ASKED
-     *      at is the first honest detector of another viewer holding the
-     *      terminal at a different size — precisely what `./attach`'s
-     *      `snapshotAnswersGrid` does NOT claim, because two local measurements
-     *      cannot see it.
+     *      screen). It sizes to the frame, which is now always there.
+     *    · the FOREIGN-RESIZE reading. A foreign resize now arrives as its own
+     *      `resized` frame on this stream, so a consumer no longer has to infer
+     *      one by comparing a snapshot's grid against its own box.
      *
-     *  `Schema.optional`, NOT `optionalKey` — the same call `reflowEpoch` above
-     *  makes, for the same reason, and getting it wrong here would have been
-     *  strictly worse than the gap this field closes. `grid` rides the SAME five
-     *  hops: kaval's decoded frame → `OpenedAttach.grid?` →
-     *  `TerminalAttachment.grid?` → `reattachingDeltas`' re-attach frame → this
-     *  frame. Reading an absent optional key yields `undefined`, so every hop
-     *  re-creates the key present-with-`undefined`, and `optionalKey` REJECTS a
-     *  present `undefined` — which would fail the ENCODE and take the whole
-     *  attach stream down rather than degrade.
-     *
-     *  Two reachable producers omit it, so this is not theoretical: a kaval
-     *  predating the field (exactly the mixed-version path the no-major bump
-     *  exists to keep alive), and `local.ts`'s abort-before-snapshot return,
-     *  which carries no grid even on a current kaval. `optional` is
-     *  `optionalKey` + `UndefinedOr`, so the emitted BYTES are identical — the
-     *  key is omitted, never nulled — and absence really is silence.
-     *
-     *  NO MAJOR: absence degrades to exactly the previous reading in both skew
-     *  directions, the no-bump class this contract already documents. kaval's
-     *  OUTBOUND schema keeps `optionalKey` because its producer always supplies
-     *  a real grid — a cosmetic readout must never cost a live terminal. */
-    grid: Schema.optional(EndpointGridSchema),
+     *  The three producers that could omit it are gone with kaval's 9.0 major:
+     *  an older kaval is refused at the handshake rather than adopted, and
+     *  `local.ts`'s abort-before-snapshot return now says `grid: null`, which
+     *  `servePadi` answers by emitting NO snapshot frame — the honest encoding
+     *  of "this attachment describes no screen". */
+    grid: EndpointGridSchema,
+  }),
+  /** The pty's mirror CHANGED SIZE at this point in the stream (kaval contract
+   *  9.0, padi 7.5 — see {@link PADI_SURFACE_VERSION} for why it exists, and
+   *  the multi-client note on the attach INPUT for what it makes observable).
+   *
+   *  A control frame carrying one fact and no bytes, and its POSITION is the
+   *  fact: every byte before it was laid out for the old grid, every byte after
+   *  it for the new one. A consumer applies it exactly there and nowhere else;
+   *  `./attach` rule 2 is what a consumer that BUFFERS bytes owes it. */
+  Schema.Struct({
+    kind: Schema.Literal("resized"),
+    grid: EndpointGridSchema,
   }),
 ]);
 export type TerminalAttachFrame = typeof PadiTerminalAttachFrameSchema.Type;
@@ -1669,13 +2258,32 @@ export const PadiSetRightPanelInputSchema = Schema.Struct({
   id: TerminalIdSchema,
 });
 
+/** `screen.text` — the terminal's rendered buffer as plain text.
+ *
+ *  Two ways to bound it, and never both: an absolute `startLine`/`endLine`
+ *  window, or `tail` — the last N lines, with the blank viewport below the
+ *  cursor dropped first (`tailLines`, `./screenTail`, is the definition, and
+ *  padi applies it before replying, so only the tail crosses the wire). A
+ *  `tail` beside either line bound is REFUSED at the decode rather than
+ *  resolved by a precedence: a caller that named both asked two questions,
+ *  and answering one of them silently is answering the wrong one. Omit all
+ *  three for the whole scrollback. */
 export const PadiScreenTextInputSchema = Schema.Struct({
   id: TerminalIdSchema,
   /** First line to capture (0-based, inclusive). Defaults to start of scrollback. */
   startLine: Schema.optionalKey(NonNegativeInt),
   /** Last line to capture (exclusive). Defaults to buffer length. */
   endLine: Schema.optionalKey(NonNegativeInt),
-});
+  /** The last N rendered lines, trailing blank rows dropped first. */
+  tail: Schema.optionalKey(ScreenTextTailSchema),
+}).check(
+  Schema.makeFilter((input) =>
+    input.tail !== undefined &&
+    (input.startLine !== undefined || input.endLine !== undefined)
+      ? "screen.text: `tail` cannot be combined with `startLine`/`endLine` — ask for one bound"
+      : undefined,
+  ),
+);
 
 /** The most rows one `screen.image` will ever render.
  *
@@ -1984,6 +2592,19 @@ export const PadiBackupsRestoreInputSchema = Schema.Struct({
   ...PadiSessionRestoreInputSchema.fields,
 });
 
+/** WHICH PULL REQUEST a `pullRequest` subscription asks about: the one of a
+ *  BRANCH — found from the folder that branch is checked out in, so the
+ *  forge's tool maps it to its remote counterpart — or ONE pull request by
+ *  number, for a subscriber that already holds one. */
+export const PullRequestAskSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("of-branch"),
+    branch: Schema.NonEmptyString,
+  }),
+  Schema.Struct({ kind: Schema.Literal("number"), number: Schema.Int }),
+]);
+export type PullRequestAsk = typeof PullRequestAskSchema.Type;
+
 // ── The surface ───────────────────────────────────────────────────────────
 
 export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
@@ -2000,6 +2621,21 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       verbs: ["get"],
       client: { onError: { kind: "toast", label: "Padi identity" } },
     },
+    /** Whether the `terminals` collection is EVIDENCE yet — `settling` until
+     *  this padi has finished adopting (boot: the kaval endpoint up and the
+     *  saved session reconciled; a recycle: the fresh kaval connected and the
+     *  captured session re-parked), `established` after, with the epoch.
+     *  Read-only on the client; padi's own roster gate
+     *  (`attention/fleetGate.ts`) is the sole writer, and it is the SAME fact
+     *  the attention folds gate their serve-time empty seed on, so the wire and
+     *  padi's own consumers cannot hold two opinions. Every reader of an
+     *  ABSENCE goes through it. */
+    roster: {
+      schema: PadiRosterSchema,
+      default: DEFAULT_PADI_ROSTER,
+      verbs: ["get"],
+      client: { onError: { kind: "hostToast", label: "Terminal roster" } },
+    },
     /** The recency-free urgency projection — read-only on the client; a DERIVED
      *  member (dual-edged on terminals + finish-quiet generation in
      *  `servePadi.ts`), so the graph is its one writer: it recomputes whenever the
@@ -2014,10 +2650,28 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         finishedIds: [],
         workingIds: [],
         lingerIds: [],
+        programs: [],
+        // Nothing has been looked at before padi's first frame.
+        settled: false,
       } satisfies PadiUrgency,
       equals: urgencyEqual,
       verbs: ["get"],
       client: { onError: { kind: "hostToast", label: "urgency" } },
+    },
+    /** The latest program notification of each terminal that has one — a bell
+     *  or an OSC 9 / 99 / 777 message, kept only when the terminal ran no
+     *  agent as it arrived. Read-only on the client; padi's standing kaval
+     *  subscription (`activity/programNotifications.ts`) is the one writer.
+     *  The whole list per frame: a reader rings for an entry whose `at` it has
+     *  not seen, so a reconnect's replay rings nothing. */
+    programNotifications: {
+      schema: Schema.Array(PadiProgramNotificationSchema),
+      default: [] as readonly PadiProgramNotification[],
+      equals: programNotificationsEqual,
+      verbs: ["get"],
+      client: {
+        onError: { kind: "hostToast", label: "Program notifications" },
+      },
     },
     /** Host-side build-currency facts — today the `expectedKaval` axis (the kaval
      *  this padi would spawn). Read-only on the client; padi seeds it once at boot
@@ -2234,6 +2888,61 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       inputSchema: FsFileInputSchema,
       outputSchema: RepoChangePulseSchema,
     },
+    /** WHICH PULL REQUEST a `pullRequest` subscription asks about.
+     *
+     *  `of-branch`: the pull request of a BRANCH in a REPOSITORY on this host —
+     *  asked from the folder that branch is checked out in, so the forge's own
+     *  tool maps the local branch to its remote counterpart (tracking, a push
+     *  remote, a fork). A branch checked out nowhere here answers `pending`:
+     *  there is no folder to ask from, so kolu does not know.
+     *
+     *  `number`: one pull request, from the repository, for a subscriber that
+     *  already holds one — no branch name can answer for it.
+     *
+     *  Snapshot-then-changes either way: the first frame is the reading as it
+     *  stands, every later frame a reading that CHANGED (a check that went
+     *  green, a merge, a close). The same value a terminal's record carries in
+     *  its `pr` field, from the same watcher (`anyforge`'s `subscribePr` over
+     *  the host's forge dispatch, 30 s). A reading that is not `ok` is padi
+     *  saying it does not know (`pending` while a resolve is in flight or the
+     *  branch is checked out nowhere, `unsupported` for a remote no adapter
+     *  serves, `unavailable` with the forge's own reason), never "there is no
+     *  pull request". VALUE-forwarded: each frame is the whole current reading,
+     *  so a rebind replays it. */
+    pullRequest: {
+      inputSchema: Schema.Struct({
+        repoPath: Schema.String,
+        ask: PullRequestAskSchema,
+      }),
+      outputSchema: PrResultSchema,
+    },
+    /** WHERE A BRANCH IS CHECKED OUT on this host — git's answer for
+     *  `branch` in the repository at `repoPath` (any path inside it):
+     *  `repository` with the repository's root and the branch's folder, or
+     *  none; `not-a-repository`; or `unavailable` with git's reason.
+     *  Snapshot-then-changes: the first frame is the answer as it stands,
+     *  every later frame an answer that CHANGED (a worktree cut or removed, a
+     *  switch to or from the branch in any checkout). VALUE-forwarded: each
+     *  frame is the whole answer, so a rebind replays it. */
+    branchCheckout: {
+      inputSchema: Schema.Struct({
+        repoPath: Schema.String,
+        branch: Schema.String,
+      }),
+      outputSchema: BranchCheckoutSchema,
+    },
+    /** THE SETUP FORM'S MODEL LIST, REMEMBERED AND CHECKED (7.18) — see
+     *  {@link AgentModelListFrameSchema}. The list is remembered per harness,
+     *  folder and agent layer; a subscription opens on the remembered one and
+     *  starts a check that every asker of the key joins. A layer change moves
+     *  the stream to the new key. */
+    agentDistroModelList: {
+      inputSchema: Schema.Struct({
+        harness: Schema.String,
+        cwd: Schema.String,
+      }),
+      outputSchema: AgentModelListFrameSchema,
+    },
     /** The per-subscriber terminal byte stream — snapshot (serialized screen)
      *  as the first frame, then live output, 1:1 through each hop. DELTA/
      *  fail-through: the scrollback snapshot is ONLY ever the first frame of a
@@ -2290,14 +2999,16 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
     lifecycle: {
       // Every create STATES its placement (`PadiCreateInputSchema`) — a tile of
       // its own, or a split of a named parent. The `child-of` arm's parent must
-      // be a LIVE terminal, so `create` carries the same declared not-found as
-      // the per-terminal verbs. A create that states NO placement is refused a
-      // layer earlier, by the input schema itself, and never reaches this error
-      // channel.
+      // be a LIVE terminal, so `create` goes through the same active-terminal
+      // gate the per-terminal verbs do and declares its two answers
+      // ({@link TerminalGateErrorSchema}): no such parent, or a parent that is
+      // asleep/parked (wake it, then split it). A create that states NO
+      // placement is refused a layer earlier, by the input schema itself, and
+      // never reaches this error channel.
       create: {
         input: PadiCreateInputSchema,
         output: TerminalInfoSchema,
-        error: TerminalNotFound,
+        error: TerminalGateErrorSchema,
       },
       kill: {
         input: PadiTerminalIdInputSchema,
@@ -2381,23 +3092,25 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       },
     },
     /** Screen reads — the serialized screen + a scrollback text slice. All
-     *  three narrow to an ACTIVE terminal (a dormant record has no live mirror
-     *  to read), so all three declare {@link TerminalNotFound}. */
+     *  four narrow to an ACTIVE terminal (a dormant record has no live mirror
+     *  to read), so all four declare {@link TerminalGateErrorSchema}: the id
+     *  names nothing ({@link TerminalNotFound}), or it names a record that is
+     *  asleep or parked ({@link TerminalNotActive} — wake it and read again). */
     screen: {
       state: {
         input: PadiTerminalIdInputSchema,
         output: Schema.String,
-        error: TerminalNotFound,
+        error: TerminalGateErrorSchema,
       },
       text: {
         input: PadiScreenTextInputSchema,
         output: Schema.String,
-        error: TerminalNotFound,
+        error: TerminalGateErrorSchema,
       },
       history: {
         input: PadiScreenHistoryInputSchema,
         output: PadiScreenHistoryOutputSchema,
-        error: TerminalNotFound,
+        error: TerminalGateErrorSchema,
       },
       /** The screen as a rendered PNG — the read a face that can SHOW an
        *  image makes (the `screen_image` MCP tool, `kolu screenshot`), where
@@ -2409,7 +3122,7 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       image: {
         input: PadiScreenImageInputSchema,
         output: PadiScreenImageOutputSchema,
-        error: TerminalNotFound,
+        error: TerminalGateErrorSchema,
       },
     },
     /** Filesystem reads scoped to a repo on the serving host. Each declares
@@ -2449,12 +3162,12 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       getStatus: {
         input: GitStatusInputSchema,
         output: GitStatusOutputSchema,
-        error: FsGitReadErrorSchema,
+        error: GitBaseReadErrorSchema,
       },
       getDiff: {
         input: GitDiffInputSchema,
         output: GitDiffOutputSchema,
-        error: FsGitReadErrorSchema,
+        error: GitBaseReadErrorSchema,
       },
       worktreeCreate: {
         input: WorktreeCreateInputSchema,
@@ -2465,16 +3178,26 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         input: WorktreeRemoveInputSchema,
         error: FsGitReadErrorSchema,
       },
+      /** THE ONE CAREFUL ACTION A WORK'S MACHINE LEARNS, when a merged work's
+       *  folder is about to go: remove the branch's worktree if nothing in it
+       *  could be lost, and its local branch only while the branch still
+       *  points at the commit kolu checked. The folder comes from git, never
+       *  from the caller. kolu's own step, never an agent's verb. */
+      worktreeRetire: {
+        input: WorktreeRetireInputSchema,
+        output: WorktreeRetireOutputSchema,
+      },
     },
     /** Byte writes — the scratch write half of paste/upload. The AUTHORITATIVE
      *  upload gate: it needs an ACTIVE terminal to write under
-     *  ({@link TerminalNotFound}) and re-enforces the extension allowlist +
+     *  ({@link TerminalGateErrorSchema} — no such id, or an id whose record is
+     *  asleep/parked) and re-enforces the extension allowlist +
      *  size cap ({@link ScratchWriteRejected}). */
     scratch: {
       write: {
         input: PadiScratchWriteInputSchema,
         output: PadiScratchWriteOutputSchema,
-        error: Schema.Union([TerminalNotFound, ScratchWriteRejected]),
+        error: Schema.Union([TerminalGateErrorSchema, ScratchWriteRejected]),
       },
     },
     /** Byte reads — the iframe binary preview (range-capable, serve-dir-shaped),
@@ -2503,7 +3226,7 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         input: ExportTranscriptHtmlInputSchema,
         output: ExportTranscriptHtmlOutputSchema,
         error: Schema.Union([
-          TerminalNotFound,
+          TerminalGateErrorSchema,
           TranscriptNoAgent,
           TranscriptNotFound,
         ]),
@@ -2519,6 +3242,23 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
      *  bundle is not here). */
     agentDistro: {
       report: { input: AgentDistroDeliveryReportSchema },
+      /** Which models `harness` offers on this host, run in `cwd` (the
+       *  repository a role will start in, whose own `plugin.json` composes
+       *  over the profiles) in the environment a new terminal there ends up
+       *  with — and how a launch is given one. Read-only; the binder calls it
+       *  and the browser calls it through the re-serve. */
+      models: {
+        input: Schema.Struct({ harness: Schema.String, cwd: Schema.String }),
+        output: AgentModelsSchema,
+        error: AgentModelsUnavailable,
+      },
+      /** How `harness`'s launch takes a model on this host — the adapter's
+       *  word alone, which runs no harness. What a start reads. */
+      launch: {
+        input: Schema.Struct({ harness: Schema.String }),
+        output: AgentLaunchSchema,
+        error: AgentLaunchUnavailable,
+      },
     },
     /** Session restore/import/forfeit — executes host-side (padi as one writer). */
     session: {
@@ -2543,6 +3283,12 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       // view from the call, so an active-marker answer would be shape nothing
       // reads.
       restore: { input: PadiBackupsRestoreInputSchema },
+    },
+    /** Why this host's padi is slow — children, stalls, watchers, memory and
+     *  call times, measured always and assembled when asked. Read-only, and
+     *  it cannot refuse, so it declares no error. */
+    diagnostics: {
+      read: { output: PadiDiagnosticsSchema },
     },
   },
 });
@@ -2577,7 +3323,13 @@ export const PADI_FORWARDING_POLICY = {
   // cells
   version: "value",
   identity: "value",
+  // A rebind replays the current roster standing — a binder that reconnects
+  // mid-settle must learn it is still settling, not inherit a stale frame.
+  roster: "value",
   urgency: "value",
+  // The whole latest-per-terminal list every frame — a rebind's replay rings
+  // nothing, because the reader compares each entry's `at`.
+  programNotifications: "value",
   status: "value",
   newTerminalPolicy: "value",
   agentDistro: "value",
@@ -2601,6 +3353,15 @@ export const PADI_FORWARDING_POLICY = {
   subscribeRepoChange: "value",
   subscribeFileChange: "value",
   terminalAttach: "delta",
+  // A branch's PR reading is a VALUE: every frame is the whole current reading,
+  // so a rebind replaying the last one tells the truth rather than a stale half.
+  pullRequest: "value",
+  // ... and so is a branch's checkout: every frame is the whole answer.
+  branchCheckout: "value",
+  // The form's model list is a DELTA member: its first frame is the state of
+  // the key the subscription asked about, so a rebind must re-run and snapshot
+  // rather than replay a late frame that may belong to another key's check.
+  agentDistroModelList: "delta",
   // events
   terminalExit: "value",
   // procedure namespaces
@@ -2617,6 +3378,8 @@ export const PADI_FORWARDING_POLICY = {
   // merged onto one wire node — this single entry annotates the merged member.
   session: "value",
   backups: "value",
+  // A read-only request/response answer, like `backups`.
+  diagnostics: "value",
 } as const satisfies Record<string, ForwardingPolicy>;
 
 /** Every top-level member key `padiSurface` declares — the union of cell,

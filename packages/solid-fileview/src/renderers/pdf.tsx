@@ -21,6 +21,6 @@ export const PdfRenderer: Component<PdfRendererProps> = (props) => (
     data-testid="browse-preview-pdf"
     src={props.url}
     title={props.path}
-    class={`h-full w-full border-0 bg-white ${props.class ?? ""}`}
+    class={["h-full w-full border-0 bg-white", props.class]}
   />
 );

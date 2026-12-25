@@ -10,9 +10,15 @@
  *  ancestor it must invert the scale about the element's border-box top-left
  *  (the fixed point xterm subtracts via `getBoundingClientRect().left`). */
 
-import type { Terminal as XTerm } from "@xterm/xterm";
+import type { ITerminalOptions, Terminal as XTerm } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
-import { cellAtPoint, clearWriteQueue, unscaleEventPoint } from "./internals";
+import {
+  cellAtPoint,
+  clearWriteQueue,
+  measuredCharWidth,
+  unscaleEventPoint,
+} from "./internals";
+import { measureGridBox } from "./solid/measureBox";
 
 const rect = (left: number, top: number, width: number, height: number) => ({
   left,
@@ -274,12 +280,17 @@ describe("clearWriteQueue", () => {
 });
 
 /**
- * CONTRACT PIN — xterm resize flushSync-parses the write queue at the *old*
- * cols before reflowing. applyFit's coalesce.flush() before fit() is only
- * correct because of this ordering: flush only term.write()s (async); if a
- * future @xterm/xterm beta dropped flushSync from resize, old-grid bytes would
- * parse after reflow and the multi-tile coalesce resize fix would silently
- * become a no-op. Name of the failure is the contract.
+ * CONTRACT PIN — xterm resize parses the write queue at the *old* cols before
+ * reflowing (`WriteBuffer.flushSyncAttempt()`). applyFit's coalesce.flush()
+ * before fit() is only correct because of this ordering: flush only
+ * term.write()s (async); if a future @xterm/xterm beta dropped the flush from
+ * resize, old-grid bytes would parse after reflow and the multi-tile coalesce
+ * resize fix would silently become a no-op. Name of the failure is the contract.
+ *
+ * The flush stops at a chunk whose async parser handler is pending (the
+ * client's ImageAddon decoding an image): what follows it parses after the
+ * reflow, and parsing must carry on. Before xtermjs/xterm.js#6327 the resize
+ * threw "improper continuation" there and the terminal stopped parsing for good.
  */
 describe("CONTRACT PIN — @xterm/xterm resize parses write queue at old cols before reflow", () => {
   function lineText(term: XTerm, row: number): string {
@@ -300,7 +311,7 @@ describe("CONTRACT PIN — @xterm/xterm resize parses write queue at old cols be
       .translateToString(true);
   }
 
-  it("drains a still-queued write at the pre-resize width (flushSync before reflow)", async () => {
+  it("drains a still-queued write at the pre-resize width (flush before reflow)", async () => {
     const { Terminal: XTermCtor } = await import("@xterm/xterm");
     const term = new XTermCtor({
       cols: 80,
@@ -313,7 +324,7 @@ describe("CONTRACT PIN — @xterm/xterm resize parses write queue at old cols be
       const payload = `${"A".repeat(80)}B`;
       let parsed = false;
       // Queue without awaiting — leave the chunk on WriteBuffer's async path so
-      // only resize's flushSync can land it before cols change.
+      // only resize's flush can land it before cols change.
       term.write(payload, () => {
         parsed = true;
       });
@@ -326,7 +337,7 @@ describe("CONTRACT PIN — @xterm/xterm resize parses write queue at old cols be
 
       expect(
         parsed,
-        "@xterm/xterm resize must flushSync-parse the write queue before reflow — " +
+        "@xterm/xterm resize must parse the write queue before reflow — " +
           "applyFit coalesce.flush()→term.write depends on this; without it, " +
           "old-grid unfocused bytes parse after cols change",
       ).toBe(true);
@@ -336,7 +347,7 @@ describe("CONTRACT PIN — @xterm/xterm resize parses write queue at old cols be
       // Parsed at cols=80 (pre-resize), not at 120: B is wrapped, not on line 0.
       expect(
         line0.length,
-        "queued payload must wrap at OLD cols=80 (flushSync before reflow). " +
+        "queued payload must wrap at OLD cols=80 (flush before reflow). " +
           "If this fails, @xterm/xterm likely stopped drain-before-reflow and " +
           "the applyFit coalesce.flush-before-fit fix is a silent no-op.",
       ).toBe(80);
@@ -344,6 +355,229 @@ describe("CONTRACT PIN — @xterm/xterm resize parses write queue at old cols be
       expect(line1).toContain("B");
     } finally {
       term.dispose();
+    }
+  });
+
+  it("keeps parsing after a resize that lands while an async parser handler is pending", async () => {
+    const { Terminal: XTermCtor } = await import("@xterm/xterm");
+    const term = new XTermCtor({
+      cols: 80,
+      rows: 10,
+      scrollback: 10,
+      allowProposedApi: true,
+    });
+    try {
+      // Stand-in for ImageAddon's async image decode: an OSC handler that
+      // holds the parser until the test releases it.
+      const decode = Promise.withResolvers<boolean>();
+      term.parser.registerOscHandler(1337, () => decode.promise);
+      const parsed: string[] = [];
+      term.write("\x1b]1337;File=inline=1:AAAA\x07", () =>
+        parsed.push("image"),
+      );
+      term.write("before", () => parsed.push("before"));
+
+      term.resize(40, 10);
+      term.write("after", () => parsed.push("after"));
+      decode.resolve(true);
+      await new Promise<void>((resolve) => term.write("", resolve));
+
+      expect(
+        parsed,
+        "every write after a resize during a pending async handler must still parse — " +
+          "on the beta before xtermjs/xterm.js#6327 the resize gave up parsing here",
+      ).toEqual(["image", "before", "after"]);
+      expect(lineText(term, 0)).toBe("beforeafter");
+    } finally {
+      term.dispose();
+    }
+  });
+});
+
+// ── A real browser xterm, under happy-dom ──────────────────────────────────
+//
+// The pins below ask their questions of an actual `@xterm/xterm` rather than a
+// stand-in, because what they pin is what the shipped library DOES: the
+// measurement it keeps, the cell height it derives, the scrollbar it reserves.
+// happy-dom ships no canvas, so one 2D-context stub with a known `measureText`
+// is all the scaffolding needed to open one.
+/** The width `measureText('W')` answers — FiraCode Nerd Font at 14px, the
+ *  measurement kolu's own terminals produce in Chromium. Deliberately not a
+ *  whole number: the two renderers differ precisely in what they round it to. */
+const MEASURED_WIDTH = 8.6154;
+const MEASURED_ASCENT = 13;
+const MEASURED_DESCENT = 4.6;
+
+/** Enough 2D-context surface for xterm to open under happy-dom, which ships
+ *  no canvas: the char measure (`measureText`) and the DOM renderer's width
+ *  cache (everything else). */
+function stubContext(): CanvasRenderingContext2D {
+  return {
+    canvas: { width: 100, height: 100 },
+    font: "",
+    textBaseline: "",
+    fillStyle: "",
+    measureText: () => ({
+      width: MEASURED_WIDTH,
+      fontBoundingBoxAscent: MEASURED_ASCENT,
+      fontBoundingBoxDescent: MEASURED_DESCENT,
+      actualBoundingBoxAscent: MEASURED_ASCENT,
+      actualBoundingBoxDescent: MEASURED_DESCENT,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: MEASURED_WIDTH,
+    }),
+    fillText: () => {},
+    clearRect: () => {},
+    fillRect: () => {},
+    getImageData: () => ({ data: new Uint8ClampedArray(4 * 100 * 100) }),
+    putImageData: () => {},
+    drawImage: () => {},
+    save: () => {},
+    restore: () => {},
+    setTransform: () => {},
+    scale: () => {},
+    translate: () => {},
+  } as unknown as CanvasRenderingContext2D;
+}
+
+/** A REAL `@xterm/xterm`, opened into a host element on that stub — the one
+ *  harness every pin below asks its question of. */
+async function openTerminal(options: ITerminalOptions = {}) {
+  (
+    HTMLCanvasElement.prototype as unknown as { getContext: unknown }
+  ).getContext = () => stubContext();
+  (globalThis as unknown as { OffscreenCanvas: unknown }).OffscreenCanvas =
+    class {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      public getContext(): CanvasRenderingContext2D {
+        return stubContext();
+      }
+    };
+  // Imported here, not at the top: `CharSizeService` picks its measure
+  // strategy from the globals present when the module loads, so the stubs
+  // above must be installed first for it to measure rather than fall back.
+  const { Terminal: XTermCtor } = await import("@xterm/xterm");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const term = new XTermCtor({
+    cols: 80,
+    rows: 24,
+    allowProposedApi: true,
+    ...options,
+  });
+  term.open(host);
+  return { term, host };
+}
+
+/**
+ * CONTRACT PIN — `_core._charSizeService.width` is xterm's own UNROUNDED
+ * character measurement, and it is the number kolu sizes every terminal with
+ * (`solid/measureBox.ts` → `solid/grid.ts`). A beta that renames the service or
+ * stops publishing a numeric `width` must fail HERE, loudly, rather than at a
+ * user's tile: `measuredCharWidth` throws, so an unpinned rename would stop
+ * every pane measuring — no grid, no attach, no output.
+ *
+ * The terminal is opened on a canvas stub whose `measureText` answers a known
+ * width, so the whole path is pinned: the service exists after `open()`, it
+ * keeps what the font measurement said, and the accessor reads THAT rather
+ * than something a renderer has already rounded.
+ */
+describe("CONTRACT PIN — @xterm/xterm exposes its unrounded char measurement", () => {
+  it("hands back the font measurement itself, not a renderer's rounding of it", async () => {
+    const { term, host } = await openTerminal();
+    try {
+      expect(measuredCharWidth(term)).toBe(MEASURED_WIDTH);
+      // The attached DOM renderer re-derives its CSS cell width from a ROUNDED
+      // canvas width, so even the renderer kolu's columns agree with does not
+      // report this number. Sizing off `dimensions` would therefore drift with
+      // the column count — and off the WebGL renderer it drifts much further,
+      // which is the resize-on-renderer-swap bug this accessor removes.
+      expect(term.dimensions?.css.cell.width).not.toBe(MEASURED_WIDTH);
+    } finally {
+      term.dispose();
+      host.remove();
+    }
+  });
+
+  it("pins the cell HEIGHT both renderers compute, as a whole device pixel", async () => {
+    const { term, host } = await openTerminal();
+    try {
+      // Both `_updateDimensions` implementations run the same chain:
+      // ceil(charHeight × dpr) × lineHeight, floored. Rows are computed from
+      // this integer, never from the DOM renderer's css.cell.height (which it
+      // re-derives from a rounded canvas height and which therefore depends on
+      // the row count).
+      const deviceCellHeight = term.dimensions?.device.cell.height;
+      expect(deviceCellHeight).toBe(
+        Math.ceil(
+          (MEASURED_ASCENT + MEASURED_DESCENT) * window.devicePixelRatio,
+        ),
+      );
+      expect(Number.isInteger(deviceCellHeight)).toBe(true);
+    } finally {
+      term.dispose();
+      host.remove();
+    }
+  });
+
+  it("throws when the private shape is missing", () => {
+    const term = { _core: {} } as unknown as XTerm;
+    expect(() => measuredCharWidth(term)).toThrow(/CharSizeService/);
+  });
+});
+
+/**
+ * CONTRACT PIN — the scrollbar width kolu reserves is the one xterm RENDERS.
+ *
+ * `solid/measureBox.ts` subtracts a vertical scrollbar from the available
+ * width, following `Viewport._getChangeOptions()`: hidden → 0, else
+ * `scrollbar.width` or xterm's own default of 14. `@xterm/addon-fit` could
+ * `import { ViewportConstants }` for that default; kolu cannot reach it from
+ * outside the bundle, so the number is a COPY — and a copy that goes stale
+ * costs a terminal one or two columns too wide, with its last cells sitting
+ * under the scrollbar.
+ *
+ * So it is not asserted against itself: the test opens a real terminal and
+ * compares what `measureGridBox` reserves against the width xterm actually
+ * gives its vertical scrollbar element. All three branches of the rule are
+ * exercised, so an upstream change to the default, to the option name, or to
+ * the hidden case fails here.
+ */
+describe("CONTRACT PIN — @xterm/xterm reserves the scrollbar width kolu subtracts", () => {
+  /** The width xterm's rendered vertical scrollbar occupies, in CSS px.
+   *  `AbstractScrollbar._renderDomNode` writes it as an inline style, which is
+   *  the only place a layout-free DOM can be asked. */
+  function renderedScrollbarWidth(host: HTMLElement): number {
+    const bar = host.querySelector<HTMLElement>(
+      ".xterm-scrollbar.xterm-vertical",
+    );
+    if (!bar) throw new Error("xterm rendered no vertical scrollbar element");
+    return Number.parseFloat(bar.style.width);
+  }
+
+  it.each([
+    { label: "by default", options: {}, expected: 14 },
+    {
+      label: "with an explicit scrollbar width",
+      options: { scrollbar: { width: 22 } },
+      expected: 22,
+    },
+    {
+      label: "with the scrollbar switched off",
+      options: { scrollbar: { showScrollbar: false } },
+      expected: 0,
+    },
+  ])("reserves what it renders $label", async ({ options, expected }) => {
+    const { term, host } = await openTerminal(options);
+    try {
+      expect(renderedScrollbarWidth(host)).toBe(expected);
+      expect(measureGridBox(term, host)?.scrollbarWidth).toBe(expected);
+    } finally {
+      term.dispose();
+      host.remove();
     }
   });
 });

@@ -225,13 +225,10 @@ describe("serveOverUnixSocket + unixSocketLink — real socket round-trip", () =
   });
 
   it("severs the duplex when a link is disposed having placed NO request", async () => {
-    // The short-lived-client case, and the one that used to hang a process:
-    // Effect's socket protocol attaches the duplex when its RUN starts, and the
-    // run starts with the first request — so a dial-then-dispose closed a scope
-    // over a protocol that had never attached, `fromDuplex`'s release never
-    // fired, and the descriptor stayed open with nothing left to do. A CLI that
-    // dialled, answered from a hand-authored verb touching no member, and
-    // exited, never exited.
+    // The short-lived-client case, and the one that used to hang a process: a
+    // dial-then-dispose left the descriptor open after the scope closed, with
+    // nothing left to do. A CLI that dialled, answered from a hand-authored
+    // verb touching no member, and exited, never exited.
     //
     // Driven at the DUPLEX level because that is where the fact is observable:
     // `unixSocketLink` keeps its socket to itself (rightly — it is the link's),

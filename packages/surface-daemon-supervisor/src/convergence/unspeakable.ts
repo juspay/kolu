@@ -98,9 +98,14 @@ export type UnspeakableEvidence =
 export function unspeakableClause(evidence: UnspeakableEvidence): string {
   return evidence.trigger === "undecodable-frame"
     ? `answered our first frame with ${evidence.frame}, which this protocol epoch cannot decode`
-    : `accepted our connection and then said nothing at all for ${evidence.silentForMs}ms — ` +
-        "longer than a daemon of this epoch can stay silent, which is what a peer waiting for " +
-        "a greeting in a protocol we no longer speak looks like";
+    : `accepted our connection and then said nothing at all for ${evidence.silentForMs}ms — a daemon from a previous protocol epoch waiting for a greeting nobody sends, or a daemon of this epoch that has stopped answering`;
+}
+
+/** What a corroborated unspeakable peer means for this supervisor, per trigger. */
+export function unspeakableVerdict(evidence: UnspeakableEvidence): string {
+  return evidence.trigger === "undecodable-frame"
+    ? "it speaks a protocol epoch this supervisor cannot decode"
+    : "it cannot serve this supervisor";
 }
 
 /** True for a well-formed {@link UnspeakableEvidence} — every field the narrowed
@@ -197,7 +202,7 @@ export class UnspeakablePeerError extends UnspeakableProtocolError {
       cause: args.cause,
       message:
         `the daemon serving ${args.socketPath} (pid ${args.pid}, named by our gate ${args.gatePath}) ` +
-        `${unspeakableClause(args.evidence)} — it speaks a protocol epoch this supervisor cannot decode`,
+        `${unspeakableClause(args.evidence)} — ${unspeakableVerdict(args.evidence)}`,
     });
     this.name = "UnspeakablePeerError";
     this.gatePath = args.gatePath;

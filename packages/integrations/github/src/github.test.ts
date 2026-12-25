@@ -169,13 +169,51 @@ describe("prInfoFromGhView", () => {
     statusCheckRollup: undefined,
     reviewDecision: "",
     mergeStateStatus: "UNKNOWN",
+    headRefOid: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
+    isDraft: false,
+    closedAt: null,
   };
 
-  it("asks gh for reviewDecision and mergeStateStatus on the same view call", () => {
+  it("asks gh for review, merge state, the head commit and draft on the same view call", () => {
     expect(GH_PR_VIEW_JSON_FIELDS).toBe(GH_PR_VIEW_JSON_FIELD_LIST.join(","));
     expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("reviewDecision");
     expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("mergeStateStatus");
     expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("statusCheckRollup");
+    // The commit the rollup is about — ONE request, not a second poll.
+    expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("headRefOid");
+    // Whether it is a draft: GitHub's merge state no longer says.
+    expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("isDraft");
+    // When it stopped being open — what a work reads to know it was open then.
+    expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("closedAt");
+  });
+
+  it("carries when gh says the PR closed, and null while it is open", () => {
+    expect(
+      prInfoFromGhView({ ...base, closedAt: "2026-09-11T23:15:28Z" }).closedAt,
+    ).toBe("2026-09-11T23:15:28Z");
+    expect(prInfoFromGhView(base).closedAt).toBe(null);
+  });
+
+  it("carries gh's isDraft through verbatim", () => {
+    expect(prInfoFromGhView({ ...base, isDraft: true }).isDraft).toBe(true);
+    expect(prInfoFromGhView({ ...base, isDraft: false }).isDraft).toBe(false);
+  });
+
+  it("throws when gh does not say whether the PR is a draft", () => {
+    const { isDraft: _dropped, ...rest } = base;
+    expect(() => prInfoFromGhView(rest as GhPrViewJson)).toThrow();
+    expect(() =>
+      prInfoFromGhView({
+        ...base,
+        isDraft: "false",
+      } as unknown as GhPrViewJson),
+    ).toThrow();
+  });
+
+  it("carries the head commit through as the reading's own", () => {
+    expect(prInfoFromGhView(base).headSha).toBe(
+      "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
+    );
   });
 
   it("carries gh's reviewDecision and mergeStateStatus verbatim", () => {
@@ -194,6 +232,9 @@ describe("prInfoFromGhView", () => {
       checkRuns: [],
       reviewDecision: "APPROVED",
       mergeStateStatus: "CLEAN",
+      headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
+      isDraft: false,
+      closedAt: null,
     });
   });
 

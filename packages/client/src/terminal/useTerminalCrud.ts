@@ -19,14 +19,15 @@ import type { TranscriptHtmlMode } from "@kolu/padi-client/surface";
 import { toError } from "@kolu/surface/run-stream";
 import { Data, Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
-import { createEffect, createRoot, on } from "solid-js";
+import { createEffect, createRoot } from "solid-js";
 import { toast } from "solid-sonner";
-import AgentDistroLogo from "@kolu/agent-distro/solid";
+import { agentDistroToastIcon } from "../agents/toastMark";
 import { stackTitle } from "@kolu/agent-distro/landing";
 import { restartedLabel } from "@kolu/agent-distro/status";
 import { agentLive } from "@kolu/terminal-vocab/agentProjection";
 import { createRestartGuard, type RestartGuard } from "../agents/restartGuard";
-import { usePendingLayouts } from "../canvas/usePendingLayouts";
+import { shownPendingLayouts } from "../canvas/pendingLayouts";
+import { personInput } from "../conductor/personInput";
 import { createSharedRoot } from "../createSharedRoot";
 import { exportScrollbackAsPdf } from "../exportScrollbackAsPdf";
 import { exportSessionAsHtml } from "../exportSessionAsHtml";
@@ -39,7 +40,7 @@ import { writeTextToClipboard } from "@kolu/solid-logtail";
 import { activePadiRpc } from "../wire";
 import {
   createEvictionDedup,
-  evictTerminal,
+  planEviction,
   type TerminalEvictionPorts,
 } from "./useActiveReconcile";
 import { useSubPanel } from "./useSubPanel";
@@ -82,7 +83,6 @@ export const useTerminalCrud = createSharedRoot(() => {
   const subPanel = useSubPanel();
   const terminalSearch = useTerminalSearch();
   const rightPanel = useRightPanel();
-  const pendingLayouts = usePendingLayouts();
   const { showTipOnce } = useTips();
 
   // --- Handlers ---
@@ -110,9 +110,9 @@ export const useTerminalCrud = createSharedRoot(() => {
 
   // The ONE cleanup body's side-effecting seams (see useActiveReconcile).
   // Wired once here; the imperative close path and the list-driven reconcile
-  // both drive `evictTerminal` through these ports, so they can't diverge.
+  // both drive `planEviction` through these ports, so they can't diverge.
   //
-  // The eviction ports are SYNCHRONOUS by contract (`evictTerminal` is a pure
+  // The eviction ports are SYNCHRONOUS by contract (`planEviction` is a pure
   // reordering of local state that happens to re-home sub-terminals server-side),
   // so this one runs its effect at the seam rather than pushing the Effect shape
   // through a port type whose every other member is `void`.
@@ -145,25 +145,44 @@ export const useTerminalCrud = createSharedRoot(() => {
    *  open/closed posture of the tile it left", and the ONE timing (before the
    *  write, so the promoted tile never paints with the new-terminal default).
    *  Both promotion paths call it: the eviction reconcile (through the
-   *  `promoteToTopLevel` port) and the dock's drag-to-unsplit. The caller names
-   *  `fromTile` because only it knows — the list-driven reconcile has its
+   *  `planPromoteToTopLevel` port) and the dock's drag-to-unsplit. The caller
+   *  names `fromTile` because only it knows — the list-driven reconcile has its
    *  pre-removal graph, the dock captured the tile at drop time — and it must
-   *  still hold that tile's panel record, since the read happens here. */
+   *  still hold that tile's panel record, since the READ happens here.
+   *
+   *  That read is why this comes in TWO phases. BOTH reads are the plan's —
+   *  the LEAVING tile's posture and the arriving split's own panel record,
+   *  which the write merges onto — so the actor writes and reads nothing,
+   *  which is what an effect's callback requires. Taken here they are also
+   *  the "before the write" timing this function has always promised; the
+   *  `setParent` RPC goes out on the actor's stack, so the posture is in
+   *  place long before the metadata echo repaints the promoted tile. */
+  function planPromoteToTopLevel(
+    subId: TerminalId,
+    fromTile: TerminalId,
+    settled?: (applied: boolean) => void,
+  ): () => void {
+    const adopt = rightPanel.planAdoptTileCollapsed(fromTile, subId);
+    return () => {
+      adopt();
+      setParent(subId, null, settled);
+    };
+  }
+
   function promoteToTopLevel(
     subId: TerminalId,
     fromTile: TerminalId,
     settled?: (applied: boolean) => void,
   ): void {
-    rightPanel.adoptTileCollapsed(fromTile)(subId);
-    setParent(subId, null, settled);
+    planPromoteToTopLevel(subId, fromTile, settled)();
   }
 
   const evictionPorts: TerminalEvictionPorts = {
     activeId: store.activeId,
-    focusedTerminalId: store.focusedTerminalId,
-    activate: store.activate,
-    dropFromMru: (id) => store.forgetFromMru(id),
-    promoteToTopLevel,
+    takeAutoSwitch: store.takeAutoSwitch,
+    noteAutoSwitch: store.noteAutoSwitch,
+    planActivate: store.planActivate,
+    planPromoteToTopLevel,
     rehomeUnder: (subId, newParentId) => setParent(subId, newParentId),
     subPanel,
     removeRightPanel: rightPanel.removePanel,
@@ -173,7 +192,7 @@ export const useTerminalCrud = createSharedRoot(() => {
   /** Intact parent graph at the moment of eviction — live for the imperative
    *  path (metadata still present), snapshot for the list-driven path. */
   function liveRemovalGraph() {
-    const ids = store.listSub()?.map((t) => t.id) ?? [];
+    const ids = store.listSub() ?? [];
     return {
       ids,
       parentOf: (x: TerminalId) => {
@@ -186,7 +205,7 @@ export const useTerminalCrud = createSharedRoot(() => {
 
   const eviction = createEvictionDedup(
     (id, parentId, topLevelBefore, departing, removal) =>
-      evictTerminal(
+      planEviction(
         evictionPorts,
         id,
         parentId,
@@ -257,8 +276,8 @@ export const useTerminalCrud = createSharedRoot(() => {
       // a stale size armed by an earlier create that no new tile consumed.
       //
       // Prefer the active tile's *pending* layout over its echoed metadata:
-      // a just-resized tile's visible size lives in `pendingLayouts.pending`
-      // until the server metadata echo catches up (`getLayout` reads only
+      // a just-resized tile's visible size lives in the shown canvas's pending
+      // layouts until the server metadata echo catches up (`getLayout` reads only
       // the echo). Reading the echo alone would inherit the pre-resize size
       // when a create races the echo. `active()` bundles (id, meta) from one
       // glitch-free read.
@@ -269,10 +288,16 @@ export const useTerminalCrud = createSharedRoot(() => {
       const initializePanel = rightPanel.adoptTileCollapsed(activeId);
       // `active()` bundles (id, meta): meta is null whenever id is null, so the
       // no-active-tile branch is just `undefined` — there's no metadata to read.
+      // The canvas on screen, taken ONCE: the size is armed on it, and a
+      // failed create disarms that same one. No canvas shown: no local
+      // override to prefer and no slot to arm; the create still goes out.
+      const pending = shownPendingLayouts();
       const activeLayout = activeId
-        ? pendingLayouts.resolveLayout(activeId, meta?.canvasLayout)
+        ? pending
+          ? pending.resolveLayout(activeId, meta?.canvasLayout)
+          : meta?.canvasLayout
         : undefined;
-      pendingLayouts.setNextDefaultSize(
+      pending?.setNextDefaultSize(
         activeLayout ? { w: activeLayout.w, h: activeLayout.h } : null,
       );
       const info = yield* activePadiRpc.lifecycle
@@ -297,7 +322,7 @@ export const useTerminalCrud = createSharedRoot(() => {
           // overwrite it.
           Effect.tapError((err) =>
             Effect.sync(() => {
-              pendingLayouts.setNextDefaultSize(null);
+              pending?.setNextDefaultSize(null);
               toast.error(`Failed to create terminal: ${toError(err).message}`);
             }),
           ),
@@ -480,7 +505,10 @@ export const useTerminalCrud = createSharedRoot(() => {
                   : stackTitle(restarted.agents.profiles),
               resumed: restarted.resumed,
             }),
-            { icon: AgentDistroLogo({ size: 16 }) },
+            // The mark is built in a root of its own and disposed at once
+            // (`agentDistroToastIcon`): an effect function is no owner, and
+            // sonner holds the element itself.
+            { icon: agentDistroToastIcon() },
           ),
         ),
       ),
@@ -506,9 +534,9 @@ export const useTerminalCrud = createSharedRoot(() => {
   }
 
   /** The guard for `id`, created on first use inside its own reactive root: the
-   *  primitive owns a signal, a tracking effect (an agent going quiet while armed
-   *  disarms it) and a cleanup, so it needs an owner even when the first press
-   *  arrives long after mount.
+   *  primitive owns a signal, tracked derivations (an agent going quiet while
+   *  armed disarms it) and a cleanup, so it needs an owner even when the first
+   *  press arrives long after mount.
    *
    *  The root's LIFETIME is the record's, so it rides the store's own fact and
    *  not the four UI events that used to drop it (imperative eviction, the list
@@ -528,13 +556,11 @@ export const useTerminalCrud = createSharedRoot(() => {
         dispose,
       };
       createEffect(
-        on(
-          () => store.getMetadata(id) === undefined,
-          (gone) => {
-            if (gone) forgetRestartGuard(id);
-          },
-          { defer: true },
-        ),
+        () => store.getMetadata(id) === undefined,
+        (gone) => {
+          if (gone) forgetRestartGuard(id);
+        },
+        { defer: true },
       );
       return created;
     });
@@ -669,11 +695,17 @@ export const useTerminalCrud = createSharedRoot(() => {
   /** Write a command line into the active terminal WITHOUT pressing Enter.
    *  Used by the "Recent agents" palette entry to prefill a previously
    *  seen agent CLI — the user reviews/edits and hits Enter themselves.
-   *  No-op if no terminal is active. */
+   *  No-op if no terminal is active.
+   *
+   *  Gated by THE LOCK like every other site a person writes into an existing
+   *  terminal from: a palette entry is a person's press, and a prefill into a
+   *  terminal the Conductor drives would land in the middle of an agent's
+   *  input line. */
   function handleRunInActiveTerminal(command: string): UiAction {
     return Effect.suspend(() => {
       const id = store.focusedId();
       if (id === null) return Effect.void;
+      if (!personInput(id)) return Effect.void;
       return activePadiRpc.lifecycle
         .sendInput({ id, data: command })
         .pipe(toastFailure("Failed to prefill command"));
@@ -681,15 +713,19 @@ export const useTerminalCrud = createSharedRoot(() => {
   }
 
   /** Type `text` into terminal `id`, then Enter when `enter` — the tile tip's
-   *  chip. The same `sendInput` the Inspector's Compose box writes through. */
+   *  chip. The same `sendInput` the Inspector's Compose box writes through,
+   *  and the same lock: the chip is a person's press. */
   function handleTypeInto(
     id: TerminalId,
     text: string,
     enter: boolean,
   ): UiAction {
-    return activePadiRpc.lifecycle
-      .sendInput({ id, data: enter ? `${text}\r` : text })
-      .pipe(toastFailure("Failed to type into the terminal"));
+    return Effect.suspend(() => {
+      if (!personInput(id)) return Effect.void;
+      return activePadiRpc.lifecycle
+        .sendInput({ id, data: enter ? `${text}\r` : text })
+        .pipe(toastFailure("Failed to type into the terminal"));
+    });
   }
 
   function handleCloseAll(): UiAction {
@@ -730,9 +766,10 @@ export const useTerminalCrud = createSharedRoot(() => {
   return {
     setThemeName,
     removeAndAutoSwitch,
-    /** List-driven cleanup for a naturally-departed terminal (dedup-guarded).
-     *  Wired into the reconcile in useTerminals. */
-    evictDeparted: eviction.evictDeparted,
+    /** Reader half of the list-driven cleanup for a naturally-departed terminal
+     *  (dedup-guarded). Wired into the reconcile in useTerminals, which plans in
+     *  its compute and writes in its effect. */
+    planEvictDeparted: eviction.planEvictDeparted,
     handleCreate,
     handleCreateSubTerminal,
     /** Nest a terminal under a new parent, or hand it back its own tile

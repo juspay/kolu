@@ -186,24 +186,25 @@ retirements:
     revisionId: revision-acb4fff221dbaa1f6df8
     action: replace
     status: landed
-    promise: A v2.1.173 AskUserQuestion footer (with the notes hint) still promotes to awaiting
+    promise: A Claude Code AskUserQuestion prompt shows as awaiting you
     defectSurface:
       - claude-code
       - user-journey
     destinationLayer: L1
     replacements:
-      - file: packages/integrations/claude-code/src/screen.test.ts
-        test: screenHasClaudePrompt — AskUserQuestion > detects the footer with the 'n to add notes' segment (v2.1.173)
+      - file: packages/integrations/agents/src/registry.test.ts
+        test: "program status — each agent's own report reaches its tile > a blocked report in each agent's own shape shows awaiting_user through its adapter"
         lane: unit
         platforms:
           - linux
           - darwin
         realism:
-          - captured-screen-text
+          - protocol-parse
+          - production-adapter
         reviewEvidence:
-          file: packages/integrations/claude-code/src/screen.test.ts
-          test: screenHasClaudePrompt — AskUserQuestion > detects the footer with the 'n to add notes' segment (v2.1.173)
-          note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
+          file: packages/integrations/agents/src/registry.test.ts
+          test: "program status — each agent's own report reaches its tile > a blocked report in each agent's own shape shows awaiting_user through its adapter"
+          note: kolu no longer reads Claude Code's prompt off the screen, so the footer this row first named is gone; Claude Code's own blocked report now carries the promise, and this test runs Claude Code's question report through the real parser and the real adapter. The review of the PR that removed the screen reader decides whether it is the same promise; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds:
       - revision-7a7e24f88ac2cfdf33ff
     sameCodePathEvidence:
@@ -334,7 +335,7 @@ retirements:
       - outline-matrix
     destinationLayer: L1
     replacements:
-      - file: packages/client/src/right-panel/fileSearch.test.ts
+      - file: packages/client/src/code-view/fileSearch.test.ts
         test: projectFileTreeSearch > matches whitespace-separated path tokens in order
         lane: unit
         platforms:
@@ -343,7 +344,7 @@ retirements:
         realism:
           - production-projection
         reviewEvidence:
-          file: packages/client/src/right-panel/fileSearch.test.ts
+          file: packages/client/src/code-view/fileSearch.test.ts
           test: projectFileTreeSearch > matches whitespace-separated path tokens in order
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds:
@@ -717,7 +718,7 @@ retirements:
     destinationLayer: L5
     replacements: []
     survivorRevisionIds:
-      - revision-1fd10c2ce11c91a981cc
+      - revision-57218b71d5c5ac23d4e5
     sameCodePathEvidence:
       file: packages/tests/features/kaval-daemon.feature
       symbol: "Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible"
@@ -1005,7 +1006,7 @@ retirements:
     defectSurface: [kaval-daemon, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1fd10c2ce11c91a981cc]
+    survivorRevisionIds: [revision-57218b71d5c5ac23d4e5]
     sameCodePathEvidence:
       file: packages/tests/features/kaval-daemon.feature
       symbol: "Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible"
@@ -1057,7 +1058,7 @@ retirements:
     defectSurface: [recent-agents, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-429b93553ce0a7528476]
+    survivorRevisionIds: [revision-fce244a91d0f488a3d84]
     sameCodePathEvidence:
       file: packages/tests/features/recent-agents.feature
       symbol: "Scenario: Drilling into Recent agents keeps focus on palette input"
@@ -1070,7 +1071,7 @@ retirements:
     defectSurface: [recent-agents, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-72a2af203a68b1b7ff37]
+    survivorRevisionIds: [revision-ee56c08a2a963f6208d9]
     sameCodePathEvidence:
       file: packages/tests/features/recent-agents.feature
       symbol: 'Scenario: Known agent invocation surfaces under "Recent agents"'
@@ -1083,7 +1084,7 @@ retirements:
     defectSurface: [worktree-agent, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-29a9ba6d97c83785f8f8]
+    survivorRevisionIds: [revision-339402453f4f8d932620]
     sameCodePathEvidence:
       file: packages/tests/features/worktree-agent.feature
       symbol: "Scenario: Agent sub-palette appears under a recent repo when agents exist"
@@ -1096,7 +1097,7 @@ retirements:
     defectSurface: [worktree-agent, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-8cf7a1038b6a594c079c]
+    survivorRevisionIds: [revision-a7948b3ef69dfde4cf69]
     sameCodePathEvidence:
       file: packages/tests/features/worktree-agent.feature
       symbol: "Scenario: Picking an agent creates the worktree and writes the command"
@@ -1109,7 +1110,7 @@ retirements:
     defectSurface: [worktree-agent, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-48e819201e86a26bb076]
+    survivorRevisionIds: [revision-18b0178fbbe7b64202eb]
     sameCodePathEvidence:
       file: packages/tests/features/worktree-agent.feature
       symbol: "Scenario: Picking Plain shell creates a plain worktree terminal"
@@ -1122,7 +1123,7 @@ retirements:
     defectSurface: [worktree-agent, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-42b5b7aee6b1fb948c83]
+    survivorRevisionIds: [revision-9ecec81675b75dff8f6d]
     sameCodePathEvidence:
       file: packages/tests/features/worktree-agent.feature
       symbol: "Scenario: Typing a custom name and picking an agent creates a named worktree with the agent"
@@ -1213,7 +1214,7 @@ retirements:
     defectSurface: [recent-agents, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-d693ae151dd9f4c5c1ca]
+    survivorRevisionIds: [revision-d84d38d42a10f8cdd5fc]
     sameCodePathEvidence:
       file: packages/tests/features/recent-agents.feature
       symbol: "Scenario: A quoted flag value survives intact in the list (#1407)"
@@ -1226,7 +1227,7 @@ retirements:
     defectSurface: [recent-agents, e2e-command-lifecycle]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-14a54fc0cd3d6c282483]
+    survivorRevisionIds: [revision-5a0cb4f86dfab153ac8a]
     sameCodePathEvidence:
       file: packages/tests/features/recent-agents.feature
       symbol: "Scenario: Prompt flag values are stripped before storage"
@@ -1978,7 +1979,7 @@ retirements:
     defectSurface: [session-restore, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-9882f17943531dee33e0]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -1991,7 +1992,7 @@ retirements:
     defectSurface: [session-restore, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-9882f17943531dee33e0]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -2004,7 +2005,7 @@ retirements:
     defectSurface: [session-restore, user-journey, test-timing-race]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-9882f17943531dee33e0]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -2316,7 +2317,7 @@ retirements:
     defectSurface: [agents]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-776e41ddf93a537ab693]
+    survivorRevisionIds: [revision-2997637add292033e49e]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Settings offers the Agents section with the build's profiles"
@@ -2498,7 +2499,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-776e41ddf93a537ab693]
+    survivorRevisionIds: [revision-2997637add292033e49e]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Settings offers the Agents switch, off until chosen"
@@ -2563,7 +2564,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run asks with one switch, and Enter turns on Juspay's profile"
@@ -2576,7 +2577,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-052dca44329be216c2c5]
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
@@ -2589,7 +2590,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-75dbe03b8770ed282e85]
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks"
@@ -2654,7 +2655,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-776e41ddf93a537ab693]
+    survivorRevisionIds: [revision-2997637add292033e49e]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Settings offers the Agents switch, off until chosen"
@@ -2771,7 +2772,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run offers the profiles by name, and Enter turns on Vanilla"
@@ -2797,7 +2798,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-052dca44329be216c2c5]
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
@@ -2810,7 +2811,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-75dbe03b8770ed282e85]
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks"
@@ -2888,7 +2889,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run offers the profiles by name, and Enter turns on Vanilla"
@@ -2954,7 +2955,7 @@ retirements:
           test: "delivery reports — what a host does with kolu-server's word > a newer landing names what changed in the history; the same set again writes no line"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
       - file: packages/client/src/agents/watchLanding.test.ts
-        test: "watchLanding > fires once when another package lands, though the value object never changes identity"
+        test: "the landed set > moves once when another package lands, though the value object never changes identity"
         lane: unit
         platforms:
           - linux
@@ -2963,7 +2964,7 @@ retirements:
           - reconciled-store
         reviewEvidence:
           file: packages/client/src/agents/watchLanding.test.ts
-          test: "watchLanding > fires once when another package lands, though the value object never changes identity"
+          test: "the landed set > moves once when another package lands, though the value object never changes identity"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds: [revision-be86d57fae51c77c4039]
     sameCodePathEvidence:
@@ -2992,7 +2993,7 @@ retirements:
           test: "delivery reports — what a host does with kolu-server's word > a newer landing names what changed in the history; the same set again writes no line"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
       - file: packages/client/src/agents/watchLanding.test.ts
-        test: "watchLanding > a first delivery or a change of the stack is not an update"
+        test: "the landed set > a first delivery or a change of the stack is not an update"
         lane: unit
         platforms:
           - linux
@@ -3001,7 +3002,7 @@ retirements:
           - reconciled-store
         reviewEvidence:
           file: packages/client/src/agents/watchLanding.test.ts
-          test: "watchLanding > a first delivery or a change of the stack is not an update"
+          test: "the landed set > a first delivery or a change of the stack is not an update"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds: [revision-be86d57fae51c77c4039]
     sameCodePathEvidence:
@@ -3194,7 +3195,7 @@ retirements:
     defectSurface: [agents, welcome, keyboard]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3207,7 +3208,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-3d559259c4f3850c5a8a]
+    survivorRevisionIds: [revision-e73925a4b5457202fbd4]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Juspay added in the first-run step is written only by Turn on"
@@ -3220,7 +3221,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-3d559259c4f3850c5a8a]
+    survivorRevisionIds: [revision-e73925a4b5457202fbd4]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Juspay added in the first-run step is written only by Turn on"
@@ -3246,7 +3247,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-052dca44329be216c2c5]
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
@@ -3259,7 +3260,7 @@ retirements:
     defectSurface: [agents, welcome, keyboard]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-75dbe03b8770ed282e85]
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks"
@@ -3285,7 +3286,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3311,7 +3312,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3324,7 +3325,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3342,3 +3343,2797 @@ retirements:
       file: packages/tests/features/opencode.feature
       symbol: "Scenario: OpenCode running a tool shows tool use"
       test: The revised scenario keeps the tool_use journey; its task-progress half is dropped because OpenCode 2.x writes no todo table.
+  - id: revise-74a46285e69fb6451e2a
+    revisionId: revision-74a46285e69fb6451e2a
+    action: revised
+    status: landed
+    promise: "\"Recent agents\" is hidden when no agents have been run"
+    defectSurface: [recent-agents]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d12fc291481e24680859]
+    sameCodePathEvidence:
+      file: packages/tests/features/recent-agents.feature
+      symbol: "Scenario: \"Recent agents\" is hidden when no agents have been run"
+      test: Body unchanged; the revision moved because the feature gained the `@claude-mock` tag (the fingerprint covers tags).
+  - id: revise-806007eece06b17fbca4
+    revisionId: revision-806007eece06b17fbca4
+    action: revised
+    status: landed
+    promise: "Non-agent commands do not pollute the list"
+    defectSurface: [recent-agents]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a113efa723c731ff6d46]
+    sameCodePathEvidence:
+      file: packages/tests/features/recent-agents.feature
+      symbol: "Scenario: Non-agent commands do not pollute the list"
+      test: Body unchanged; the revision moved because the feature gained the `@claude-mock` tag (the fingerprint covers tags).
+  - id: revise-429b93553ce0a7528476
+    revisionId: revision-429b93553ce0a7528476
+    action: revised
+    status: landed
+    promise: "Drilling into Recent agents keeps focus on palette input"
+    defectSurface: [recent-agents]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-fce244a91d0f488a3d84]
+    sameCodePathEvidence:
+      file: packages/tests/features/recent-agents.feature
+      symbol: "Scenario: Drilling into Recent agents keeps focus on palette input"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-29a9ba6d97c83785f8f8
+    revisionId: revision-29a9ba6d97c83785f8f8
+    action: revised
+    status: landed
+    promise: "Agent sub-palette appears under a recent repo when agents exist"
+    defectSurface: [worktree-agent]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-339402453f4f8d932620]
+    sameCodePathEvidence:
+      file: packages/tests/features/worktree-agent.feature
+      symbol: "Scenario: Agent sub-palette appears under a recent repo when agents exist"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-8cf7a1038b6a594c079c
+    revisionId: revision-8cf7a1038b6a594c079c
+    action: revised
+    status: landed
+    promise: "Picking an agent creates the worktree and writes the command"
+    defectSurface: [worktree-agent]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a7948b3ef69dfde4cf69]
+    sameCodePathEvidence:
+      file: packages/tests/features/worktree-agent.feature
+      symbol: "Scenario: Picking an agent creates the worktree and writes the command"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-48e819201e86a26bb076
+    revisionId: revision-48e819201e86a26bb076
+    action: revised
+    status: landed
+    promise: "Picking Plain shell creates a plain worktree terminal"
+    defectSurface: [worktree-agent]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18b0178fbbe7b64202eb]
+    sameCodePathEvidence:
+      file: packages/tests/features/worktree-agent.feature
+      symbol: "Scenario: Picking Plain shell creates a plain worktree terminal"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-42b5b7aee6b1fb948c83
+    revisionId: revision-42b5b7aee6b1fb948c83
+    action: revised
+    status: landed
+    promise: "Typing a custom name and picking an agent creates a named worktree with the agent"
+    defectSurface: [worktree-agent]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9ecec81675b75dff8f6d]
+    sameCodePathEvidence:
+      file: packages/tests/features/worktree-agent.feature
+      symbol: "Scenario: Typing a custom name and picking an agent creates a named worktree with the agent"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-d693ae151dd9f4c5c1ca
+    revisionId: revision-d693ae151dd9f4c5c1ca
+    action: revised
+    status: landed
+    promise: "A quoted flag value survives intact in the list (#1407)"
+    defectSurface: [recent-agents]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d84d38d42a10f8cdd5fc]
+    sameCodePathEvidence:
+      file: packages/tests/features/recent-agents.feature
+      symbol: "Scenario: A quoted flag value survives intact in the list (#1407)"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-024ebc7e5cf5c71778b2
+    revisionId: revision-024ebc7e5cf5c71778b2
+    action: revised
+    status: landed
+    promise: "Mouse submission survives a live palette refresh"
+    defectSurface: [worktree-agent]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-fc2ee9106b46f7197717]
+    sameCodePathEvidence:
+      file: packages/tests/features/worktree-agent.feature
+      symbol: "Scenario: Mouse submission survives a live palette refresh"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-9882f17943531dee33e0
+    revisionId: revision-9882f17943531dee33e0
+    action: revised
+    status: landed
+    promise: "A split terminal's agent resumes on session restore"
+    defectSurface: [session-restore]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
+      test: The scenario still drives the same journey; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-72a2af203a68b1b7ff37
+    revisionId: revision-72a2af203a68b1b7ff37
+    action: revised
+    status: landed
+    promise: A known agent invocation appears under Recent agents
+    defectSurface: [recent-agents]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-ee56c08a2a963f6208d9]
+    sameCodePathEvidence:
+      file: packages/tests/features/recent-agents.feature
+      symbol: "Scenario: A live agent surfaces under \"Recent agents\""
+      test: The renamed scenario still asserts that a detected agent surfaces in the palette; its arrangement now runs a live agent process instead of a captured command mark.
+  - id: revise-14a54fc0cd3d6c282483
+    revisionId: revision-14a54fc0cd3d6c282483
+    action: revised
+    status: landed
+    promise: Prompt flag values are stripped before Recent-agents storage
+    defectSurface: [recent-agents]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5a0cb4f86dfab153ac8a]
+    sameCodePathEvidence:
+      file: packages/tests/features/recent-agents.feature
+      symbol: "Scenario: Flags outside the allowlist are stripped from the row"
+      test: The renamed scenario still asserts that flags outside the allowlist never reach the row; it now reads the live process's argv instead of a typed line.
+  - id: revise-e491a92ff0d84c497fa2
+    revisionId: revision-e491a92ff0d84c497fa2
+    action: revised
+    status: landed
+    promise: Restore card surfaces agent commands behind a global resume toggle
+    defectSurface: [session-restore]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-4730b83691773bb98439]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario: Restore card surfaces resumable agents behind a global resume toggle"
+      test: The renamed scenario still asserts the resume toggle and the per-terminal agent lines; it now plants structured restore targets instead of captured commands.
+  - id: revise-9e52cad41649090598e9
+    revisionId: revision-9e52cad41649090598e9
+    action: revised
+    status: landed
+    promise: Entering the conductor gives the conversation the main pane
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-037b2229805e950035c4]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: Entering the conductor gives the chat the whole workspace"
+      test: Same chord, same enter-and-leave journey. Two steps changed because the surfaces they named stopped existing - the mode control's third segment is now the chrome bar's own entry, and the dock is no longer mounted beside the chat (the view is chat only), so "the dock should be a sidebar" asserted a layout the product deliberately deleted. The survivor measures the pane's own box instead, which is the honest form of the same promise.
+  - id: revise-38206b3222619ff37c70
+    revisionId: revision-38206b3222619ff37c70
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript and counted on the badge
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: Identical elicitation round trip and identical badge arithmetic; only where the badge is READ moved, from the deleted `mode-conductor` segment to the `conductor-tab` entry that replaced it. The count, the answer and the come-off-at-zero rule are unchanged.
+  - id: revise-f6aacaa497187c947b76
+    revisionId: revision-f6aacaa497187c947b76
+    action: revised
+    status: landed
+    promise: An unanswered question is counted where the conductor has no pane
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-369554022391c086ba53]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An unanswered question is a needs-you source from the tab row"
+      test: The same claim with its name corrected — the conductor is no longer a view MODE that canvas and maximized sit beside, so "in canvas mode" named a thing the product does not have. Leaving the conversation for a host tab is the same state the old wording meant, and the badge is still read with the pane unmounted.
+  - id: revise-9dfd9e5c62cf86fb1f40
+    revisionId: revision-9dfd9e5c62cf86fb1f40
+    action: revised
+    status: landed
+    promise: A terminal the conductor touched can be reached from the conversation
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a523c7611706b48540cb]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A tool card names the host it acted on, and opens that tile"
+      test: The fleet list and the peek pane this revision clicked through are DELETED with the one-conversation cutover — the view is chat only, and a terminal is reached by switching to the host tab it lives on. No coverage is orphaned, because the surviving scenario makes the same journey through the affordance that replaced them, pressing the tool card's "open tile" and asserting the conversation is left and that terminal's tile is the focused one.
+
+  # ── ORCHESTRATOR → CONDUCTOR (#2350) ──────────────────────────────────────
+  # The feature was renamed, so every scenario in this file was renamed with
+  # it: the steps name `conductor-*` test ids, `◆ Conductor` labels and the
+  # `/conductor` doc page. Not one PROMISE moved. Each row below retires the
+  # revision that spelled the old word and names the survivor that spells the
+  # new one, scenario for scenario — the body hash changed because the
+  # vocabulary did, and nothing else.
+  - id: revise-a52d0ecace17458462d9
+    revisionId: revision-a52d0ecace17458462d9
+    action: revised
+    status: landed
+    promise: A kolu tool call is drawn as a card that knows what it means
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-0027db5b2a4c0f7da48e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A kolu tool call is drawn as a card that knows what it means"
+      test: Same journey, same assertions; the tool-card test ids it reads were renamed from `orchestrator-*` to `conductor-*` with the feature.
+  - id: revise-92a17e1263298b1949f9
+    revisionId: revision-92a17e1263298b1949f9
+    action: revised
+    status: landed
+    promise: A message sent while the agent is working is marked queued
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-64bcd5effd3e47ca803b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A message sent while the agent is working is marked queued"
+      test: Identical queueing round trip; only the composer and row test ids it names were renamed with the feature.
+  - id: revise-c09045f6b3924ce718d8
+    revisionId: revision-c09045f6b3924ce718d8
+    action: revised
+    status: landed
+    promise: A prompt round trip draws the agent's answer
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2224bf02d8cdc561b396]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A prompt round trip draws the agent's answer"
+      test: The same prompt-and-answer round trip through the same fixture agent; the steps spell the renamed entry and the renamed transcript test ids.
+  - id: revise-4223b74892f6085a3dda
+    revisionId: revision-4223b74892f6085a3dda
+    action: revised
+    status: landed
+    promise: An agent that refuses the turn leaves the conversation ready
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9f2ebbff65659ab954de]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An agent that refuses the turn leaves the conversation ready"
+      test: The same refusal and the same ready-again composer; the refusal row's test id was renamed with the feature.
+  - id: revise-f11c067d0344d246b5df
+    revisionId: revision-f11c067d0344d246b5df
+    action: revised
+    status: landed
+    promise: An unrecognised tool gets the generic card, never a kolu one
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-bf83cd06690548a9061c]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An unrecognised tool gets the generic card, never a kolu one"
+      test: The same negative claim about an unknown tool name; only the card test ids it reads were renamed with the feature.
+  - id: revise-2c63575bd25adc023a69
+    revisionId: revision-2c63575bd25adc023a69
+    action: revised
+    status: landed
+    promise: The transcript comes back after a reload
+    defectSurface: [conductor, session-restore]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-fda4f73801aaec97ac3d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: The transcript comes back after a reload"
+      test: The same reload and the same restored rows, through the same persisted record — which this PR MIGRATES rather than drops, so the claim is if anything stronger than when it was written.
+  - id: revise-6d05e7646e06aafa97da
+    revisionId: revision-6d05e7646e06aafa97da
+    action: revised
+    status: landed
+    promise: The agent really has hold of kolu's own MCP server
+    defectSurface: [conductor, mcp]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-dfc6530bce870f85d617]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: The agent really has hold of kolu's own MCP server"
+      test: The same loopback MCP face, the same tool list; the MCP vocabulary is deliberately untouched by the rename and the steps differ only in the entry they open.
+  - id: revise-cc25a6338729d5a31b5e
+    revisionId: revision-cc25a6338729d5a31b5e
+    action: revised
+    status: landed
+    promise: A pasted image rides the message as an attachment
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-3cfd611fac0fb16f497d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A pasted image rides the message as an attachment"
+      test: The same paste, the same chip and the same bytes beside the record; the attachment test ids and the on-disk directory were renamed with the feature.
+  - id: revise-1b37af1f846b515ac92f
+    revisionId: revision-1b37af1f846b515ac92f
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: Identical elicitation round trip and identical badge arithmetic; the ask and badge test ids were renamed with the feature.
+  - id: revise-a34c7a8165e860b824c1
+    revisionId: revision-a34c7a8165e860b824c1
+    action: revised
+    status: landed
+    promise: A tool card names the host it acted on, and opens that tile
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a523c7611706b48540cb]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A tool card names the host it acted on, and opens that tile"
+      test: The same open-tile journey off the same card; the card's host and open-tile test ids were renamed with the feature.
+  - id: revise-889b840830609ad8212b
+    revisionId: revision-889b840830609ad8212b
+    action: revised
+    status: landed
+    promise: An unanswered question is a needs-you source from the tab row
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-369554022391c086ba53]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An unanswered question is a needs-you source from the tab row"
+      test: The same badge read with the pane unmounted; only the tab-row entry's test id and label were renamed with the feature.
+  - id: revise-bda94bd6c2bb3a7c5305
+    revisionId: revision-bda94bd6c2bb3a7c5305
+    action: revised
+    status: landed
+    promise: Entering the orchestrator gives the chat the whole workspace
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-037b2229805e950035c4]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: Entering the conductor gives the chat the whole workspace"
+      test: The same chord, the same enter-and-leave journey and the same pane measurement. The scenario's own title carried the feature's old name, so the rename reaches the sentence as well as the steps.
+  - id: revise-4c2ed93f1ef9b0f21b9d
+    revisionId: revision-4c2ed93f1ef9b0f21b9d
+    action: revised
+    status: landed
+    promise: The orchestrator entry is a destination, not a host
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e5451c12f0c4b78e7ddc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: The conductor entry is a destination, not a host"
+      test: The same claim that the entry is not in the host map and never becomes the active host; the title and the entry's label carried the old name and now carry the new one.
+  - id: revise-0d1ed16ba5857ebf027c
+    revisionId: revision-0d1ed16ba5857ebf027c
+    action: revised
+    status: landed
+    promise: The agent reads this fleet's terminals through kolu's own MCP face
+    defectSurface: [conductor, mcp]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7f6cf1dd0bc7ac3ebdcc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: The agent reads this fleet's terminals through kolu's own MCP face"
+      test: The same fleet read over the same loopback face; the MCP tool and resource names are deliberately unchanged and the steps differ only in the entry they open.
+  - id: revise-cbb87cd8f78cfc96f063
+    revisionId: revision-cbb87cd8f78cfc96f063
+    action: revised
+    status: landed
+    promise: A prompt round trip draws the agent's answer
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2224bf02d8cdc561b396]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A prompt round trip draws the agent's answer"
+      test: The same phase assertion against the same value; the step names the status line above the composer, where the phase now lives, instead of the header chip this PR removed.
+  - id: revise-e18922e436e8e1b8a4e7
+    revisionId: revision-e18922e436e8e1b8a4e7
+    action: revised
+    status: landed
+    promise: An agent that refuses the turn leaves the conversation ready
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9f2ebbff65659ab954de]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An agent that refuses the turn leaves the conversation ready"
+      test: The same phase assertion against the same value; the step names the status line above the composer, where the phase now lives, instead of the header chip this PR removed.
+  - id: revise-0eab55e1aff51efaa073
+    revisionId: revision-0eab55e1aff51efaa073
+    action: revised
+    status: landed
+    promise: The calls fold while the Conductor is still working
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9c65ee76cc04b7c7de4f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: The calls fold while the Conductor is still working"
+      test: The same phase assertion against the same value; the step names the status line above the composer, where the phase now lives, instead of the header chip this PR removed.
+  - id: revise-ec124fbc0011f423d7de
+    revisionId: revision-ec124fbc0011f423d7de
+    action: revised
+    status: landed
+    promise: A wake that rings while the Conductor works waits for the turn to end
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-106a1ebe7e0846d70983]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A wake that rings while the Conductor works waits for the turn to end"
+      test: The same phase assertion against the same value; the step names the status line above the composer, where the phase now lives, instead of the header chip this PR removed.
+  - id: revise-4d83bcaf38144d0f285d
+    revisionId: revision-4d83bcaf38144d0f285d
+    action: revised
+    status: landed
+    promise: The status line says what the Conductor is doing, in one place
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-4bf385c649ba59de9c7a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: The status line says what the Conductor is doing, in one place"
+      test: The same phase assertion against the same value; the step names the status line above the composer, where the phase now lives, instead of the header chip this PR removed.
+  - id: revise-2ceb530d1e89061648f2
+    revisionId: revision-2ceb530d1e89061648f2
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: The same answer through the same wire; the revised scenario additionally reads the settled card, which now keeps the question and the answer instead of collapsing to the word `answered`.
+  - id: revise-b3b92d3e13f6d974a94a
+    revisionId: revision-b3b92d3e13f6d974a94a
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: The same elicitation round trip, answered the same way, and the badge still read off the conductor tab with the pane mounted. One assertion changed form because the tab's badge did — it is now a count of the PIECES OF WORK in flight, coloured by the ask, so an ask with nothing watched (which is this scenario) shows the needs-you dot rather than the number 1. The come-off-at-zero rule is asserted unchanged.
+  - id: revise-892646fe7d7ab987fc33
+    revisionId: revision-892646fe7d7ab987fc33
+    action: revised
+    status: landed
+    promise: An unanswered question is a needs-you source from the tab row
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-369554022391c086ba53]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An unanswered question is a needs-you source from the tab row"
+      test: The same journey — ask, leave the conversation, read the tab with the pane unmounted — against the same wire. Only the mark being read changed with the product. The tab now carries ONE badge whose number is the pieces of work in flight and whose colour is the ask, so a question with nothing watched is the violet dot this step now asserts instead of a count of 1.
+  - id: revise-6536e78e09c8abe1df77
+    revisionId: revision-6536e78e09c8abe1df77
+    action: revised
+    status: landed
+    promise: The watched terminals are listed, looked at, and let go
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: The watched terminals are listed and looked at"
+      test: The same journey against the same wire — watch a terminal, read its list, Look at its screen. The let-go half is gone because the product's remove control is gone — the panel is a reading, and a terminal comes off the list when the Conductor unwatches it or the terminal closes, neither of which is a thing a person does in this panel. The list and the Look are asserted unchanged.
+  - id: revise-a0c0e08ef1f12caacb5d
+    revisionId: revision-a0c0e08ef1f12caacb5d
+    action: revised
+    status: landed
+    promise: The watched terminals are listed, looked at, and let go
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: The watched terminals are listed and looked at"
+      test: The same browser journey through the same wire — watch a terminal, open the watched panel, read the row, Look at the terminal's own screen. Two steps left with the × they drove — the panel no longer carries a control that takes a terminal off the list (an override knob the human asked for a reason for, and there was none), so pressing it and then asserting the empty-watch status line describes a product that no longer exists. Nothing else in the scenario moved, and the "nothing is being watched" assertion itself survives in conductor-layout.feature.
+  - id: revise-43facaa7cf5ced14c579
+    revisionId: revision-43facaa7cf5ced14c579
+    action: revised
+    status: landed
+    promise: The watched terminals are listed and looked at
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: The watched terminals are listed, looked at, and pressed to go there"
+      test: The same journey against the same wire — watch a terminal, open the panel, read the row, Look at its screen — with one more step on the end, which is why the title moved. The row's NAME is now the way to the terminal, so the scenario presses it and then asserts the conversation is left and that terminal's tile is the focused one — the same two assertions the create card's "open tile" scenario makes, because the row and the card take the same code path. Nothing already asserted was dropped.
+  - id: revise-6adadf28eb5d658999d7
+    revisionId: revision-6adadf28eb5d658999d7
+    action: revised
+    status: landed
+    promise: Two pieces of work count on the tab, and the badge says when it needs you
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-aecaee89f29348a2dc50]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: Two pieces of work count on the tab, a split is drawn under its parent, and the badge says when it needs you"
+      test: The same journey against the same wire — two unrelated watched terminals count as two pieces of work on the status line and the tab, and the badge turns needs-you while the Conductor asks — with a split of the first terminal watched in between, which is why the title moved. The split joins its parent's piece of work (the count stays 1, the terminals go to 2) and the panel is read for it being drawn under that terminal and named as something other than its id. The later counts move by one terminal for the split; every assertion the scenario made before is still made.
+  - id: rename-18e6a0643be3ff50ab66
+    revisionId: revision-18e6a0643be3ff50ab66
+    action: renamed
+    status: landed
+    promise: An agent that comes up in a watched terminal rings once as ready
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-de92f0e54337c3ad0e9f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A session the Conductor finds idle rings once as ready"
+      test: Same scenario, same steps, same assertions — only the title and its comment changed. Ready now has two readings, and this one is the INFERENCE — a session kolu did not watch come up (written against the terminal's own shell pid, the adopted or resumed case) whose agent is idle and which the conversation has never spoken to. The DIRECT reading, an agent padi watched arrive whose own state is the `fresh` presence, is a new scenario at the end of the same file, so the title has to say which of the two this one guards.
+  - id: revise-127ba559d2fd6924e4b6
+    revisionId: revision-127ba559d2fd6924e4b6
+    action: revised
+    status: landed
+    promise: A watched terminal whose agent asks wakes the idle Conductor
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f5c277c8206abe530093]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A watched terminal whose agent asks wakes the idle Conductor"
+      test: The same wake journey against the same wire, revised on both sides of this merge. The arrangement's readout changed, because a watched terminal is now a MEMBER of a stored piece of work and the status line counts pieces of work rather than watched terminals; and the terminal and its agent are made on the host tab rather than from behind the conversation, because a tile nobody has seen takes no output, so the stand-in agent was being typed at blind. The wake still rings while the person sits in the conversation, asserted exactly as before.
+  - id: revise-77b79c5e257d162d02ab
+    revisionId: revision-77b79c5e257d162d02ab
+    action: revised
+    status: landed
+    promise: A wake that rings while the Conductor works waits for the turn to end
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-106a1ebe7e0846d70983]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A wake that rings while the Conductor works waits for the turn to end"
+      test: Every held-wake assertion is unchanged. Two things around them moved — the arrangement now reads the status line's pieces-of-work count, the readout that replaced "watching N", and the terminal and its agent are made on the host tab, because a tile made behind the conversation is never shown and takes no output. The turn that holds the wake is still started and still ends inside the Conductor.
+  - id: revise-d0dd016c80ef4dfd05f0
+    revisionId: revision-d0dd016c80ef4dfd05f0
+    action: revised
+    status: landed
+    promise: A session the Conductor finds idle rings once as ready
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-de92f0e54337c3ad0e9f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A session the Conductor finds idle rings once as ready"
+      test: Same inferred-ready journey, same assertions. The arrangement's readout moved to the pieces-of-work count, and the terminal is made on the host tab, where its shell pid can be read by typing at it, before the watch step returns to the Conductor. The session files are still written from the harness while the person sits in the conversation, which is the reading this scenario guards.
+  - id: revise-11493fccc6f705712232
+    revisionId: revision-11493fccc6f705712232
+    action: revised
+    status: landed
+    promise: The watched terminals are listed, looked at, and pressed to go there
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A work's terminals are listed, looked at, and pressed to go there"
+      test: The same three claims against the same code paths — the terminal is listed, its own screen is read in the Look, and pressing its name leaves the conversation and lands on its tile. The list is now the work card's Terminals section (a member row with its role) instead of the watch list, which is what the title says; and the terminal is made and typed at on the host tab, because a terminal made from behind the conversation is never shown, so the marker the Look reads was being echoed into a pane nobody was listening to.
+  - id: revise-65aa6a2f05699d25ddea
+    revisionId: revision-65aa6a2f05699d25ddea
+    action: revised
+    status: landed
+    promise: Two pieces of work count on the tab, a split is drawn under its parent, and the badge says when it needs you
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-aecaee89f29348a2dc50]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: The tab's badge counts what is waiting on you, and is absent when nothing is"
+      test: "The badge half is kept and sharpened — the number is now how many things WAIT ON YOU (absent at zero, violet when something does), which is the human's ruling in this PR's brief. The split half is not replaced because the behaviour it guarded is gone: a piece of work is no longer inferred from watched terminals sharing a parent, so there is no grouping for a split to join and no tree for the panel to draw. Membership is stated by the Conductor and asserted by the new conductor-work.feature scenarios."
+  - id: revise-be5a4ab52a3797d96b69
+    revisionId: revision-be5a4ab52a3797d96b69
+    action: revised
+    status: landed
+    promise: Leaving the conversation and coming back finds it exactly as it was
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-bc0d8fa3bc7c440ff1ad]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: Leaving the conversation and coming back finds it exactly as it was"
+      test: The same element-identity proof and the same retained Look and composer text. What is open across the round trip is now the work card and its member row rather than the watched panel's row, and the terminal is arranged on the host tab, where the terminal whose screen the Look reads can actually be typed at.
+  - id: revise-dfea6e48355c7cce4b46
+    revisionId: revision-dfea6e48355c7cce4b46
+    action: revised
+    status: landed
+    promise: An agent the Conductor starts rings ready once, and can be spoken to
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-79c32bba719ef23af9d5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: An agent the Conductor starts rings ready once, and can be spoken to"
+      test: The same whole loop — create, ring ready exactly once, speak to it, read the words off its own screen. The create now carries a work and a role (the fleet face refuses one without them) and the screen is read from the work card's member row.
+  - id: collapse-d2c205ec4a4a66e8df6c
+    revisionId: revision-d2c205ec4a4a66e8df6c
+    action: collapse-outline
+    status: landed
+    promise: The status line and the watched panel fit a phone
+    defectSurface: [conductor, mobile, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-91da9a9914b88c036009, revision-099e7787c6921fc5c0e4]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The work column and its card fit a phone"
+      test: Folded into the two phone-width scenarios that survive rather than replaced by a unit test. Both run in a browser at 390px against the same layout; the conductor-work one additionally OPENS the card (the widest thing the column can hold, which this scenario never drew) and conductor-layout's keeps the whole-conversation measurement. Nothing this scenario asserted is now unasserted.
+  - id: rename-b1bfdc121e1da09141d6
+    revisionId: revision-b1bfdc121e1da09141d6
+    action: renamed
+    status: landed
+    promise: The work in progress stands beside the conversation, and folds into the status line on a narrow window
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-afa1f8225a0464d5e355]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: The work stands beside the conversation, and folds into the status line on a narrow window"
+      test: The same two placements and the same fold at the same two widths; what stands in the second track is the work column (a card per piece of work) rather than the watched panel, which is the only reason the title moved.
+  - id: rename-72ec7488db777dbb5d9b
+    revisionId: revision-72ec7488db777dbb5d9b
+    action: renamed
+    status: landed
+    promise: With nothing in progress the side column says so, and no readout says zero
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d13542c461ab4034d24d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: With nothing in progress the column says so, and no readout says zero"
+      test: The same no-zero sweep over the same two regions; the empty line is the work column's own, and the absent readout is the pieces-of-work count rather than "watching N".
+  - id: revise-18e78b62fde161b7e085
+    revisionId: revision-18e78b62fde161b7e085
+    action: revised
+    status: landed
+    promise: Look reads the agent's screen from inside the chat
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-fdddfdbead2ca9eb2d48]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: Look reads the agent's screen from inside the chat"
+      test: Same card, same Look, same marker computed by the shell. The terminal is made and typed at on the host tab; the adopt step returns to the conversation, which is where everything this scenario asserts is read.
+  - id: revise-d35abeb50d28e5d37781
+    revisionId: revision-d35abeb50d28e5d37781
+    action: revised
+    status: landed
+    promise: A Look stays open across the width where the two columns fold
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2308ea67c685d4f1729c]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A Look stays open across the width where the two columns fold"
+      test: The same Look, opened on the same terminal's own screen and read across the same two resizes in both directions. It now lives on the work card's member row, so the scenario opens the card first, and the terminal's setup moved to the host tab for the same reason as the wake scenarios above.
+  - id: revise-81427fce2b1fea6b38e7
+    revisionId: revision-81427fce2b1fea6b38e7
+    action: revised
+    status: landed
+    promise: The phone keeps one column, and nothing reaches past its right edge
+    defectSurface: [conductor, mobile, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-099e7787c6921fc5c0e4]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: The phone keeps one column, and nothing reaches past its right edge"
+      test: The same 390px measurement of every box on screen, after the same gesture; the thing the count opens is the work column.
+  - id: revise-256383356f3dd3780c16
+    revisionId: revision-256383356f3dd3780c16
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: "Same round trip, same settled-card assertion. The badge half is restated because the tab's number changed meaning in this PR: it counts what is WAITING ON YOU rather than how much is in flight, so one question with nothing else outstanding is a violet `1` where it used to be a numberless dot. The zero case is unchanged — answering it takes the badge away entirely."
+  - id: revise-356b0e3c05e339d3aa43
+    revisionId: revision-356b0e3c05e339d3aa43
+    action: revised
+    status: landed
+    promise: An unanswered question is a needs-you source from the tab row
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-369554022391c086ba53]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An unanswered question is a needs-you source from the tab row"
+      test: "The same claim — an ask shows on the chrome-bar entry with the pane unmounted — against the badge's new meaning: a question belonging to no piece of work still counts as one thing waiting on you, so the tab reads a violet `1` instead of the dot the old count-of-work model drew."
+  - id: revise-7626893a7a694fe6d902
+    revisionId: revision-7626893a7a694fe6d902
+    action: revised
+    status: landed
+    promise: A tile parked off the canvas stops taking output until you look again
+    defectSurface: [canvas, streaming, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-21dfddde661909a00f58]
+    sameCodePathEvidence:
+      file: packages/tests/features/canvas.feature
+      symbol: "Scenario: A tile parked off the canvas stops taking output until you look again"
+      test: The same journey, with the grace period made observable. Letting go of a tile's feed costs the reader their place in its output, so the grace is now five minutes rather than five seconds — longer than a scenario may wait, and not something to shorten with a knob. The scenario takes over the PAGE's clock and jumps past it, and gains the assertion that the other half of the promise needs — the parked tile is STILL taking output before the jump. Everything after it (the marker printed to a tile nobody is looking at, its absence from that tile's screen, and its arrival when the tile is brought back) is asserted exactly as it was.
+  # THE MERGE'S OWN RETIREMENTS. Six conductor scenarios were revised on BOTH
+  # sides of this merge — this branch made the watched terminal a member of a
+  # stored piece of work, origin/master moved each arrangement onto the host
+  # tab because a tile nobody has seen takes no output — so each side's
+  # revision is retired by the merged one, which is both edits at once. The
+  # two rows after them are the merge's own repairs to a scenario each side
+  # wrote alone.
+  - id: revise-eb2bc6d737f8e6dd329a
+    revisionId: revision-eb2bc6d737f8e6dd329a
+    action: revised
+    status: landed
+    promise: A wake that rings while the Conductor works waits for the turn to end
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-106a1ebe7e0846d70983]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A wake that rings while the Conductor works waits for the turn to end"
+      test: This branch's revision, retired by the merge with origin/master, which had revised the same scenario for its own reason. The merged revision is both edits — the arrangement reads the status line's pieces-of-work count, and the terminal and its agent are made on the host tab — and every held-wake assertion this revision made is made there unchanged.
+  - id: revise-cd55a319080af61af9f3
+    revisionId: revision-cd55a319080af61af9f3
+    action: revised
+    status: landed
+    promise: A wake that rings while the Conductor works waits for the turn to end
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-106a1ebe7e0846d70983]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A wake that rings while the Conductor works waits for the turn to end"
+      test: Master's revision, retired by the same merge from the other side. The host-tab arrangement it introduced is kept exactly; what the merged revision adds is this branch's readout, the pieces-of-work count that replaced "watching N".
+  - id: revise-1ebdcd4a24dea0b88e06
+    revisionId: revision-1ebdcd4a24dea0b88e06
+    action: revised
+    status: landed
+    promise: A work's terminals are listed, looked at, and pressed to go there
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A work's terminals are listed, looked at, and pressed to go there"
+      test: This branch's revision, retired by the merge. The list is still the work card's Terminals section and the three claims are still the list, the Look and the press that lands on the tile; the merged revision additionally makes the terminal on the host tab, where the marker the Look reads can actually be echoed.
+  - id: rename-02f124339aac179c9cb0
+    revisionId: revision-02f124339aac179c9cb0
+    action: renamed
+    status: landed
+    promise: The watched terminals are listed, looked at, and pressed to go there
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A work's terminals are listed, looked at, and pressed to go there"
+      test: Master's revision, retired by the merge, where the title moved with the product — the list is a work's Terminals section rather than a watch list. Its host-tab arrangement is the merged revision's, and every assertion it made (the row, the Look, pressing the name to land on the tile) is made there.
+  - id: revise-d2814d8757406c604137
+    revisionId: revision-d2814d8757406c604137
+    action: revised
+    status: landed
+    promise: A session the Conductor finds idle rings once as ready
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-de92f0e54337c3ad0e9f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A session the Conductor finds idle rings once as ready"
+      test: This branch's revision, retired by the merge. Same inferred-ready reading, same ring-once assertion; the merged revision makes the terminal on the host tab so its shell pid can be read by typing at it, then steps back into the conversation.
+  - id: revise-bc31e8fb23b8f723978d
+    revisionId: revision-bc31e8fb23b8f723978d
+    action: revised
+    status: landed
+    promise: A session the Conductor finds idle rings once as ready
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-de92f0e54337c3ad0e9f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A session the Conductor finds idle rings once as ready"
+      test: Master's revision, retired by the same merge. Its host-tab arrangement is kept whole; the merged revision reads this branch's pieces-of-work count where master's read the watched count.
+  - id: revise-bf6cea23c3d7ca00b42e
+    revisionId: revision-bf6cea23c3d7ca00b42e
+    action: revised
+    status: landed
+    promise: A watched terminal whose agent asks wakes the idle Conductor
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f5c277c8206abe530093]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A watched terminal whose agent asks wakes the idle Conductor"
+      test: This branch's revision, retired by the merge. The wake, the one-line account and the agent's answer are asserted exactly as here; the merged revision makes the terminal and its agent where they can be seen, because a tile nobody has looked at takes no output.
+  - id: revise-cdced7e6615f07263844
+    revisionId: revision-cdced7e6615f07263844
+    action: revised
+    status: landed
+    promise: A watched terminal whose agent asks wakes the idle Conductor
+    defectSurface: [conductor, agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f5c277c8206abe530093]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A watched terminal whose agent asks wakes the idle Conductor"
+      test: Master's revision, retired by the same merge. Nothing it asserted moved; the merged revision adds this branch's reading of the status line, which counts pieces of work rather than watched terminals.
+  - id: revise-054a923b20ade0185f1f
+    revisionId: revision-054a923b20ade0185f1f
+    action: revised
+    status: landed
+    promise: Leaving the conversation and coming back finds it exactly as it was
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-bc0d8fa3bc7c440ff1ad]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: Leaving the conversation and coming back finds it exactly as it was"
+      test: This branch's revision, retired by the merge. The element-identity proof, the open Look and the half-typed message are the merged revision's too; what it adds is master's host-tab arrangement, where the terminal whose screen the Look reads can be typed at.
+  - id: revise-35ef00f8db4566644040
+    revisionId: revision-35ef00f8db4566644040
+    action: revised
+    status: landed
+    promise: Leaving the conversation and coming back finds it exactly as it was
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-bc0d8fa3bc7c440ff1ad]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: Leaving the conversation and coming back finds it exactly as it was"
+      test: Master's revision, retired by the same merge. Its arrangement is kept; what is held open across the round trip is now the work card and its member row rather than the watched panel's row, which is this branch's edit.
+  - id: revise-27cd7e7e48a67717033d
+    revisionId: revision-27cd7e7e48a67717033d
+    action: revised
+    status: landed
+    promise: A Look stays open across the width where the two columns fold
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2308ea67c685d4f1729c]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A Look stays open across the width where the two columns fold"
+      test: This branch's revision, retired by the merge. The Look is opened on the work card's member row and read across the same two resizes in both directions in the merged revision; only the terminal's setup moved to the host tab.
+  - id: revise-15f1fe0a56a50429d7d8
+    revisionId: revision-15f1fe0a56a50429d7d8
+    action: revised
+    status: landed
+    promise: A Look stays open across the width where the two columns fold
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2308ea67c685d4f1729c]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A Look stays open across the width where the two columns fold"
+      test: Master's revision, retired by the same merge. The resize journey and both fold directions are asserted as they were; the Look now lives on the work card's member row, which is this branch's edit.
+  - id: revise-096c3b0c8fd702223d8d
+    revisionId: revision-096c3b0c8fd702223d8d
+    action: revised
+    status: landed
+    promise: A question from the Conductor rings when you are not looking at it
+    defectSurface: [conductor, attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2865c3964c283ad8bc2e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question from the Conductor rings when you are not looking at it"
+      test: Master's own bell scenario, retired by this merge. Every bell assertion is the one it was — the ring while the window is away, the silence for a question that appears in front of you, the silence after a reload. One reading moved because the product did; the tab's badge counts what WAITS ON YOU in this branch, so a reloaded page holding one open question shows a violet 1 where master drew a numberless dot, and the merged revision reads that number and the needs-you colour.
+  - id: revise-81042a395a107dceeef0
+    revisionId: revision-81042a395a107dceeef0
+    action: revised
+    status: landed
+    promise: The phone's key bar is gated by the band above it
+    defectSurface: [conductor, mobile, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-6bac0091cf0525884efc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: The phone's key bar raises the same card"
+      test: This branch's own lock scenario, retired by this merge. Master brought the rule that a tile nobody has seen takes no output, and the phone meets this terminal for the first time in this scenario — so the screen the two key-bar taps are measured against could be noted while it was still empty. The merged revision waits for the stand-in's own up marker before taking that baseline and asserts everything this one did.
+  # THE LOCK'S SECOND FACE. The banner-and-control in the tile's title area
+  # became a thin border around the terminal's own body, a card raised BY
+  # TYPING (Take over, dismissable by Esc and by itself) and a corner pill
+  # while the terminal is yours — so every lock scenario's readings moved
+  # from the header to the terminal, and four of the five titles with them.
+  # Not one claim was dropped: each scenario still proves the key did not
+  # reach the PTY, that the way out is offered, and that it reaches the PTY
+  # once taken over.
+  - id: rename-1c2c5e97a43e98516a8f
+    revisionId: revision-1c2c5e97a43e98516a8f
+    action: renamed
+    status: landed
+    promise: A driven terminal takes no keys and no paste, and says why
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-6dba393e80ea959c9d5a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: A driven terminal takes no keys and no paste, and the card says why"
+      test: The same two blocked input sites — xterm's keys and a real clipboard paste — each proved against the terminal's own screen, and reading still works. What says why is now the card typing raises rather than a banner standing in the title bar, which is the title's change; the scenario gains the card's two exits (Esc, and going by itself), so the second card is evidence rather than the first one still being up.
+  - id: rename-5156cacfb6baa11933c2
+    revisionId: revision-5156cacfb6baa11933c2
+    action: renamed
+    status: landed
+    promise: Take it over, type, hand it back
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-3622c4a481770306d15d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: Take it over from the card, type, hand it back from the pill"
+      test: The same round trip and the same evidence — the keystroke lands while the terminal is yours and is swallowed once it is handed back, the dock row says whose it is, and the timeline keeps both acts. Only where the two controls live moved (Take over on the card, Hand back on the corner pill), which is why the title does; the survivor also pins that the dock mark does not cover the terminal's name.
+  - id: revise-e7fdc3f945687face35d
+    revisionId: revision-e7fdc3f945687face35d
+    action: revised
+    status: landed
+    promise: The other browser is told who is driving
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-8ec7273737bb5b67ec60]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: The other browser is told who is driving"
+      test: The same claim against the same collection — a second browser context, given no gesture of its own, follows the driver without a reload. The reading it makes is the terminal's frame rather than the old header banner.
+  - id: rename-c0945245f3062a318325
+    revisionId: revision-c0945245f3062a318325
+    action: renamed
+    status: landed
+    promise: The phone's key bar is gated by the band above it
+    defectSurface: [conductor, mobile, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-6bac0091cf0525884efc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: The phone's key bar raises the same card"
+      test: The same phone journey, measured the same way — the stand-in's up marker first, then a blocked key-bar tap that leaves the screen untouched, then the same tap reaching the PTY once the terminal is taken over. The band above the keys is gone with the product; a blocked tap now raises the same card a blocked keystroke does, over the terminal, which is what the title says.
+  - id: revise-85bcdab513ea5f7fd304
+    revisionId: revision-85bcdab513ea5f7fd304
+    action: revised
+    status: landed
+    promise: A watch is not a waterfall, so nothing is locked
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c301d3d6c52fc6b0fe58]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: A watch is not a waterfall, so nothing is locked"
+      test: The same negative, against the same terminal — no lock, and typing lands. The mark it reads is the dock row's, because the tile's header no longer carries one.
+  - id: revise-ce2564efcc73b4625110
+    revisionId: revision-ce2564efcc73b4625110
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: Every event from the request to the merge is asserted exactly as before. The survivor adds one claim about the decisions the card draws — one line per decision, labelled by its key and never drawn twice — which is the card rework this revision predates, and two lines about a push after the checks go green.
+  - id: revise-d1a9e4af19855a77e1b0
+    revisionId: revision-d1a9e4af19855a77e1b0
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: The same journey through the same steps, in the same order, asserted the same way — request, the member joining and coming up, the .waterfall file, pr-opened, checks-running, checks-passed, merged, finished as merged. Nothing this revision claimed was dropped. The survivor only adds two lines where this one ended its CI story — the pull request is pushed to a new commit, and the timeline must then hold exactly 2 "checks-running" events. That is the same code path (the observer's PR arm, drawn on the same card's timeline) asserted by COUNT as well as by presence, which is what a check event naming its head commit is for.
+  - id: rename-f0776f9f8b0d2c0d6706
+    revisionId: revision-f0776f9f8b0d2c0d6706
+    action: renamed
+    status: landed
+    promise: A file listed on a work card opens, rendered, through the Code tab's own viewer
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-cd0ec4ba01ec2b738dc2]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A file on the card opens in the reader, rendered"
+      test: The same gesture on the same row, asserted through the same renderer — pressing the file opens it and a markdown heading arrives as a heading. What moved is WHERE it is drawn. The card's own preview box is gone and the row opens the reader, so the scenario's name and its one assertion changed from the card to the reader.
+  - id: revise-85e87531fc638bd49a6a
+    revisionId: revision-85e87531fc638bd49a6a
+    action: revised
+    status: landed
+    promise: A finished work's decisions and its kept files outlive the server, and a kept file still renders
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-97f0a9d092c873e9c286]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: Finished work, its decisions and its kept files outlive the server"
+      test: Identical but for the last assertion's address — kolu's kept copy of the plan is now read in the reader rather than inside the card, so the step that proves it renders names the reader.
+  - id: rename-602ea709e0ad8a4b6c5d
+    revisionId: revision-602ea709e0ad8a4b6c5d
+    action: renamed
+    status: landed
+    promise: A plan approved on the card settles the one decision every face draws, while the Conductor sits idle rather than waiting on it
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-cf4412384174a8349057]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The plan is approved from the card while the Conductor sits idle"
+      test: The same one-record claim, answered from the same face — the work ends with no open question and the decision records `card`. The survivor adds what changed underneath it — asking no longer holds the Conductor's turn open, so the scenario asserts it is NOT `asking` while the question stands, the state its tool call used to die in.
+  - id: revise-ce020103f9ac2b4be0a2
+    revisionId: revision-ce020103f9ac2b4be0a2
+    action: revised
+    status: landed
+    promise: Resizing the active mobile terminal does not resize hidden terminals
+    defectSurface: [mobile-tile-view, terminal-resize]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-82a054f79050ddb50d03]
+    sameCodePathEvidence:
+      file: packages/tests/features/terminal-resize.feature
+      symbol: "Scenario: Resizing the active mobile terminal does not resize hidden terminals"
+      test: The same claim about the same two terminals. Only the wait changed — a pane no longer refits itself when its box moves, it states the grid its box can hold and adopts it where the daemon's mirror did, so waiting for a local reflow would wait for something that no longer happens. The survivor waits for the grid to come back from the daemon instead.
+  - id: revise-947a4d37a3fe164470e5
+    revisionId: revision-947a4d37a3fe164470e5
+    action: revised
+    status: landed
+    promise: A pane keeps the program's screen while its box moves
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5ad4b08c8c6847cf04c4]
+    sameCodePathEvidence:
+      file: packages/tests/features/terminal-lockstep.feature
+      symbol: "Scenario: A pane keeps the program's screen while its box moves"
+      test: This revision never ran anywhere — the scenario is new in the same PR and the inventory stamped an intermediate body before review. The survivor is that body plus two geometry assertions, added because comparing text says nothing about where the terminal is drawn; every claim this row held, it still holds.
+  - id: revise-80925701721076ef2ed6
+    revisionId: revision-80925701721076ef2ed6
+    action: revised
+    status: landed
+    promise: A tile with an open split is remounted without its programs being told a new size
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-68ed57d994d025b537f5]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A tile with an open split is remounted fifteen times"
+      test: The revised scenario adds the split-still-open assertion the fix makes checkable, and the mount-wrote-no-panel-state check the loop now performs.
+  - id: revise-b2010521e7c3554dbdff
+    revisionId: revision-b2010521e7c3554dbdff
+    action: revised
+    status: landed
+    promise: A tile whose divider was dragged is remounted without its programs being told a new size
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b22da5147e28902353a1]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A tile whose divider was dragged is remounted fifteen times"
+      test: The revised scenario adds the split-still-open assertion that the dragged divider survived, and the mount-wrote-no-panel-state check.
+  - id: revise-ed171c9b3df77b8132f1
+    revisionId: revision-ed171c9b3df77b8132f1
+    action: revised
+    status: landed
+    promise: A tile whose split was collapsed is remounted without its main program being told a new size
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-ed47c6072685a4fec4de]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A tile whose split was collapsed is remounted fifteen times"
+      test: The revised scenario adds the collapse-survived assertion — the defect the fix closes — and the mount-wrote-no-panel-state check.
+  - id: revise-7a71891135bb9e8c2398
+    revisionId: revision-7a71891135bb9e8c2398
+    action: revised
+    status: landed
+    promise: A second terminal appearing beside a settled one resizes neither
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b4c8ad7e35f38ff88453]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A second terminal appears beside a settled one"
+      test: The revised scenario marks each pane's element before the creation and asserts the same element with no second attach, a remount no size assertion can see.
+  - id: revise-9ba4cbdb81917e7bc4ff
+    revisionId: revision-9ba4cbdb81917e7bc4ff
+    action: revised
+    status: landed
+    promise: Maximizing one tile over another leaves the covered tile's program alone
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-32d8b3cd0aef592e3477]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: One tile is maximized over another and restored"
+      test: The revised scenario adds the element-identity and no-second-attach assertions — a covered tile is HELD, never rebuilt.
+  - id: revise-d3decb1b9bba04037261
+    revisionId: revision-d3decb1b9bba04037261
+    action: revised
+    status: landed
+    promise: A second terminal created while maximized resizes nothing already running
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-365e8cf668c388a2861a]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A second terminal is created while the canvas is maximized"
+      test: The revised scenario adds the element-identity and no-second-attach assertions for the terminals already on screen.
+  - id: revise-5e75044cf574fac64417
+    revisionId: revision-5e75044cf574fac64417
+    action: revised
+    status: landed
+    promise: A second terminal created with the inspector open resizes nothing already running
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-32d61d235d593d2a84c5]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A second terminal is created with the inspector open and the dock railed"
+      test: The revised scenario adds the element-identity and no-second-attach assertions for the terminals already on screen.
+  - id: revise-f42d044e1bb77a06ad88
+    revisionId: revision-f42d044e1bb77a06ad88
+    action: revised
+    status: landed
+    promise: A second terminal created from a resized tile resizes nothing already running
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e4bcd07fea191b679a04]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: A second terminal is created with the keyboard from a resized tile"
+      test: The revised scenario adds the element-identity and no-second-attach assertions for the terminals already on screen.
+  - id: revise-f4f5f5e42026480e39c4
+    revisionId: revision-f4f5f5e42026480e39c4
+    action: revised
+    status: landed
+    promise: A posture trip tells each program exactly the sizes the posture changed
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f2a3a0713ca6aebcadb8]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: Maximizing, switching which tile is maximized, and restoring"
+      test: The revised scenario adds the element-identity and no-second-attach assertions — a posture is a change of box, never a change of element.
+  - id: revise-9208ff19e72e7b226800
+    revisionId: revision-9208ff19e72e7b226800
+    action: revised
+    status: landed
+    promise: Maximizing one tile over another leaves the covered tile's program alone
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-32d8b3cd0aef592e3477]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: One tile is maximized over another and restored"
+      test: The revised scenario addresses the tiles by ROLE (maximized / covered) rather than by DOM position, which the posture change re-points.
+  - id: revise-74f20e287b23844f9c0f
+    revisionId: revision-74f20e287b23844f9c0f
+    action: revised
+    status: landed
+    promise: A posture trip tells each program exactly the sizes the posture changed
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f2a3a0713ca6aebcadb8]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: Maximizing, switching which tile is maximized, and restoring"
+      test: The revised scenario addresses the tiles by ROLE (maximized / covered) rather than by DOM position, which the posture change re-points.
+  - id: revise-42753bf17ebff862f316
+    revisionId: revision-42753bf17ebff862f316
+    action: revised
+    status: landed
+    promise: A covered tile hides itself and is left at its own box
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-ae95fa9d26f4124b1286]
+    sameCodePathEvidence:
+      file: packages/tests/features/canvas.feature
+      symbol: "Scenario: Covered tiles stay hidden in maximized mode"
+      test: The revised scenario asserts a covered tile KEEPS the box it had, the inverse of the retired stretch-to-maximized invariant (kolu#2362).
+  - id: revise-077fcdc67984b3d4beb2
+    revisionId: revision-077fcdc67984b3d4beb2
+    action: revised
+    status: landed
+    promise: A posture trip tells each program exactly the sizes the posture changed
+    defectSurface: [terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f2a3a0713ca6aebcadb8]
+    sameCodePathEvidence:
+      file: packages/tests/features/mount-size-stability.feature
+      symbol: "Scenario: Maximizing, switching which tile is maximized, and restoring"
+      test: The revised scenario switches with the product's own cycle shortcut and PROVES the switch happened, so the claims after it cannot be vacuous.
+  - id: revise-638512c504f40b82d763
+    revisionId: revision-638512c504f40b82d763
+    action: revised
+    status: landed
+    promise: A finished mermaid block in a Markdown preview draws as a painted diagram, never as SVG markup in the page
+    defectSurface: [code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-68550599cfa07cc2e397]
+    sameCodePathEvidence:
+      file: packages/tests/features/code-tab.feature
+      symbol: "Scenario: Markdown preview draws a mermaid block as a diagram"
+      test: The revised scenario also asserts that no renderer frame remains once the diagram has painted, since each frame is now single-use.
+  - id: revise-6fc5a36ab7cdb4605f84
+    revisionId: revision-6fc5a36ab7cdb4605f84
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: Every claim of this revision is still asserted on the same journey — request, joining, the .waterfall file, pr-opened, checks-running, checks-passed, the push counted as a second checks-running, merged, finished as merged. The one step that went green with nothing in GitHub's way now goes green with GitHub still wanting a review, and the survivor adds what that means — a merge-state event saying why, the card not waiting on you, the Pull request section saying so and linking the PR — then lets GitHub merge it and asserts the third merge-state event and the card waiting on you.
+  - id: revise-92cde8fdc1eceddd2342
+    revisionId: revision-92cde8fdc1eceddd2342
+    action: revised
+    status: landed
+    promise: A file the Conductor names in the chat opens in the reader
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e22207e3f0792f8b975b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-reader.feature
+      symbol: "Scenario: A file the Conductor names in the chat opens in the reader"
+      test: The same press on the same link, asserted the same way — the reader opens on the file, the link reads as open, and the timeline row opens it too. The reply now looks at the work's implementor before naming the file, so the link opens this work's copy whatever other works an earlier scenario left on the worker's server; the old reply named no work and opened a menu once a second work held the same plan.
+  - id: revise-666d9b111da58ed6ce01
+    revisionId: revision-666d9b111da58ed6ce01
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: Every claim of this revision is still asserted on the same journey. GitHub's merge answers are now asserted by the reason word the timeline row and the Pull request section carry ("review", "can") instead of by their sentences, and the survivor adds the stage strip following the work (build, checks, review, merge) and two presses on the strip, each showing only that stage's events on the open card.
+  - id: revise-acafa01d341788f26998
+    revisionId: revision-acafa01d341788f26998
+    action: revised
+    status: landed
+    promise: The phone's key bar is gated by the band above it
+    defectSurface: [conductor, mobile, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-6bac0091cf0525884efc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-lock.feature
+      symbol: "Scenario: The phone's key bar raises the same card"
+      test: Every step of this revision is still asserted on the same phone journey. The survivor adds one check once the terminal is listed — each of the work's terminal rows on the phone's card is one line with nothing pushed past its edge.
+  - id: revise-3d2952244b0100ea0881
+    revisionId: revision-3d2952244b0100ea0881
+    action: revised
+    status: landed
+    promise: A folder the work wrote is one chip, one timeline row, and is kept
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b55d7af3cd865ac0769a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A folder the work wrote is one chip, one timeline row, and is kept"
+      test: Every step of this revision is still asserted on the same journey. The survivor adds the folder row's own "more" — pressed, it lists the folder's three file rows — and presses the nested file's row to open it in the reader, the one path of the folder row nothing else ran.
+  - id: revise-3623ee7734bd6dda0384
+    revisionId: revision-3623ee7734bd6dda0384
+    action: revised
+    status: landed
+    promise: A gitignored folder stays open when you open a file inside it
+    defectSurface: [code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-4801349648a37be1ead8]
+    sameCodePathEvidence:
+      file: packages/tests/features/code-tab.feature
+      symbol: "Scenario: A gitignored folder stays open when you open a file inside it"
+      test: Every step of this revision is still asserted on the same journey. The survivor adds one arrange check before the eye toggle — the tree has stopped listing `.waterfall` as an ordinary folder — so the folder it opens is the lazily read ignored one the regression is about, not a stale entry the tree drops a moment later.
+  - id: revise-4e72f1702ec4a6415fce
+    revisionId: revision-4e72f1702ec4a6415fce
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after kolu restarts
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-464f69c4edf0e90c4e58]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after kolu restarts"
+      test: Every step of this revision is still asserted on the same journey. The survivor waits for padi to save the shell as the active terminal before the restart, and checks the shell is the active tile after it, so "no row is unread" and "0 plays" cannot hold merely because the page came back looking at the agent.
+  - id: revise-7c3558656480893594ed
+    revisionId: revision-7c3558656480893594ed
+    action: revised
+    status: landed
+    promise: A finished agent you had not opened is still unread after kolu restarts
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c0922b74ef349d07bbaf]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had not opened is still unread after kolu restarts"
+      test: Every step of this revision is still asserted on the same journey. The survivor adds one check after the restart, that the shell is the active tile, before the checks that depend on the agent's terminal being in the background.
+  - id: revise-2124376d73667ac944b9
+    revisionId: revision-2124376d73667ac944b9
+    action: revised
+    status: landed
+    promise: An agent that finishes while kolu is down is unread when it comes back, without a chime
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9dd3df350dbf17cc5367]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: An agent that finishes while kolu is down is unread when it comes back, without a chime"
+      test: Every step of this revision is still asserted on the same journey. The survivor adds one check after the restart, that the shell is the active tile, before the checks that depend on the agent's terminal being in the background.
+  - id: revise-21fb6aa10ba9639b7a3c
+    revisionId: revision-21fb6aa10ba9639b7a3c
+    action: revised
+    status: landed
+    promise: A compaction is one line, and it opens to the summary
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-6c8c71e32d85c1a486a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: A compaction is one line, and it opens to the summary"
+      test: Every step of this revision is still asserted on the same journey. The survivor's unfolded line says the rules and the memory were sent again, because the memory now rides with the rules.
+  - id: revise-f0333f67566f222f1ef0
+    revisionId: revision-f0333f67566f222f1ef0
+    action: revised
+    status: landed
+    promise: The message sent past the limit carries the rules, and only that one
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-beb6d4dac00adad577ab]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: The message sent past the limit carries the rules, and only that one"
+      test: Every step of this revision is still asserted on the same journey. The survivor expects the carried blocks to name the memory block after the rules, and still expects the next message to carry nothing.
+  - id: revise-7bbf56ac16f991ee3801
+    revisionId: revision-7bbf56ac16f991ee3801
+    action: revised
+    status: landed
+    promise: The context meter's tip names where the conversation is compacted
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d2e559de75a87a59bb05]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: The context meter's tip names where the conversation is compacted"
+      test: Every step of this revision is still asserted on the same journey. The meter's own reading is asserted, and the tip also names the model's size.
+
+  - id: revise-7f8803aff90bdc7d78df
+    revisionId: revision-7f8803aff90bdc7d78df
+    action: revised
+    status: landed
+    promise: Leaving the conversation and coming back finds it exactly as it was
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-bc0d8fa3bc7c440ff1ad]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: Leaving the conversation and coming back finds it exactly as it was"
+      test: The same journey, re-run against the same steps; this revision changed only how the peek is opened and closed, and what stays open across a round trip.
+  - id: revise-cf5f30c9e5fbc328bf2a
+    revisionId: revision-cf5f30c9e5fbc328bf2a
+    action: revised
+    status: landed
+    promise: A Look stays open across the width where the two columns fold
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2308ea67c685d4f1729c]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A Look stays open across the width where the two columns fold"
+      test: The same journey, re-run against the same steps; this revision changed only how the peek is opened and closed, and what stays open across a round trip.
+  - id: revise-d08ff2970698a548470d
+    revisionId: revision-d08ff2970698a548470d
+    action: revised
+    status: landed
+    promise: A work's terminals are listed, looked at, and pressed to go there
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7443df2983586a51efb7]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-wakes.feature
+      symbol: "Scenario: A work's terminals are listed, looked at, and pressed to go there"
+      test: The same journey, re-run against the same steps; this revision changed only how the peek is opened and closed, and what stays open across a round trip.
+  - id: revise-de532dddb922eee37ac6
+    revisionId: revision-de532dddb922eee37ac6
+    action: revised
+    status: landed
+    promise: Look reads the agent's screen from inside the chat
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-fdddfdbead2ca9eb2d48]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: Look reads the agent's screen from inside the chat"
+      test: The same journey, re-run against the same steps; this revision changed only how the peek is opened and closed, and what stays open across a round trip.
+  - id: replace-f79507f98c15d19ee617
+    revisionId: revision-f79507f98c15d19ee617
+    action: replace
+    status: landed
+    promise: The help is the third track, and what you shut stays shut
+    defectSurface: [conductor, conductor-help]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/helpContent.test.ts
+        test: "the Conductor's help > has its sections in order, short enough to read whole"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [production-help-content]
+        reviewEvidence:
+          file: packages/client/src/conductor/helpContent.test.ts
+          test: "the Conductor's help > has its sections in order, short enough to read whole"
+          note: "Not yet confirmed: a human must confirm this. The help column, its rail and its remembered open state were removed; the help is one sheet behind the header's ? and the menu's How to use. The browser survivor opens that sheet at two widths and checks it fits unscrolled; the unit test pins its sections and its bullet count."
+    survivorRevisionIds: [revision-9ea78cb1a9fd7328deb8]
+  - id: replace-9fd4f8b3f61bd28beac6
+    revisionId: revision-9fd4f8b3f61bd28beac6
+    action: replace
+    status: landed
+    promise: The phone reaches the same words from the menu, inside its 390px
+    defectSurface: [conductor, conductor-help, mobile]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/helpContent.test.ts
+        test: "the Conductor's help > has its sections in order, short enough to read whole"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [production-help-content]
+        reviewEvidence:
+          file: packages/client/src/conductor/helpContent.test.ts
+          test: "the Conductor's help > has its sections in order, short enough to read whole"
+          note: "Not yet confirmed: a human must confirm this. The revision only drops its first line, `Then the conductor should have no help column`: there is no help column at any width now. The rest of the journey is the survivor, unchanged."
+    survivorRevisionIds: [revision-8321892b2d7458dec031]
+  - id: replace-934ffdec7574d094c2e3
+    revisionId: revision-934ffdec7574d094c2e3
+    action: replace
+    status: landed
+    promise: Esc closes the help sheet and stays in the Conductor
+    defectSurface: [conductor, conductor-help]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/helpContent.test.ts
+        test: "the Conductor's help > has its sections in order, short enough to read whole"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [production-help-content]
+        reviewEvidence:
+          file: packages/client/src/conductor/helpContent.test.ts
+          test: "the Conductor's help > has its sections in order, short enough to read whole"
+          note: "Not yet confirmed: a human must confirm this. The revision only drops its first two lines, the resize below the help column's width and `Then the conductor should have no help column`: the menu offers How to use at every width now. The Esc journey is the survivor, unchanged."
+    survivorRevisionIds: [revision-8bcafdbc869e5a36cc28]
+  - id: replace-29efcf88159ee2c5951f
+    revisionId: revision-29efcf88159ee2c5951f
+    action: replace
+    status: landed
+    promise: The work stands beside the conversation, and folds into the status line on a narrow window
+    defectSurface: [conductor, conductor-layout]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/conductorFrame.test.ts
+        test: "the Conductor's frame > gives a desktop the works, then the chat at its measure, at every width"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [production-layout-state]
+        reviewEvidence:
+          file: packages/client/src/conductor/conductorFrame.test.ts
+          test: "the Conductor's frame > gives a desktop the works, then the chat at its measure, at every width"
+          note: "Not yet confirmed: a human must confirm this. The works no longer fold into the status line on a narrow window: every desktop width has the works on the wide side and the conversation as a panel. The browser survivor checks that at 1920, 900 and 2000 wide."
+    survivorRevisionIds: [revision-afa1f8225a0464d5e355]
+  - id: replace-d71c45a951c81f0b0577
+    revisionId: revision-d71c45a951c81f0b0577
+    action: replace
+    status: landed
+    promise: The peek stays open across the width where the two columns fold
+    defectSurface: [conductor, conductor-peek]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/conductorFrame.test.ts
+        test: "the Conductor's frame > gives a desktop the works, then the chat at its measure, at every width"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [production-layout-state]
+        reviewEvidence:
+          file: packages/client/src/conductor/conductorFrame.test.ts
+          test: "the Conductor's frame > gives a desktop the works, then the chat at its measure, at every width"
+          note: "Not yet confirmed: a human must confirm this. Renamed only: there is no width where the columns fold any more. Its steps are unchanged in the survivor."
+    survivorRevisionIds: [revision-2308ea67c685d4f1729c]
+  - id: replace-6d31a0f0995ca43fb059
+    revisionId: revision-6d31a0f0995ca43fb059
+    action: replace
+    status: landed
+    promise: The phone keeps one column, and nothing reaches past its right edge
+    defectSurface: [conductor, mobile]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/conductorFrame.test.ts
+        test: "the Conductor's frame > gives a phone the chat or the works, one at a time"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [production-layout-state]
+        reviewEvidence:
+          file: packages/client/src/conductor/conductorFrame.test.ts
+          test: "the Conductor's frame > gives a phone the chat or the works, one at a time"
+          note: "Not yet confirmed: a human must confirm this. A phone has two tabs, Work and Chat, instead of a band over the chat. The survivor walks from the chat to the works by the status line's count and back by the Chat tab, inside 390px."
+    survivorRevisionIds: [revision-099e7787c6921fc5c0e4]
+  - id: replace-ee6cea0dba9e20397579
+    revisionId: revision-ee6cea0dba9e20397579
+    action: replace
+    status: landed
+    promise: The phone's key bar raises the same card
+    defectSurface: [conductor, conductor-lock, mobile]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/WorkTerminals.test.tsx
+        test: "a work's terminal row > says its role, name, state and for how long"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [solid-reactivity]
+        reviewEvidence:
+          file: packages/client/src/conductor/WorkTerminals.test.tsx
+          test: "a work's terminal row > says its role, name, state and for how long"
+          note: "Not yet confirmed: a human must confirm this. One line changes: the terminal rows are two lines in a narrow list now, so the old one-line check becomes a check that every part stays inside the card. The rest of the journey is unchanged."
+    survivorRevisionIds: [revision-6bac0091cf0525884efc]
+  - id: replace-a710111769e22bb4b3b0
+    revisionId: revision-a710111769e22bb4b3b0
+    action: replace
+    status: landed
+    promise: Switching to a terminal of another size does not move the peek's top bar
+    defectSurface: [conductor, conductor-peek]
+    destinationLayer: L1
+    replacements:
+      - file: packages/client/src/conductor/WorkTerminals.test.tsx
+        test: "a work's terminal row > opens the peek at its host and id from Look"
+        lane: unit
+        platforms: [linux, darwin]
+        realism: [solid-reactivity]
+        reviewEvidence:
+          file: packages/client/src/conductor/WorkTerminals.test.tsx
+          test: "a work's terminal row > opens the peek at its host and id from Look"
+          note: "Not yet confirmed: a human must confirm this. One line added: this is the scenario whose work has two terminals, so it also checks that the rows keep every part inside the card. The rest is unchanged."
+    survivorRevisionIds: [revision-63a7a05f5537ffa87178]
+  - id: revise-cc6db76d11a266a039bf
+    revisionId: revision-cc6db76d11a266a039bf
+    action: revised
+    status: landed
+    promise: '"About this work" points the chat at one work'
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c95e250e6990a23bb823]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work points the chat at it, and the box with it"
+      test: The work is picked by its card instead of by the removed button; the rest of the journey — the scope bar, the out-of-scope message, the next message's chip and Show all — is the same.
+  - id: revise-550eacf9a507b756e923
+    revisionId: revision-550eacf9a507b756e923
+    action: revised
+    status: landed
+    promise: The work column and its card fit a phone
+    defectSurface: [conductor, mobile]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-91da9a9914b88c036009]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The work column and its card fit a phone"
+      test: The same phone-width journey, back to its body before the strip assertion; this work is a watch and has no strip, so the assertion moved to the new full-work scenario beside it.
+  - id: revise-ed702f2399cae694b4be
+    revisionId: revision-ed702f2399cae694b4be
+    action: revised
+    status: landed
+    promise: A work's row keeps every part inside it at four widths
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-08772805b0b6ac7ce325]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's row keeps every part inside it at four widths"
+      test: The same four widths with one added assertion at each that every stage label and time is whole; the row and its parts are unchanged.
+  - id: revise-f7ca7147aa08734448d3
+    revisionId: revision-f7ca7147aa08734448d3
+    action: revised
+    status: landed
+    promise: A folder the work wrote is one chip, one timeline row, and is kept
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b55d7af3cd865ac0769a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A folder the work wrote is one chip, one timeline row, and is kept"
+      test: The same folder journey with one added assertion, after the folder row is unfolded, that the timeline's line runs unbroken.
+  - id: revise-5f8e077fa6b674d2a229
+    revisionId: revision-5f8e077fa6b674d2a229
+    action: revised
+    status: landed
+    promise: The stage line names the stage the work is in, and no other
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-550742e4101d9a4050e4]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The stage strip names every stage and emphasises the one it is in"
+      test: The same journey, renamed; it now asserts that every stage is named and exactly one is emphasised, which is what the labelled strip draws.
+  - id: revise-697caa2c5f0403cad309
+    revisionId: revision-697caa2c5f0403cad309
+    action: revised
+    status: landed
+    promise: The mouse wheel scrolls the chat, and it stays where it left it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2e0a3f4f0a46f3abff93]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: The mouse wheel scrolls the chat after a work is picked and left"
+      test: The same real wheel over the transcript, now after a work is picked and left; the pre-pick steps that repeated the follow scenario are gone.
+  - id: revise-f61366c5cc105a2fe515
+    revisionId: revision-f61366c5cc105a2fe515
+    action: revised
+    status: landed
+    promise: A question about a work reaches you by sound
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: A question about a work chimes wherever you are"
+      test: The same journey and the same steps; the Conductor now chimes while it is in front of you, so each sound count is one higher.
+  - id: revise-42204b97a703f397594d
+    revisionId: revision-42204b97a703f397594d
+    action: revised
+    status: landed
+    promise: A question from the Conductor reaches you by sound, and a reload does not ring for it
+    defectSurface: [conductor, attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2865c3964c283ad8bc2e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question from the Conductor chimes wherever you are, and a reload does not ring for it"
+      test: The same journey and the same steps; a question asked while the Conductor is in front of you now chimes, so the second sound count is two. The ring while the window is away and the silence after a reload are as they were.
+  - id: revise-be65c9c73562152587e2
+    revisionId: revision-be65c9c73562152587e2
+    action: revised
+    status: landed
+    promise: A full work's stage strip fits a phone
+    defectSurface: [conductor, mobile]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-45fe7f5ce242f430cb95]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A full work's stage strip fits a phone"
+      test: The same new phone journey with the window-edge assertion removed; that assertion caught an unrelated setup line on the picked card's details, and the strip check is the scenario's point.
+  - id: revise-84ec95dc2878a9be8e7f
+    revisionId: revision-84ec95dc2878a9be8e7f
+    action: revised
+    status: landed
+    promise: A finished agent you had not opened is still unread after kolu restarts
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c0922b74ef349d07bbaf]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had not opened is still unread after kolu restarts"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal and waits for it to be saved as active, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-83df103af350284c746b
+    revisionId: revision-83df103af350284c746b
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after a deploy
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2cfb2b553cd818f85de7]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after a deploy"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-422eb859bfedcb058909
+    revisionId: revision-422eb859bfedcb058909
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after a deploy, behind a sleeping terminal
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-8c9611d90425d10137e2]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after a deploy, behind a sleeping terminal"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-63aa332eab2093ed6641
+    revisionId: revision-63aa332eab2093ed6641
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after kolu restarts
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-464f69c4edf0e90c4e58]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after kolu restarts"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-86bf6cfda3890e1297e7
+    revisionId: revision-86bf6cfda3890e1297e7
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after kolu restarts, behind a sleeping terminal
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-3d4416314f0e95d19258]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after kolu restarts, behind a sleeping terminal"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-303d0f95632d73187334
+    revisionId: revision-303d0f95632d73187334
+    action: revised
+    status: landed
+    promise: A finished agent you had opened stays read when padi is replaced under the page
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-8bed35a73debafa8687b]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened stays read when padi is replaced under the page"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-2133d164ddfedd91ba03
+    revisionId: revision-2133d164ddfedd91ba03
+    action: revised
+    status: landed
+    promise: A finished agent you had opened stays read when padi is replaced under the page, behind a sleeping terminal
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-be7fe7d1d5cc30f1afe5]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened stays read when padi is replaced under the page, behind a sleeping terminal"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts the agent working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so the mark no longer depends on the next terminal being created before the turn has settled.
+  - id: revise-6ddd2d25bc2753d69008
+    revisionId: revision-6ddd2d25bc2753d69008
+    action: revised
+    status: landed
+    promise: A terminal read in one page stays read after another page of the same kolu writes the unread list
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2f83858103d88b68f4b8]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A terminal read in one page stays read after another page of the same kolu writes the unread list"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts each agent (the Claude Code one and the Codex one) working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so neither mark depends on the next terminal being created before the turn has settled.
+  - id: revise-6c009b49a484e43d2297
+    revisionId: revision-6c009b49a484e43d2297
+    action: revised
+    status: landed
+    promise: A terminal read in one page stays read after another page, at a different address, writes the unread list
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-816ceab19c8d9a2eb604]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A terminal read in one page stays read after another page, at a different address, writes the unread list"
+      test: Every step of this revision is still asserted on the same journey. The survivor starts each agent (the Claude Code one and the Codex one) working, waits for its indicator to say so, moves to another terminal, and only then ends the turn, so neither mark depends on the next terminal being created before the turn has settled.
+  - id: revise-768ec53b04a37dde49bc
+    revisionId: revision-768ec53b04a37dde49bc
+    action: revised
+    status: landed
+    promise: A terminal read in one page stays read after another page of the same kolu writes the unread list
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2f83858103d88b68f4b8]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A terminal read in one page stays read after another page of the same kolu writes the unread list"
+      test: The same journey with one check changed — the two checks of this browser's saved unread list are gone. The first was already covered by the next step (terminal 1 unread in the second page, which loads from that list); the second is now terminal 1's row not unread in the second page, which holds only once the first page's read has reached storage and the second page has heard it. The scenario no longer reads the client's private storage format.
+  - id: revise-05afb3484049002ce41d
+    revisionId: revision-05afb3484049002ce41d
+    action: revised
+    status: landed
+    promise: A terminal read in one page stays read after another page, at a different address, writes the unread list
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-816ceab19c8d9a2eb604]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A terminal read in one page stays read after another page, at a different address, writes the unread list"
+      test: The same journey with one check changed — the two checks of this browser's saved unread list are gone. The first was already covered by the next step (terminal 1 unread in the second page, which loads from that list); the second is now terminal 1's row not unread in the second page, which holds only once the first page's read has reached storage and the second page has heard it. The scenario no longer reads the client's private storage format.
+  - id: revise-5ea441721c732b13e650
+    revisionId: revision-5ea441721c732b13e650
+    action: revised
+    status: landed
+    promise: The Code view lists the worktree, its local changes and a file, and keeps its place across a reload
+    defectSurface: [conductor, code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-bf074fc8aac365e50ffc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-code.feature
+      symbol: "Scenario: The Code view lists the worktree, its local changes and a file, and keeps its place across a reload"
+      test: The same journey with two checks added — with Code in front the picked work draws no live pane at all, and back on Terminals it draws its pane and no Code view — so it also shows that one view is mounted at a time. Nothing it checked before was taken out.
+  - id: revise-f1c1962a51d27dad9dbd
+    revisionId: revision-f1c1962a51d27dad9dbd
+    action: revised
+    status: landed
+    promise: The work's Code view leaves the Right panel's Code tab where it was
+    defectSurface: [conductor, code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b3019ff5436febb98294]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-code.feature
+      symbol: "Scenario: The work's Code view leaves the Right panel's Code tab where it was"
+      test: The same journey with one arrangement step added — the host tab's shown terminal goes into the work's repo before its Right panel Code tab is opened — so the Right panel is about the same repository and offers its Local view. The first run of the scenario showed the Right panel about a terminal outside any repository, which never offers one. Nothing it checks was taken out.
+  - id: revise-d415fc2f17813c0e0262
+    revisionId: revision-d415fc2f17813c0e0262
+    action: revised
+    status: landed
+    promise: On a phone a picked work offers its code, its tree scrolls and a file opens
+    defectSurface: [conductor, mobile, code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-cd80650db0eacefd31af]
+    sameCodePathEvidence:
+      file: packages/tests/features/mobile-conductor.feature
+      symbol: "Scenario: On a phone a picked work offers its code, its tree scrolls and a file opens"
+      test: The same journey with one check added — once the tree lists its first file, it stands above the file on a phone, never beside it. Nothing it checked before was taken out.
+  - id: revise-78201795a62a2ada45f3
+    revisionId: revision-78201795a62a2ada45f3
+    action: revised
+    status: landed
+    promise: The Conductor's compaction point persists across reload
+    defectSurface: [conductor, settings, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-14f53249c6a5389b0079]
+    sameCodePathEvidence:
+      file: packages/tests/features/preferences.feature
+      symbol: "Scenario: The Conductor's compaction point persists across reload"
+      test: The same check — a choice made in Settings is still the one selected after a reload — over the row's new choices, Custom with 250 typed and then Model limit. The fixed 300k it clicked before is no longer on the row.
+  - id: revise-b5a73252c25fc719cae0
+    revisionId: revision-b5a73252c25fc719cae0
+    action: revised
+    status: landed
+    promise: Picking a work and going back leaves a following chat at the bottom
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5abc81b56968793499ac]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: Picking a work and going back leaves a following chat at the bottom"
+      test: The same journey with one check added — right after the work is opened, before it is picked, the chat is at the bottom, so a follower sees the work's question card that lands with the work's record. Nothing it checked before was taken out.
+  - id: revise-2e2b44f9fae2bf07e8b2
+    revisionId: revision-2e2b44f9fae2bf07e8b2
+    action: revised
+    status: landed
+    promise: A picked work shows its terminals live, and does not resize them
+    defectSurface: [conductor, terminal-resize, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-94566e26a099f3c7dad3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-live-terminals.feature
+      symbol: "Scenario: A tile behind the Conductor does not take its terminal's size back"
+      test: The same journey — a terminal looked at as a tile, joined to a work as its planner beside the implementor, both shown live in the work's panes. Its claim was that the pane does not resize the terminal, which is no longer true on a desktop; it now records every size the planner's program is told and checks the pane's size lands, the agent's pane and the shell's are one height, the tile behind the Conductor never takes the size back, Open tile restores the tile's size and coming back restores the pane's.
+  - id: revise-12f77c4e4e311ca03048
+    revisionId: revision-12f77c4e4e311ca03048
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: The same journey and the same steps. The stage strip is now the stage map, so its steps say map; and the work that went green while GitHub still wanted a review now reads Build, not Review — nobody handed it to a planner, and the stage is who holds the work.
+  - id: revise-e3711fbd114186165ac0
+    revisionId: revision-e3711fbd114186165ac0
+    action: revised
+    status: landed
+    promise: A draft pull request is never yours to merge, and does not ring
+    defectSurface: [conductor, attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f7e42b422db7c0c4671b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A draft pull request's CI is the checks, and a draft is never yours to merge"
+      test: The same draft journey and the same steps — no merge answer, not waiting on you, silent until marked ready, then waiting on you and ringing once. The draft word no longer holds the work in the build, so the survivor asserts Checks while CI runs and Build once it passes, where this revision asserted Build throughout.
+  - id: revise-82f4e3b161a5e3bc9220
+    revisionId: revision-82f4e3b161a5e3bc9220
+    action: revised
+    status: landed
+    promise: A trivial work's stages with a draft pull request
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-51c24a14bd9ee5415d01]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A trivial work's map with a draft pull request"
+      test: The same trivial work with a draft and its CI. This revision asserted a draft's CI was still the build and turned Checks once marked ready; the draft word decides no stage now, so the survivor asserts Checks while CI runs, and a red check sending the work back to its implementor's Build.
+  - id: revise-1380c0b24614461d6756
+    revisionId: revision-1380c0b24614461d6756
+    action: renamed
+    status: landed
+    promise: A full work's stages fit a phone
+    defectSurface: [conductor, mobile]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-45fe7f5ce242f430cb95]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A full work's stage map fits a phone"
+      test: Same phone journey and the same whole-text assertion, now about the stage map that replaced the strip; only the title and the work's name changed.
+  - id: revise-25ddbb16216b445b4fe8
+    revisionId: revision-25ddbb16216b445b4fe8
+    action: renamed
+    status: landed
+    promise: The stages name every stage and emphasise the one the work is in
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-550742e4101d9a4050e4]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The stage map names every stage and emphasises the one it is in"
+      test: Same journey and the same assertions, now about the stage map that replaced the strip; only the title and the step wording changed.
+  - id: revise-bb5a2fe533ed3b79a974
+    revisionId: revision-bb5a2fe533ed3b79a974
+    action: revised
+    status: landed
+    promise: A work whose setup names a harness is refused on a host whose agents are too old to ask, before any setup form exists
+    defectSurface: [agents, conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-64f64206abf9265fa351]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents-too-old.feature
+      symbol: "Scenario: A work whose setup names a harness is refused on agents too old to ask"
+      test: Same journey and the same assertions; the open now names a repository the harness made, through a step instead of a raw prompt, because the fixture conductor no longer makes a repository of its own.
+  - id: revise-5f14c3e2753aabf066a3
+    revisionId: revision-5f14c3e2753aabf066a3
+    action: revised
+    status: landed
+    promise: The stage follows each hand-off round review and build, and the map counts the loops and the trail shows every visit
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b49bbf5c6c25bf8f8550]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A draft's work goes round review twice and into the checks, and the map counts the loops"
+      test: Same journey and every assertion it had, plus one wait; the hand-off back to the planner now comes after the timeline shows both agents stopped, as a real Conductor hands over only on that news.
+  - id: revise-wake-reply-shown
+    revisionId: revision-79d8551012867bfe7e3c
+    action: revised
+    status: landed
+    promise: A reply to a wake is one folded line until you open it, the newest reply stays open, and a heading counts the updates since your last message
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7298a13ccc532a2d493c]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: A reply to a wake stays on screen once something newer is said"
+      test: The same journey — answer a work's question on its card, read the wake's reply, send a message, see that reply still — with the promise reversed on purpose, because the folded line is gone. The scenario now asserts the reply is drawn whole and stays on screen after something newer is said; the step that opened the folded line went with the fold.
+  - id: revise-xyne-badge-tag-removed
+    revisionId: revision-83afd996fa4c09f6d23a
+    action: revised
+    status: landed
+    promise: A mocked Xyne session lights the tile chrome with the waiting badge
+    defectSurface: [xyne, agent-status]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5ff5cea3e93fef1e1167]
+    sameCodePathEvidence:
+      file: packages/tests/features/xyne.feature
+      symbol: "Scenario: Tile chrome lights up with the Xyne badge"
+      test: Same scenario, same steps; the @flaky-2440 retry tag it briefly carried is gone because the flake it named (juspay/kolu#2440) was fixed in the mock's launch line, so the scenario is back to its untagged revision and runs at the lane's zero retry budget.
+  - id: revise-be8884ea3daf7fd98484
+    revisionId: revision-be8884ea3daf7fd98484
+    action: revised
+    status: landed
+    promise: A Claude Code permission prompt over a tool_use transcript shows as awaiting you
+    defectSurface: [agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2eccb1964cc4a0b47df8]
+    sameCodePathEvidence:
+      file: packages/tests/features/claude-code.feature
+      symbol: "Scenario: A permission prompt Claude Code reports lifts tool_use to awaiting, and its next report brings it back"
+      test: Same promise from the same tool_use start, now through the agent's own status report instead of the screen it painted, because kolu no longer reads the screen. It also checks that kolu answers the agent's status check and that a working report brings tool_use back.
+  - id: revise-f695870c4c87b68231e1
+    revisionId: revision-f695870c4c87b68231e1
+    action: revised
+    status: landed
+    promise: A Claude Code AskUserQuestion over a thinking transcript shows as awaiting you
+    defectSurface: [agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-8ca189534c7dd1f1f804]
+    sameCodePathEvidence:
+      file: packages/tests/features/claude-code.feature
+      symbol: "Scenario: A question Claude Code reports lifts thinking to awaiting, and its next report brings it back"
+      test: Same promise from the same thinking start, now through the agent's own status report instead of the screen it painted, because kolu no longer reads the screen. It also checks that kolu answers the agent's status check and that a working report brings thinking back.
+  - id: revise-5e7006f9f35e12521388
+    revisionId: revision-5e7006f9f35e12521388
+    action: revised
+    status: landed
+    promise: An omp tool approval over a tool_use transcript shows as awaiting you, and clears back to tool_use with no file change
+    defectSurface: [agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-13d04eb1dc240b7e6955]
+    sameCodePathEvidence:
+      file: packages/tests/features/omp.feature
+      symbol: "Scenario: An approval omp reports lifts tool use to awaiting, and its next report brings it back"
+      test: Same journey and the same assertions, including the return to tool_use without a nudge; the dialog now arrives as omp's own status report and leaves with its working report, because kolu no longer reads the screen.
+  - id: revise-f8c52c9c2f4b45fd5496
+    revisionId: revision-f8c52c9c2f4b45fd5496
+    action: revised
+    status: landed
+    promise: An agent asking you before kolu restarts is still asking after it comes back, and rings nothing
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-969f9b5e612bf928c592]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: An agent asking you before kolu restarts is still asking after it comes back, and rings nothing"
+      test: Same journey and every assertion; the permission prompt now arrives as Claude Code's own status report, which the terminal daemon keeps across the restart, instead of a dialog painted on screen.
+  - id: revise-f6065d0745e47ba33814
+    revisionId: revision-f6065d0745e47ba33814
+    action: revised
+    status: landed
+    promise: The message sent past the limit carries the rules, and only that one
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-beb6d4dac00adad577ab]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: The message sent past the limit carries the rules, and only that one"
+      test: Every step of this revision is still asserted on the same journey. The survivor expects the carried blocks to name the Away block between the rules and the memory, because whether the human is away now rides with the rules, and still expects the next message to carry nothing.
+  - id: revise-598dd5477d638de8da86
+    revisionId: revision-598dd5477d638de8da86
+    action: revised
+    status: landed
+    promise: A question the Conductor can decide is recorded, and nobody is asked
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d21159c69093ac6ab732]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: A question the Conductor can decide is recorded, and nobody is asked"
+      test: Every step of this revision is still asserted on the same journey. The survivor checks for no form by the decided question's own words, after the decision is on the card, because the work's setup form answered earlier is still a question row in the same chat.
+  - id: revise-b0ec800e4443f2025a6e
+    revisionId: revision-b0ec800e4443f2025a6e
+    action: revised
+    status: landed
+    promise: Turning Away off writes one summary of what happened
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a940f1e5a9be6b049c8f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: Turning Away off writes one summary of what happened"
+      test: Every step of this revision is still asserted on the same journey. The survivor expects the held question in the summary by the words it was asked in, which is how every wait on the human is named, rather than by its short header.
+  - id: revise-host-strip-desktop-viewport
+    revisionId: revision-5b7fd1f78f7068f9e678
+    action: revised
+    status: landed
+    promise: Two pool hosts both seat as chips at desktop width
+    defectSurface: [hosts, layout]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-50ff9ac63318e70c7e76]
+    sameCodePathEvidence:
+      file: packages/tests/features/host-strip.feature
+      symbol: "Scenario: Two pool hosts both seat as chips at desktop width"
+      test: Same scenario, same assertions on the same journey. One arrange step is added ahead of them — the viewport is resized to 1920x1080 — so the desktop width the chip row is measured against is set by the scenario rather than inherited from the harness default the prose named.
+  - id: revise-shipped-build-terminal-input
+    revisionId: revision-d70f9e19be63c143c304
+    action: revised
+    status: landed
+    promise: Terminal accepts input
+    defectSurface: [terminal-lifecycle, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d8db7712144dc9599af5]
+    sameCodePathEvidence:
+      file: packages/tests/features/terminal.feature
+      symbol: "Scenario: Terminal accepts input"
+      test: Same scenario, same steps, same assertions. It gains the `@shipped-build` tag, which also runs it in `ci::e2e-prod` on the production build, as the set's proof that the shipped build boots, connects and opens a terminal that takes input.
+  - id: revise-shipped-build-deploy-reload
+    revisionId: revision-0ca41432f06a1827cdd0
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after a deploy
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2cfb2b553cd818f85de7]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after a deploy"
+      test: Same scenario, same steps, same assertions. It gains the `@shipped-build` tag, which also runs it in `ci::e2e-prod` on the production build, as the set's proof that the shipped build survives an upgrade (a deploy under the open page, then Reload onto the new build).
+  - id: revise-fit-width-wide-terminal-window
+    revisionId: revision-1c797b2a482de64364fa
+    action: revised
+    status: landed
+    promise: Fit width fits a wide terminal, and the choice survives a view switch
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-0b08d577e3df89bd524a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-live-terminals.feature
+      symbol: "Scenario: Fit width fits a wide terminal, and the choice survives a view switch"
+      test: Same scenario, same steps, same assertions. Its window is 1280 wide instead of 1440, so the pane (about 570px) is narrower than 80 base-font columns on every renderer; at 1440 the 730px pane fit 80 columns on macOS's fractional cell, and the terminal it calls wide was not.
+  - id: revise-hyperlink-click-dock-rail
+    revisionId: revision-f9f2241c15721c3667ed
+    action: revised
+    status: landed
+    promise: A hyperlink opens its hidden address with one click
+    defectSurface: [printed-url, osc8-hyperlinks]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-232423494dbab3947447]
+    sameCodePathEvidence:
+      file: packages/tests/features/printed-url.feature
+      symbol: "Scenario: A hyperlink opens its hidden address with one click"
+      test: Same hover, click, page and dialog assertions. It first collapses the dock to its rail, because at 1280x720 the full dock overlays the tile's left edge where the link is printed; the click helper now refuses a point the terminal is not on top of, so that overlay can no longer pass for a missed link.
+  - id: revise-221403596e79a9ce0f99
+    revisionId: revision-221403596e79a9ce0f99
+    action: revised
+    status: landed
+    promise: Turning Away off writes one summary of what happened
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a940f1e5a9be6b049c8f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: Turning Away off writes one summary of what happened"
+      test: Same scenario, same steps and assertions. It gains one line asserting the summary points at “Decided for you” on the works board, where the decisions it lists are read back.
+  - id: revise-39ffb2c708cecbc79d5e
+    revisionId: revision-39ffb2c708cecbc79d5e
+    action: revised
+    status: landed
+    promise: Turning Away off writes one summary of what happened
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a940f1e5a9be6b049c8f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: Turning Away off writes one summary of what happened"
+      test: Same scenario, same steps and assertions; the stray capital on one `And` is back to lower case, so the summary still reads as one run of assertions.
+  - id: revise-e7636add552eee53f420
+    revisionId: revision-e7636add552eee53f420
+    action: revised
+    status: landed
+    promise: What the Conductor decided while you were away is listed for you to read back
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c7668b2349decf388cec]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
+      test: Same scenario, same steps and assertions. It gains the evidence captures for its other faces — the row opened, the picked card, the Conductor tab and the list with two rows — and the tip is put away inside the shot rather than by a step of its own.
+  - id: revise-e31ba9631b486ad3968a
+    revisionId: revision-e31ba9631b486ad3968a
+    action: revised
+    status: landed
+    promise: What the Conductor decided while you were away is listed for you to read back
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c7668b2349decf388cec]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
+      test: Same scenario, same steps and assertions. It gains one wide evidence capture of the desk; the row is still opened, marked read and read back, and nothing is asserted differently.
+  - id: revise-f7bcfbb4abeaa7e8ca1d
+    revisionId: revision-f7bcfbb4abeaa7e8ca1d
+    action: revised
+    status: landed
+    promise: A question that needs a person is held, and still counts on the tab
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-93b407277f33492059ed]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: A question that needs a person is held, and still counts on the tab"
+      test: Same scenario, same steps and assertions. It gains one evidence capture of the question form on the shut card; the held question, the tab badge and the absence of page errors are asserted exactly as before.
+  - id: revise-1fd10c2ce11c91a981cc
+    revisionId: revision-1fd10c2ce11c91a981cc
+    action: revised
+    status: landed
+    promise: A LIVE kaval recycle keeps padi alive and restores a visible split without re-parenting errors
+    defectSurface: [kaval-daemon, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-57218b71d5c5ac23d4e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/kaval-daemon.feature
+      symbol: "Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible"
+      test: Same recycle, pid and split assertions. kolu now restores the session by itself after Restart kaval, so the scenario no longer presses the restore card; it asserts the workspace comes back and that the card is not shown.
+  - id: revise-079248209688941eacd4
+    revisionId: revision-079248209688941eacd4
+    action: revised
+    status: landed
+    promise: A daemon restart mid-sleep converges with no orphan tile
+    defectSurface: [sleeping-terminals, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b276d4c97ae345d98075]
+    sameCodePathEvidence:
+      file: packages/tests/features/sleeping-terminals.feature
+      symbol: "Scenario: A daemon restart mid-sleep converges with no orphan tile"
+      test: Same sleep, restart and single-tile assertions. The sleeping tile now comes back by itself, so the scenario no longer presses the restore card; it asserts the tile is sleeping and that the card is not shown.
+  - id: revise-176c7036e672f64b5139
+    revisionId: revision-176c7036e672f64b5139
+    action: revised
+    status: landed
+    promise: A slept agent terminal survives a daemon restart and still wakes to resume
+    defectSurface: [sleeping-terminals, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5355a9fc1ca98c31a3a8]
+    sameCodePathEvidence:
+      file: packages/tests/features/sleeping-terminals.feature
+      symbol: "Scenario: A slept agent terminal survives a daemon restart and still wakes-to-resume"
+      test: Same restart, dormant-tile and wake-to-resume assertions. The sleeping tile now comes back by itself, so the scenario no longer presses the restore card; it asserts the tile is sleeping and that the card is not shown.
+  - id: revise-3541de74bef5fdc38627
+    revisionId: revision-3541de74bef5fdc38627
+    action: revised
+    status: landed
+    promise: Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and brings the session back
+    defectSurface: [kaval-daemon, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-dce6149063dd24b8a870]
+    sameCodePathEvidence:
+      file: packages/tests/features/kaval-daemon.feature
+      symbol: "Scenario: Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and brings the session back"
+      test: Same kill, recycle and pid assertions. The session now comes back by itself after the restart, so the scenario is renamed from "preserves the session", no longer presses the restore card, and asserts the workspace returns with the card not shown.
+  - id: revise-5e1e93e9f714250158f9
+    revisionId: revision-5e1e93e9f714250158f9
+    action: revised
+    status: landed
+    promise: Restart kaval brings the session back by itself after an earlier Restore
+    defectSurface: [session-restore, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9447486f589d50da854c]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario: Restart kaval brings the session back by itself after an earlier Restore"
+      test: Same earlier Restore and Restart kaval steps. Restart kaval now restores the session by itself, so the scenario is renamed from "still offers the restore card", no longer presses the card, and asserts both workspaces return with the card not shown.
+  - id: revise-088d4f405a67a1516a66
+    revisionId: revision-088d4f405a67a1516a66
+    action: revised
+    status: landed
+    promise: A split terminal's agent resumes on session restore
+    defectSurface: [session-restore, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
+      test: Same kill, Restart kaval, split and resume-invocation assertions for both examples. Restart kaval now restores the session by itself, so the scenario no longer presses the restore card; it asserts the workspace returns with the card not shown.
+  - id: revise-7c9d7e349d93395eb3c2
+    revisionId: revision-7c9d7e349d93395eb3c2
+    action: revised
+    status: landed
+    promise: A kaval restart keeps the work's terminal a member
+    defectSurface: [conductor, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-204bef4ee21b9d6fc18d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A kaval restart keeps the work's terminal a member"
+      test: Same steps and assertions. It now leaves the conductor for the host tab before opening the kaval rail dialog, whose host chip is not on screen while the conductor pane is open.
+  - id: revise-b999a65e55b882b432f2
+    revisionId: revision-b999a65e55b882b432f2
+    action: revised
+    status: landed
+    promise: A work's row keeps every part inside it at four widths
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-08772805b0b6ac7ce325]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's card keeps every part inside it at four widths"
+      test: The same four widths, now reading the board card's parts on the face and the opened work's terminal rows and stage map.
+  - id: revise-17a28d45fd711f055a14
+    revisionId: revision-17a28d45fd711f055a14
+    action: renamed
+    status: landed
+    promise: A work's row keeps its title readable beside the sidebar, at its default and at its widest
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-29a388545bcf7905a86a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
+      test: The same two sidebar widths, now measuring the board card that replaced the row.
+  - id: revise-5d0e27caf1056866ff3a
+    revisionId: revision-5d0e27caf1056866ff3a
+    action: revised
+    status: landed
+    promise: Picking a work shows it alone, with the others in a rail and the chat about it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a28821f059045679ca0b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
+      test: The same pick, now asserting the rail's entry shows its title unclipped rather than counting lines.
+  - id: rename-6f7298f5445e97e92da4
+    revisionId: revision-6f7298f5445e97e92da4
+    action: renamed
+    status: landed
+    promise: A work lists its terminals without being opened, and Look works from there
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e8a78ec0f1b6d29458af]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's terminals are icons on its card, and Look works from there"
+      test: The same shut work and the same Look window, now opened by pressing the terminal's icon on the card.
+  - id: revise-85f8750649f9d5c1af36
+    revisionId: revision-85f8750649f9d5c1af36
+    action: revised
+    status: landed
+    promise: A work in review sits in the Review column, and the sidebar says so
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7e5f3852aa5c5e28635e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work in review sits in the Review column, and the sidebar says so"
+      test: The same scenario, now starting the planner's agent so the line reads In review rather than Nobody working.
+  - id: revise-5120deb6521e999521dc
+    revisionId: revision-5120deb6521e999521dc
+    action: revised
+    status: landed
+    promise: A work's card keeps its title readable beside the sidebar, at its default and at its widest
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-29a388545bcf7905a86a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
+      test: The same scenario, now also measuring the card at the sidebar's narrowest width.
+  - id: revise-776e41ddf93a537ab693
+    revisionId: revision-776e41ddf93a537ab693
+    action: revised
+    status: landed
+    promise: Settings shows the Agents switch on before anyone chooses
+    defectSurface: [agents, settings]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2997637add292033e49e]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Settings shows the Agents switch on before anyone chooses"
+      test: The same popover, switch and chips assertions with the suite's throwaway HOME put back to never chosen, which now folds to the agents ON. The switch reads on (was off) and the Off hint assertion is replaced by the empty profile list and padi's on-with-no-profiles cell.
+  - id: revise-1baeed3f7108c5ba146d
+    revisionId: revision-1baeed3f7108c5ba146d
+    action: revised
+    status: landed
+    promise: The first run starts with an empty list and Juspay one click away, and Enter takes the default
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter takes the default"
+      test: Same first-run row, empty list, Juspay one-click row, focus and Enter steps. The scenario starts from never chosen (the shipped default, now the agents ON) and its button records the choice instead of switching them on; a fresh terminal, Settings and the fleet line are asserted unchanged.
+  - id: revise-3d559259c4f3850c5a8a
+    revisionId: revision-3d559259c4f3850c5a8a
+    action: revised
+    status: landed
+    promise: Juspay added in the first-run step is written only by its button
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e73925a4b5457202fbd4]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Juspay added in the first-run step is written only by its button"
+      test: Same add-Juspay-in-the-step and Enter steps. The step starts from never chosen (agents already on, no profile), so the held-list assertion reads padi's on-with-no-profiles instead of off; the written stack, the toast and the Settings rows are unchanged.
+  - id: revise-5ca6890d4cffbe2a57b6
+    revisionId: revision-5ca6890d4cffbe2a57b6
+    action: revised
+    status: landed
+    promise: Not now leaves the default on, and the next load asks again
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-526cfc9f9aba5283948d]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Not now leaves the default on, and the next load asks again"
+      test: Same Not now, Settings and reload steps. The scenario starts from never chosen, so after Not now the Settings switch reads on (was off) with an empty list; the row still returns on the next load.
+  - id: revise-75dbe03b8770ed282e85
+    revisionId: revision-75dbe03b8770ed282e85
+    action: revised
+    status: landed
+    promise: The shipped default gives ignoring the step a terminal with agents, and the Tutorial still asks
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: The shipped default gives ignoring the step a terminal with agents, and the Tutorial still asks"
+      test: Same create-a-terminal-from-the-unanswered-step and Tutorial steps. The scenario starts from never chosen, so the terminal now shows the agents chip and the fixture claude (were absent) and the switch reads on; the Tutorial's offer, the step's button and the done line are unchanged.
+  - id: revise-052dca44329be216c2c5
+    revisionId: revision-052dca44329be216c2c5
+    action: revised
+    status: landed
+    promise: Once chosen, the first-run step never shows again and Settings shows the choice
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
+      test: Same finish-the-step, watch for it, reload and Settings steps. Only the step's name moved from switching the agents on to finishing the first-run step, whose button now records the choice while the agents are already on.
+  - id: revise-a12fab70ccde6062be95
+    revisionId: revision-a12fab70ccde6062be95
+    action: revised
+    status: landed
+    promise: Picking a work shows it alone, with the others in a rail and the chat about it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a28821f059045679ca0b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
+      test: The same pick. Its rail step now asks for the title unclipped — the content against the box the entry gives it — instead of counting at most two lines, which a title cut after one line also passed.
+  - id: revise-de600643d5af9ec55a33
+    revisionId: revision-de600643d5af9ec55a33
+    action: revised
+    status: landed
+    promise: A work whose agents have all stopped says Nobody working
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-83d2bce4e76eef8c7909]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work whose agents have all stopped says Nobody working"
+      test: "The same stop and the same words. The scenario now also reads the card's clock: it says it counts from the last stop and shows a duration in seconds, not a stale reading."
+  - id: revise-4e76738889209dfa9729
+    revisionId: revision-4e76738889209dfa9729
+    action: revised
+    status: landed
+    promise: The board shows the works in every stage beside the agents at work
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-15fe162f2d3479ec908d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The board shows the works in every stage beside the agents at work"
+      test: "The same board and the same assertions. The scenario adds one work waiting on you above it and takes its stills at a desk wide enough for the four columns, then opens the failing work on a viewport tall enough for its whole card."
+  - id: revise-f0a4a3df0a2531fa4f54
+    revisionId: revision-f0a4a3df0a2531fa4f54
+    action: revised
+    status: landed
+    replacements: []
+    promise: The board shows the works in every stage beside the agents at work
+    defectSurface: [conductor]
+    destinationLayer: L5
+    survivorRevisionIds: [revision-15fe162f2d3479ec908d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The board shows the works in every stage beside the agents at work"
+      test: "The same board, assertions and stills. The phone still is taken of the works themselves (the board's own box), above the Work and Chat tabs, on a taller phone so the whole list fits."
+  - id: revise-38a24b961c3ae1a11c4f
+    revisionId: revision-38a24b961c3ae1a11c4f
+    action: revised
+    status: landed
+    promise: What the Conductor decided while you were away is listed for you to read back
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c7668b2349decf388cec]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
+      test: "The same read-back journey with a stricter empty state: once the last decision is read, the works board's Decided-for-you section is gone instead of saying Nothing to read over a fold of read rows, and a new decision brings the section back with only the unread row in it. The still taken after the mark is of the board, since the section it used to show no longer exists; the still after the second decision keeps the section as it now stands."
+  - id: revise-3b0f088bba3692169bf9
+    revisionId: revision-3b0f088bba3692169bf9
+    action: revised
+    status: landed
+    promise: A message sent mid-reply waits below the whole reply, and Stop ends the turn
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-241a849917b1405e63d8]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-turns.feature
+      symbol: "Scenario: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn"
+      test: "The same journey up to Stop. From adapter 0.86.0 (upstream PR 1228) a cancel also ends the message waiting at the agent (measured: at 0.81.2 it still ran after the cancel; at 0.117.1, by stopAndClear.live.test.ts, it does not), and the fixture agent now does the same, so the old last step (the waiting message answered after Stop) asserted the older adapter. The revision asserts that the waiting message is never answered and that the next one gets its own reply under it."
+  - id: revise-e68b7088668f6f28761e
+    revisionId: revision-e68b7088668f6f28761e
+    action: revised
+    status: landed
+    promise: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-241a849917b1405e63d8]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-turns.feature
+      symbol: "Scenario: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn"
+      test: "The same journey, every step kept. One step is added right after Stop: the message that waited is marked cancelled, since a cancel that ends a message before the agent took it up now says so on its row."
+  - id: revise-d85ddd057cb13def6b8e
+    revisionId: revision-d85ddd057cb13def6b8e
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: "The same elicitation round trip, answered the same way, with the same badge and record assertions. One step is added: a question whose options carry no preview draws no preview box."
+  - id: revise-08675e56184820c461d6
+    revisionId: revision-08675e56184820c461d6
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act with the same keys: open the palette, type t, e, r, m, Escape. The one typing step became four, one per key, so the recompute tally records each key on its own line."
+  - id: revise-d6d27c3d7d1191fd7b3d
+    revisionId: revision-d6d27c3d7d1191fd7b3d
+    action: revised
+    status: landed
+    promise: An option's preview is shown under the question, and its Other box is part of it
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-998ab3aba7859250b07a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An option's preview is shown under the question, and its Other box is part of it"
+      test: "The same single-select form, the same walk through which preview is shown, the same Other box and record assertions. Three steps are added while the form waits: it says the question's own sentence, the option that came with a description shows it, and an option that came with none shows none."
+  - id: revise-dadfb02b66f1d37def38
+    revisionId: revision-dadfb02b66f1d37def38
+    action: revised
+    status: landed
+    promise: A question about a work chimes wherever you are
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: A question about a work chimes wherever you are"
+      test: "The same three questions and the same three sound counts. Three steps are added after the last count: back in the Conductor, the card of the work that was asked about draws under each option of its question the description it was asked with."
+  - id: revise-33c64733f9510d65e213
+    revisionId: revision-33c64733f9510d65e213
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: "The same journey from the request to the merge, every step kept. Three steps are added while the setup question waits: the card's copy of it draws under `merge` and under `hand-over` the line that says what picking it does, and the form is captured for evidence."
+  - id: revise-edc815cc07f5beb25e1a
+    revisionId: revision-edc815cc07f5beb25e1a
+    action: revised
+    status: landed
+    promise: A shut palette keeps its list's size and scroll position
+    defectSurface: [command-palette, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c296f229395da262d769]
+    sameCodePathEvidence:
+      file: packages/tests/features/command-palette.feature
+      symbol: "Scenario: A shut palette keeps its list's size and scroll position"
+      test: "The same watcher and the same while-shut step, unchanged. The list is now shut at its far end (Shift+Tab to the last row) instead of after its first few pixels of scroll, so that reopening has to move it; the last step then asserts that the list is no longer where it was shut and that the watcher heard where it went, where it used to pass on a position heard before the shut."
+  - id: revise-3cdcfa5cd14506697bf8
+    revisionId: revision-3cdcfa5cd14506697bf8
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act, every step kept: open the palette, type t, e, r, m one key a step, Escape. Four steps are added after it: the palette is opened a second time in the same page and shut again, so the tally records an open that is not the page's first."
+  - id: revise-d4daa7a0ea50e6841927
+    revisionId: revision-d4daa7a0ea50e6841927
+    action: revised
+    status: landed
+    promise: Fetching the missing base branch clears the Branch view's error
+    defectSurface: [code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-19ac1505b94bd3c791f7]
+    sameCodePathEvidence:
+      file: packages/tests/features/code-tab.feature
+      symbol: "Scenario: Fetching the missing base branch clears the Branch view's error"
+      test: "The same journey and the same ending: the Branch view shows the missing-base error, `git fetch origin` runs in the terminal, and the changed file is listed with no error and no click. The two-second pause and its re-check are gone. The arrangement that was one typed line is now one write a step, each seen on screen before the next: the file is listed in the Local view, the commit takes it off that list, and the remote added brings the error up in the Branch view."

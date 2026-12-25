@@ -77,6 +77,7 @@ import {
   getLocalSocketPath,
   publishDaemonStatus,
   setAutoRecovered,
+  setKavalSlow,
   setLinkRestored,
   setPadiServeSocketPath,
 } from "../ptyHost/daemonStatus.ts";
@@ -86,6 +87,8 @@ import {
 } from "../ptyHost/index.ts";
 import { publisher } from "../publisher.ts";
 import { buildPadiSurfaceDeps } from "../servePadi.ts";
+import { startPadiDiagnostics } from "../diagnostics/index.ts";
+import { installChildMeter } from "kolu-io";
 import {
   captureFinalSession,
   initAutosaveGate,
@@ -97,10 +100,12 @@ import {
 } from "../session/confStores.ts";
 import { importLegacyConfigOnce } from "../session/importLegacy.ts";
 import {
+  orphanedParkedIds,
   saveActiveTerminalId,
   saveSession,
   setSavedSessionFromSnapshot,
 } from "../session/session.ts";
+import { restoreAfterOwnRestart } from "../session/sessionRestore.ts";
 import {
   NewerPadiStateProjectVersionError,
   openPadiStateStores,
@@ -116,6 +121,7 @@ import {
 import { resolveTerminalEndpoint } from "../terminalEndpoint/resolve.ts";
 import { snapshotSession } from "../terminals.ts";
 import { publishAgentDistroAtBoot } from "../agentDistro/agentDistro.ts";
+import { markRosterEstablished } from "../attention/fleetGate.ts";
 import { currentPadiBuildIdentity } from "./buildId.ts";
 import { buildControlCoreDeps } from "./controlCore.ts";
 
@@ -323,6 +329,10 @@ function configureDaemonIdentity(
   initAutosaveGate({
     snapshot: snapshotSession,
     isRestorePending: hasParkedTerminals,
+    // The contradiction the `suppressed-parked` answer assumes away: a parked
+    // entry the saved session does not name can never be consumed, so it would
+    // pin the autosave forever. The gate logs those ids as an ERROR.
+    orphanedParkedIds,
     persist: saveSession,
     // The shutdown edge writes through the EMPTY-PRESERVE receptacle — the same
     // one the control-core drain uses — so a stop observed mid-teardown cannot
@@ -368,6 +378,9 @@ function serveDaemonSurfaces(params: {
 } {
   const { stateRoot, onDrain, log, lifetime, boot } = params;
   const localEndpoint = resolveTerminalEndpoint(LOCAL_LOCATION);
+  // Always on: the stall monitor and the call table run for the daemon's
+  // life, and `close` below stops them with the surfaces they serve.
+  const diagnostics = startPadiDiagnostics(padiLog);
   const runtime = implementSurfacesOnPublisher(
     padiDaemonSurfaces,
     {
@@ -403,6 +416,7 @@ function serveDaemonSurfaces(params: {
         // The `hostInventory` derived poll cell resolves its held-kaval fallback
         // address from this state-root.
         stateRoot,
+        diagnostics,
       }),
       control: buildControlCoreDeps({
         stateRoot,
@@ -467,6 +481,7 @@ function serveDaemonSurfaces(params: {
     close: async () => {
       await odu.close();
       await runtime.close();
+      diagnostics.dispose();
     },
     faultSignal,
   };
@@ -508,7 +523,22 @@ function bootLocalEndpoint(params: {
   stateRoot: string;
   log: Logger;
 }): Effect.Effect<{ booted: true }> {
-  return Effect.as(
+  // THE ROSTER BECOMES EVIDENCE when this resolves — the endpoint is up and the
+  // saved session has been reconciled (adopted, healed, or parked), so what the
+  // registry lists is what this host HAS, empty or not. Said on the wire
+  // (`padiSurface`'s `roster` cell): until this moment padi serves an
+  // information-free registry, and a reader that took it as a census recorded
+  // every member terminal of every work as `gone` on each redeploy (#2376).
+  // Here, not in `onBootSettled` — that fires on the endpoint's FIRST STATUS,
+  // which precedes the adopt/park this effect's completion proves.
+  // A boot whose converge REPLACED a running kaval (a skew it could not adopt,
+  // or the fail-closed recycle) ended every program in it, and kolu is why: it
+  // restores the saved session by itself. One that found none running parks it
+  // for the restore card, as a person's restart of the machine deserves. The
+  // notice for the first is stamped once the boot completes — a stamp lands
+  // only on a `connected` status, and completion is where that is known.
+  let restoredAtStart = false;
+  return Effect.map(
     ensureLocalEndpoint({
       home: params.kavalHome,
       // The W2.2 upgrade bridge: adopt a surviving pre-W2.2 port-keyed kaval (if the
@@ -521,7 +551,25 @@ function bootLocalEndpoint(params: {
       // NOT run the boot's session reconcile — that verb is written for an empty
       // registry, and over a live one it rewinds chrome to the last autosave.
       onHealed: rewireSurvivingSession,
-      onNotAdopted: parkSavedSession,
+      // A heal that could not adopt PARKS — even when its converge replaced
+      // the kaval — and never reaches `restoredAtStart`, which is this boot's
+      // own fact (`healConvergeHooks` says why).
+      onHealNotAdopted: parkSavedSession,
+      onNotAdopted: (why) => {
+        switch (why) {
+          case "kolu-replaced-it":
+            restoreAfterOwnRestart();
+            restoredAtStart = true;
+            return;
+          case "none-was-running":
+            parkSavedSession();
+            return;
+          default: {
+            const unknownWhy: never = why;
+            throw new Error(`unhandled not-adopted why: ${String(unknownWhy)}`);
+          }
+        }
+      },
       // #2182/#2184. That padi repaired a link the user never touched is kolu's
       // soul, not something `onStatus` can know — but WHICH repair it was decides
       // which fact the client may state. An ADOPTED heal re-made the link to a
@@ -540,7 +588,10 @@ function bootLocalEndpoint(params: {
       onRecovered: (verdict) =>
         verdict === "adopted"
           ? setLinkRestored(encodeHostLocation(LOCAL_LOCATION))
-          : setAutoRecovered(encodeHostLocation(LOCAL_LOCATION)),
+          : setAutoRecovered(
+              encodeHostLocation(LOCAL_LOCATION),
+              "lost-on-reconnect",
+            ),
       onBootSettled: (signal) => {
         startInventoryReconciler(signal);
         // #2101 N1. Convergence was an event — a boot-time adopt-or-spawn — and
@@ -549,16 +600,28 @@ function bootLocalEndpoint(params: {
         // starts at the same edge the inventory reconciler does (boot settled: the
         // endpoint has reported its first status, so a probe is about a daemon
         // that has had its chance) and rides the same process-lifetime signal.
+        const localHost = encodeHostLocation(LOCAL_LOCATION);
         const stopSupervision = startKavalSupervision({
           stateRoot: params.stateRoot,
-          log: params.log,
-          onRecovered: () =>
-            setAutoRecovered(encodeHostLocation(LOCAL_LOCATION)),
+          log: padiLog,
+          // The reason travels with the stamp: the client's notice words itself
+          // from it, and "stopped answering" and "had stopped" are different
+          // things to a reader.
+          onRecovered: (why) => setAutoRecovered(localHost, why),
+          onSlow: (since) => setKavalSlow(localHost, since),
         });
         signal.addEventListener("abort", stopSupervision, { once: true });
       },
     }),
-    { booted: true } as const,
+    () => {
+      markRosterEstablished();
+      if (restoredAtStart)
+        setAutoRecovered(
+          encodeHostLocation(LOCAL_LOCATION),
+          "replaced-at-start",
+        );
+      return { booted: true } as const;
+    },
   );
 }
 
@@ -669,12 +732,17 @@ function padiDaemonProgram(
     ),
   );
 
-  // Resolve the lifetime ONCE: `forever` in production; `boundToPid` when a
-  // harness/smoke run set `KOLU_DAEMON_BIND_PID`. Seeded into the padiSurface
-  // `identity` cell (via `serveDaemonSurfaces` → `buildPadiSurfaceDeps`) AND handed
-  // to `daemonMain` below — the same value, reused so the readout and the actual
-  // policy can't drift.
-  const lifetime = daemonLifetimeFromEnv({ kind: "forever" });
+  // Resolve the lifetime ONCE: `forever` in production; `boundToPid` on the run's
+  // identity when a harness/smoke run set `KOLU_DAEMON_BIND_PID`. Resolving it
+  // PINS the tie in this process's env (`runTieFromEnv`), so the kaval padi spawns
+  // below inherits the run's exact identity, not a bare pid. Seeded into the
+  // padiSurface `identity` cell (via `serveDaemonSurfaces` → `buildPadiSurfaceDeps`)
+  // AND handed to `daemonMain` below — the same value, reused so the readout and
+  // the actual policy can't drift.
+  const lifetime = daemonLifetimeFromEnv(
+    { kind: "forever" },
+    readProcessIdentity,
+  );
 
   // ── The drain trigger ── control-core `drain` persists + exits; the caller observes
   // the socket close. Built HERE (not in a layer) so `onDrain` closes over
@@ -880,6 +948,10 @@ function padiDaemonProgram(
  *  here would mint a second authority for the same fact and split the two daemons
  *  that deliberately share one. `bin.ts` keeps its `parseArgs` front unchanged. */
 export function runPadiDaemon(opts: PadiDaemonOptions): Promise<DaemonExit> {
+  // Before anything can start a child: every child padi starts from here on —
+  // through child_process, simple-git or osfacts-client — is metered for
+  // `diagnostics.read`. Once per process; a second install throws.
+  installChildMeter();
   return Effect.runPromise(
     // The gate's refusal arms are honest EXITS, not faults — map them straight
     // back to the `DaemonExit` the spine expects.

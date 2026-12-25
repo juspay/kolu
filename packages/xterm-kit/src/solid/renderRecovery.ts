@@ -181,6 +181,9 @@ export function createRenderRecovery(
     if (isOnScreen()) forceRepaint();
   }
 
+  // `onCleanup`, not `onSettled`: built from the lifecycle's `onReady`, after the
+  // font await, so a dispose before the next settle must still drop the xterm
+  // render listener and the watchdog timer.
   onCleanup(() => {
     disarm();
     onRender.dispose();

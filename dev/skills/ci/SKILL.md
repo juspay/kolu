@@ -18,19 +18,27 @@ unpushed commit can't run.
 **Sync master before CI, every run, whoever is driving.** Fetch and merge
 `origin/<default>` unless it's already an ancestor
 (`git merge-base --is-ancestor`). The changelog is `merge=union` and never
-conflicts; a real conflict is yours to resolve now. Never merge while a
-gauntlet round is mid-commit — it races the index.
+conflicts; a real conflict is yours to resolve now.
 
 **Every run is `x86_64-linux` ONLY.** Pin it explicitly —
 `platforms=["x86_64-linux"]` — never trust a machine-local default: a platform
 you don't name **silently drops**, and an unpinned run picks up whatever
 `hosts.json` happens to list. A linux green IS the green this repo gates on;
-master's required-status set is linux-only.
+the odu half of master's required-status set is linux-only.
 
 **Never run `aarch64-darwin` unless the user asks for it in THIS
 conversation.** Not "to be safe", not because a change looks platform-shaped.
 Darwin's Nix closure is built by `.github/workflows/nix-cache.yml` on every
-push — that lane is GitHub's to drive, not yours.
+push — that lane is GitHub's to drive, not yours. The **linux** warm is no
+longer there: your run does it. `ci::nix` / `ci::website-nix` / `ci::odu-nix`
+leave `result*` out-links and odu pushes each closure to
+`https://cache.kolu.dev/kolu-r2`, so a red `ci::nix` can mean "the push
+failed". That push is a warm (it skips what cache.nixos.org signs); whether a
+host can fetch the agents from the cache alone is proved by `nix-cache.yml`'s
+`publish-closures`, never by the lane. **Only a daemon that serves `kolu-r2`
+pushes.** On one that does not, `_ci-setup` says `not pushing: …` and
+`run_read`'s `push.target` is `null` — so a green from your laptop is a green
+about the tests, never about the cache.
 
 **Kolu's Linux pool:** `just ci::pool-ensure` / `just ci::pool-status` keep the
 warm `kolu-ci-1..N` boxes healthy; odu leases them natively. Warm idle slots by
@@ -50,9 +58,17 @@ run). Capture the stage's stderr:
 
 **After a green settle, post e2e metrics to the PR.** Source of
 truth: the run ledger `.ci/<sha7>/runs/<seq>.json` for each `ci::e2e@<platform>`
-node's recipe-wall `durationMs` and host (never Cucumber's internal timer), and
+and `ci::e2e-prod@<platform>` node's recipe-wall `durationMs` and host
+(never Cucumber's internal timer; `ci::e2e` is the whole suite against the
+client built on Solid's dev runtime, failing on any Solid diagnostic or
+warning, and `ci::e2e-prod` is the short `@shipped-build` set against the
+production build, unsharded), and
 the LAST `^e2e: workers=` line in that node's own log (an unsharded lane's is
-`.ci/<sha7>/<platform>/ci::e2e.log`) for resolved parallelism. Maintain
+`.ci/<sha7>/<platform>/ci::e2e.log`) for resolved parallelism. The line is
+`e2e: workers=<n> (cores=<c> cap=<k> scenarios=<s>)`: `scenarios` is how many
+scenarios that invocation runs (per slice, an upper bound), and the worker
+count is never above it — which is why `ci::e2e-prod`, two scenarios, reports
+`workers=2` on any machine. Maintain
 **one** comment keyed by the
 `<!-- kolu-ci-e2e-metrics -->` marker (edit if present, create if absent) with
 the run identity `<sha7>#<seq>` and a table of
@@ -61,7 +77,8 @@ rather than comment if any ingredient is missing. Post only after the full run
 settles green, before reporting the gate.
 
 **`ci::e2e` is sharded, so the ledger carries shard nodes and the comment has
-rows for them.** `[metadata("odu:shard=4")]` lets odu borrow up to four free
+rows for them** (one logical row and its shard rows; `ci::e2e-prod` is one
+unsharded row). `[metadata("odu:shard=4")]` lets odu borrow up to four free
 pool slots on Linux; the slices are ledger nodes `ci::e2e[k-of-N]@<platform>`
 (their burst dependency copies are `ci::e2e[k-of-N]::ci::install` and
 `…::ci::nix`), and they fold into the ONE logical `ci::e2e@<platform>` node

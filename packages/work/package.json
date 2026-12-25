@@ -1,0 +1,28 @@
+{
+  "name": "kolu-work",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "//exports": "Two entries. `.` is the work record and its readings. `./testlib` is what another package's suite needs to walk works — the seeded generator — kept off the main door so no product's runtime imports a test helper.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testlib": "./src/seeded.testlib.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run"
+  },
+  "dependencies": {
+    "@kolu/agent-distro": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

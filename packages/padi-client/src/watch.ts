@@ -30,15 +30,23 @@ import {
 } from "@kolu/surface/wait";
 import { agentBucket } from "@kolu/terminal-vocab/agentProjection";
 import type { AgentInfo, TerminalId } from "@kolu/terminal-vocab/schema";
-import { Effect, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import type { PadiSurfaceClient } from "./dial.ts";
-import { isTerminalNotFound, isWatchSubscriptionNotFound } from "./errors.ts";
 import {
+  isTerminalNotActive,
+  isTerminalNotFound,
+  isWatchSubscriptionNotFound,
+  TerminalNotActive,
+} from "./errors.ts";
+import {
+  type PadiRoster,
   type PadiStateEvent,
   type PadiTerminal,
   type PadiWatchEvent,
   type PadiWatchStatesInput,
   padiSurface,
+  rosterHolds,
+  ScreenTextTailSchema,
 } from "./surface.ts";
 import { activeAgent } from "./terminalVocab.ts";
 
@@ -96,6 +104,29 @@ export function matchingActiveAgent(
 ): AgentInfo | null {
   const agent = activeAgent(v);
   return agent !== null && targets.has(agentBucket(agent.state)) ? agent : null;
+}
+
+/** The DORMANT arm a terminal's published record is in — `sleeping` | `parked`
+ *  — or `undefined` when it is live, or when padi has no record for the id at
+ *  all.
+ *
+ *  One first-frame read of the record the `terminals` collection already
+ *  publishes (`state`, the same field padi's own gate reads off its registry
+ *  entry). Absent is deliberately NOT this function's business: an id nothing
+ *  serves is the `gone` machinery's answer, and it already has one. */
+async function dormantStateOf(
+  client: PadiSurfaceClient,
+  id: TerminalId,
+  signal: AbortSignal,
+): Promise<"sleeping" | "parked" | undefined> {
+  for await (const record of iterateUntilAborted(
+    client.surface.terminals.get({ key: id }),
+    signal,
+  )) {
+    const state = record?.state;
+    return state === "sleeping" || state === "parked" ? state : undefined;
+  }
+  return undefined;
 }
 
 /** Handlers a live watch reacts to. `live` is whether the terminal is moving
@@ -282,7 +313,7 @@ export async function watchAgentStates(
 /** One frame of the `terminalAttach` feed, as an output wait reads it — the
  *  member's OWN discriminated union (`surface.ts` → `terminalAttach.outputSchema`,
  *  mirrored by `TerminalAttachFrame` in `endpoint.ts`), narrowed to the fields
- *  both waits read. The settle wait needs only that a frame ARRIVED, the match
+ *  both waits read. The settle wait needs only that OUTPUT arrived, the match
  *  wait needs a `delta`'s bytes, and neither has any use for
  *  `topLine`/`reflowEpoch` — so the spine hands the frame across at exactly that
  *  width, dropping the snapshot's backfill seed but NOT its identity.
@@ -292,13 +323,19 @@ export async function watchAgentStates(
  *  rename or a typo of that literal compiles clean and silently disables all
  *  scanning — a `match:` wait that can never fire, reported to its caller as a
  *  plain timeout. Spelled as a union, the compiler rejects any `kind` the wire
- *  does not carry, and the `!== "delta"` site narrows the remainder to
- *  `snapshot` instead of to `unknown-shaped`. `data` is non-optional on both
- *  arms because the wire puts it on both; there is no frame whose bytes are
- *  absent, so no reader has to invent an empty one. */
+ *  does not carry.
+ *
+ *  `resized` is here because the wire carries it, and it is the one arm with NO
+ *  bytes: it says the pty changed size at this point in the stream. Both waits
+ *  ignore it, and for the same reason — a resize is not OUTPUT. Treating it as
+ *  output would re-arm an idle window for a terminal nothing wrote to, so a
+ *  `settled:` wait on a quiet terminal would never land while somebody dragged
+ *  a divider over it. The repaint a resize provokes is ordinary output and arms
+ *  the window exactly as it always did. */
 type AttachFrame =
   | { readonly kind: "snapshot"; readonly data: string }
-  | { readonly kind: "delta"; readonly data: string };
+  | { readonly kind: "delta"; readonly data: string }
+  | { readonly kind: "resized" };
 
 /**
  * Subscribe terminal `id`'s output feed (and its exit event) for the duration of
@@ -440,23 +477,39 @@ async function watchAttachFeed(
       // an `Effect` now and takes no signal, and `runWait` — the non-Effect
       // scaffold this whole wait is driven by — has no fiber to compose it
       // into. Same contract, same message: a first frame or a loud failure.
-      let keys: readonly string[] | undefined;
+      let standing: PadiRoster | undefined;
       for await (const frame of iterateUntilAborted(
-        client.surface.terminals.keys(undefined),
+        client.surface.roster.get(undefined),
         ctx.signal,
       )) {
-        keys = frame;
+        standing = frame;
         break;
       }
-      if (keys === undefined) {
+      if (standing === undefined) {
         throw new Error(
-          "padi terminals keys yielded no snapshot frame — link or protocol failure.",
+          "padi roster yielded no snapshot frame — link or protocol failure.",
         );
       }
-      if (!keys.includes(opts.id as (typeof keys)[number])) {
+      // ABSENT FROM A LIST THAT MAY NOT BE A CENSUS — so the list is read off
+      // the one member that only carries one when there IS one. padi serves
+      // its surface from the moment it starts, before it has adopted the
+      // terminals it supervises (and again across a kaval recycle), so "not
+      // listed" means "nothing has been adopted yet" in exactly the windows a
+      // wait is most likely to meet one: the daemon it was talking to was just
+      // replaced. Its `roster` standing tells the two apart AND carries the
+      // ids, in the same frame — a standing read beside a separately-fetched
+      // key set can be delivered established-but-empty by any projection
+      // between here and the daemon (#2376). While it is SETTLING this falls
+      // through to `closed`, which is the outcome whose whole meaning is
+      // "retry — conclude nothing about the agent".
+      const held = rosterHolds(standing, opts.id);
+      if (held === false) {
         fire("onTerminalGone", opts.onTerminalGone);
         ctx.settle({ kind: "gone", elapsedMs: ctx.elapsedMs() });
         return;
+      }
+      if (held === null) {
+        feedError ??= `the host has not finished adopting its terminals, so its list cannot say whether ${opts.id} is gone — ${opts.retryAdvice}.`;
       }
     } catch (err) {
       // A DEAD transport is not a healthy feed-end — it poisons the shared
@@ -755,7 +808,7 @@ export type ConditionHeld =
   | { readonly fired: "agent"; readonly agent: AgentInfo };
 
 /** What a met carries: the condition's own evidence, how long the wait took —
- *  and, when `captureScreen` was asked for, the terminal's rendered `screen`.
+ *  and, when `screenTail` was asked for, the last lines of the terminal's `screen`.
  *
  *  DERIVED from {@link ConditionHeld} rather than re-declared: the three arms
  *  were spelled twice and had already drifted (one copy `readonly`, the other
@@ -856,7 +909,7 @@ interface FormContext {
   /** Did the caller ask for the met to carry a screen? A form needs this only
    *  to know that a DEAD terminal cannot satisfy such a wait (see the `match`
    *  form's `onTerminalGone`). */
-  readonly captureScreen: boolean;
+  readonly capturesScreen: boolean;
   /** Write the condition's evidence, or `null` while it does not hold. */
   readonly setHeld: (held: ConditionHeld | null) => void;
   /** The condition's current evidence, or `null` while it does not hold. */
@@ -938,8 +991,10 @@ function conditionForm(
         evidenceIsFeedOrdered: false,
         // Snapshot AND delta both (re)start the window: the snapshot is the
         // replay of the current screen — the moment to start counting — and
-        // each delta is fresh output resetting the count.
-        onFrame: () => {
+        // each delta is fresh output resetting the count. A `resized` is not
+        // output and does not (see {@link AttachFrame}).
+        onFrame: (frame) => {
+          if (frame.kind === "resized") return;
           engine.setHeld(null);
           window.arm();
         },
@@ -1025,7 +1080,7 @@ function conditionForm(
         // nothing more. Nor is the boundary the gate's doing: the
         // exit-0-becomes-exit-3 step when a capture is added to this one shape
         // is the dead terminal's, and holds with or without it.
-        ...(engine.captureScreen
+        ...(engine.capturesScreen
           ? {}
           : {
               onTerminalGone: () => {
@@ -1061,11 +1116,34 @@ function conditionForm(
               // The terminal we're waiting on left the collection — its PTY
               // exited, so no future frame can carry the target bucket. Resolve
               // gone rather than hanging. Removals of OTHERS are noise.
+              //
+              // UNLESS the host is not a census yet: a padi that was just
+              // replaced (or is recycling its kaval) serves a registry it has
+              // not finished adopting, and this mirror reports every terminal
+              // in it as removed. Asked of the host's own `roster` standing —
+              // once, on the absent path — so a daemon restart under a wait
+              // reads as what it is. A settling host settles nothing: the
+              // mirror re-seeds when it comes back, and the wait's own deadline
+              // bounds the case where it does not.
               onRemove: (removed) => {
                 if (removed !== engine.id) return;
-                engine.ctx.settle({
-                  kind: "gone",
-                  elapsedMs: engine.ctx.elapsedMs(),
+                void (async () => {
+                  for await (const standing of iterateUntilAborted(
+                    engine.client.surface.roster.get(undefined),
+                    engine.ctx.signal,
+                  )) {
+                    if (rosterHolds(standing, engine.id) === false) {
+                      engine.ctx.settle({
+                        kind: "gone",
+                        elapsedMs: engine.ctx.elapsedMs(),
+                      });
+                    }
+                    return;
+                  }
+                })().catch((err: unknown) => {
+                  engine.ctx.recordUpstreamError(
+                    `reading the host's roster standing failed: ${messageOf(err)}`,
+                  );
                 });
               },
             },
@@ -1105,7 +1183,7 @@ function conditionForm(
  *     composes with every form: `match:DONE` + `settledMs` means "the sentinel
  *     printed and the terminal then went quiet", which is a stronger and equally
  *     meaningful signal.
- *   - **`captureScreen` is an ENRICHMENT of the payload.** The terminal's
+ *   - **`screenTail` is an ENRICHMENT of the payload.** The terminal's
  *     rendered screen is read while the subscriptions are still live and BEFORE
  *     the met settles; if the met CANDIDATE changed while that read was in
  *     flight, the screen it returned is not the screen that settled, so it is
@@ -1142,11 +1220,10 @@ function conditionForm(
  * configuration — a bare agent wait opens no feed to lose — the same way a
  * `--timeout` a wait never hits is still required to be a real number.
  *
- * The `screen` is the WHOLE rendered buffer. Bounding it to N lines is the
- * caller's rendering decision (`kolu wait --snapshot N` slices with
- * `./screenTail`'s `tailLines`), and it is not even a wire saving — this
- * read passes no `startLine`/`endLine`, so the buffer has already crossed the
- * transport before any slice could run.
+ * The `screen` is the last `screenTail` lines, as padi's `screen.text { tail }`
+ * answers them — the blank viewport below the cursor dropped first
+ * (`./screenTail`'s `tailLines` is the definition). padi cuts it, so only those
+ * lines cross the wire and no face has a whole scrollback to slice.
  */
 export async function awaitTerminalCondition<C extends TerminalCondition>(
   client: PadiSurfaceClient,
@@ -1155,15 +1232,26 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
     readonly condition: C;
     /** Report met only once output has ALSO been quiet for this long. */
     readonly settledMs?: number;
-    /** Stamp the met with the terminal's rendered screen. */
-    readonly captureScreen?: boolean;
+    /** Stamp the met with the last N lines of the terminal's rendered screen. */
+    readonly screenTail?: number;
     readonly timeoutMs?: number;
     readonly signal?: AbortSignal;
     /** "retry wait_outputSettled" — the tail of the `closed` sentence. */
     readonly retryAdvice: string;
   },
 ): Promise<MetOf<C>> {
-  const { id, condition, settledMs, captureScreen } = opts;
+  const { id, condition, settledMs, screenTail } = opts;
+  // Checked before anything subscribes, through the SAME schema the wire field
+  // decodes with: a tail padi would refuse must not cost a wait that runs to
+  // its met and only then reads `closed`.
+  if (
+    screenTail !== undefined &&
+    !Schema.is(ScreenTextTailSchema)(screenTail)
+  ) {
+    throw new RangeError(
+      `screenTail must be a positive whole number of lines, got ${screenTail}.`,
+    );
+  }
   // `runWait` is generic over the met payload and cannot know which ARM this
   // condition dispatches to; the engine does, because each form's `held` is
   // written by exactly one {@link ConditionForm}. So the narrowing is asserted ONCE here,
@@ -1251,6 +1339,10 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
       /** A read failure that must PROPAGATE rather than become an outcome (a
        *  dead transport poisons the shared connection). Latched, thrown below. */
       let readFailure: unknown;
+      /** The gate's DORMANT refusal, if the record said so — latched for the
+       *  same reason {@link readFailure} is, and thrown beside it: "this
+       *  terminal is asleep" is a refusal, never an outcome of waiting. */
+      let gateRefusal: TerminalNotActive | undefined;
       /** The in-flight stamp loop, or `undefined` when none is running — ONE
        *  variable for one fact, so "at most one read at a time" and "the read is
        *  finished before the wait returns" are the same binding rather than a
@@ -1278,9 +1370,9 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
         // retryable `closed` — which would quietly downgrade "the engine is
         // broken" to "try again", the collapse this repo treats as a defect. The
         // catch re-throws this one on sight.
-        if (captureScreen === true && screen === undefined) {
+        if (screenTail !== undefined && screen === undefined) {
           throw new EngineInvariantBroken(
-            `awaitTerminalCondition: ${id} met with captureScreen set but no screen — the engine's own invariant, not an empty terminal.`,
+            `awaitTerminalCondition: ${id} met with screenTail set but no screen — the engine's own invariant, not an empty terminal.`,
           );
         }
         ctx.settle({
@@ -1311,7 +1403,7 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
        * re-enter. See the header for why "bump on every frame" has no fixed
        * point.
        */
-      const stampLoop = async (): Promise<void> => {
+      const stampLoop = async (tail: number): Promise<void> => {
         try {
           while (
             !ctx.signal.aborted &&
@@ -1326,7 +1418,7 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
             // open past the `--timeout` it promises, the unbounded-tail hazard
             // `settleOnLostFeed`'s membership read binds itself against too.
             const text = await Effect.runPromise(
-              client.surface.screen.text({ id }),
+              client.surface.screen.text({ id, tail }),
               { signal: ctx.signal },
             );
             if (ctx.signal.aborted) return;
@@ -1351,6 +1443,19 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
             ctx.settle({ kind: "gone", elapsedMs: ctx.elapsedMs() });
             return;
           }
+          // The terminal was SLEPT between the condition landing and its screen
+          // being read (kolu#2361). Neither `gone` (it is not dead) nor
+          // `closed` (retrying reads the same refusal) is true, so the declared
+          // refusal PROPAGATES — latched like a dead transport, thrown after the
+          // subscriptions unwind, and the face says "wake it first".
+          if (isTerminalNotActive(err)) {
+            readFailure = err;
+            ctx.settle({
+              kind: "closed",
+              error: `${id} went to sleep before its screen could be read at the met`,
+            });
+            return;
+          }
           const message = messageOf(err);
           ctx.recordUpstreamError(message);
           // A DEAD transport poisons the shared connection and must PROPAGATE so
@@ -1371,12 +1476,12 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
         if (ctx.signal.aborted || candidate.held === null || !candidate.quiet) {
           return;
         }
-        if (captureScreen !== true) {
+        if (screenTail === undefined) {
           settleMet(candidate.held, undefined);
           return;
         }
         if (pendingRead !== undefined) return;
-        pendingRead = stampLoop().finally(() => {
+        pendingRead = stampLoop(screenTail).finally(() => {
           pendingRead = undefined;
         });
       }
@@ -1400,7 +1505,7 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
         client,
         id,
         ctx,
-        captureScreen: captureScreen === true,
+        capturesScreen: screenTail !== undefined,
         setHeld: (held) => update({ held }),
         held: () => candidate.held,
         markQuiet: () => update({ quiet: true }),
@@ -1408,10 +1513,37 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
 
       const arms: Promise<void>[] = [];
 
+      // THE DORMANT REFUSAL (kolu#2361). A sleeping terminal has no PTY: its
+      // attach feed cannot open, no byte can arrive and no agent bucket can
+      // land — so every arm of the outcome union would be a lie. `gone` says
+      // the terminal is dead when it is one wake away, `closed` tells a driver
+      // to retry a subscription that can never open, and `timeout` makes the
+      // caller pay its whole window to learn nothing. So the record is read
+      // once, and a dormant one REFUSES with padi's own declared
+      // `TerminalNotActive` — latched like a dead transport and thrown after
+      // the subscriptions unwind, because it is not an outcome of waiting.
+      //
+      // An ARM, not a pre-flight before `runWait`: the record of a terminal
+      // that EXITED never arrives at all, so a blocking read in front of the
+      // wait would out-wait the caller's own `--timeout` and hang a `gone`
+      // forever. Here it is bound to `ctx.signal`, so the ordinary machinery
+      // (membership → `gone`, the timeout, a cancel) tears it down and wins.
+      arms.push(
+        (async () => {
+          const dormant = await dormantStateOf(client, id, ctx.signal);
+          if (dormant === undefined || ctx.signal.aborted) return;
+          gateRefusal = new TerminalNotActive({ id, state: dormant });
+          ctx.settle({
+            kind: "closed",
+            error: `${id} is ${dormant} — there is nothing live to wait on`,
+          });
+        })(),
+      );
+
       // The OUTPUT feed — needed by a form that reads FRAMES to decide the
       // condition, and by the quiescence conjunct whatever the form. An `agent`
       // condition with no conjunct opens none, so the plain agent-state wait
-      // costs exactly what it always cost — and `captureScreen` alone does NOT
+      // costs exactly what it always cost — and `screenTail` alone does NOT
       // open one: with no half for a frame to change, a feed would observe bytes
       // that cannot invalidate anything (see the header's fixed-point note).
       if (form.onFrame !== undefined || settledWindow !== undefined) {
@@ -1422,10 +1554,11 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
               // Snapshot AND delta both (re)start the conjunct's window: the
               // snapshot is the replay of the current screen — the moment to
               // start counting — and each delta is fresh output resetting the
-              // count. The arming goes through `update`, so the generation moves
-              // exactly when a half does and never merely because a byte
-              // arrived.
-              if (settledWindow !== undefined) {
+              // count. A `resized` is not output and does not (see
+              // {@link AttachFrame}). The arming goes through `update`, so the
+              // generation moves exactly when a half does and never merely
+              // because a byte arrived.
+              if (settledWindow !== undefined && frame.kind !== "resized") {
                 update({ quiet: false });
                 settledWindow.arm();
               }
@@ -1493,6 +1626,9 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
       // propagates a watcher's rejection verbatim, and it wins over the `closed`
       // that was only settled to unwind the subscriptions.
       if (readFailure !== undefined) throw readFailure;
+      // The dormant refusal rides the same road, for the same reason: the
+      // `closed` beside it existed only to unwind the subscriptions.
+      if (gateRefusal !== undefined) throw gateRefusal;
     },
   ) as Promise<MetOf<C>>;
 }
@@ -1516,7 +1652,7 @@ export async function awaitTerminalCondition<C extends TerminalCondition>(
 
 /** The outcome of an agent-state wait — the shared {@link WaitOutcome} union
  *  with the met payload this wait stamps: the matched agent, how long the wait
- *  took, and (when `captureScreen` was asked for) the rendered screen. */
+ *  took, and (when `screenTail` was asked for) the screen's last lines. */
 export type AgentStateOutcome = WaitOutcome<{
   agent: AgentInfo;
   elapsedMs: number;
@@ -1549,8 +1685,8 @@ export async function awaitAgentState(
     targets: ReadonlySet<string>;
     /** Report met only once output has ALSO been quiet for this long. */
     settledMs?: number;
-    /** Stamp the met with the terminal's whole rendered screen. */
-    captureScreen?: boolean;
+    /** Stamp the met with the last N lines of the terminal's rendered screen. */
+    screenTail?: number;
     timeoutMs?: number;
     signal?: AbortSignal;
   },
@@ -1559,9 +1695,7 @@ export async function awaitAgentState(
     id: opts.id,
     condition: { kind: "agent", targets: opts.targets } as const,
     ...(opts.settledMs === undefined ? {} : { settledMs: opts.settledMs }),
-    ...(opts.captureScreen === undefined
-      ? {}
-      : { captureScreen: opts.captureScreen }),
+    ...(opts.screenTail === undefined ? {} : { screenTail: opts.screenTail }),
     timeoutMs: opts.timeoutMs,
     signal: opts.signal,
     retryAdvice: "re-run the agent-state wait",
@@ -1579,7 +1713,7 @@ export async function awaitAgentState(
 
 /** The outcome of an output-settled wait — the shared {@link WaitOutcome} union
  *  with the met payload this wait stamps: the idle signal fired, how long the
- *  wait took, and (when `captureScreen` was asked for) the rendered screen. */
+ *  wait took, and (when `screenTail` was asked for) the screen's last lines. */
 export type OutputSettledOutcome = WaitOutcome<{
   fired: "idle";
   elapsedMs: number;
@@ -1589,7 +1723,7 @@ export type OutputSettledOutcome = WaitOutcome<{
 /** Block until terminal `id`'s output has been quiet for `idleMs` — the data
  *  layer of the MCP face's `wait_outputSettled`.
  *
- *  It takes `captureScreen` and NOT `settledMs`: the conjunct is a second
+ *  It takes `screenTail` and NOT `settledMs`: the conjunct is a second
  *  quiescence window, and two of them over one `idle` condition just means
  *  "quiet for max(idleMs, settledMs)" — a knob whose every setting is already
  *  spellable by `idleMs` alone. `kolu wait --until idle:n --settled m` can still
@@ -1600,8 +1734,8 @@ export async function awaitOutputSettled(
   opts: {
     id: string;
     idleMs: number;
-    /** Stamp the met with the terminal's whole rendered screen. */
-    captureScreen?: boolean;
+    /** Stamp the met with the last N lines of the terminal's rendered screen. */
+    screenTail?: number;
     timeoutMs?: number;
     signal?: AbortSignal;
   },
@@ -1609,9 +1743,7 @@ export async function awaitOutputSettled(
   return awaitTerminalCondition(client, {
     id: opts.id,
     condition: { kind: "idle", idleMs: opts.idleMs } as const,
-    ...(opts.captureScreen === undefined
-      ? {}
-      : { captureScreen: opts.captureScreen }),
+    ...(opts.screenTail === undefined ? {} : { screenTail: opts.screenTail }),
     timeoutMs: opts.timeoutMs,
     signal: opts.signal,
     retryAdvice: "retry wait_outputSettled",

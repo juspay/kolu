@@ -3,8 +3,14 @@
  *  "adding an agent is one package plus one row" safe: a mis-wired row fails
  *  here rather than in the field. */
 
+import {
+  applyProgramStatusReport,
+  NO_PROGRAM_STATUS,
+  type ProgramStatusRecord,
+  parseProgramStatus,
+} from "@kolu/terminal-protocol/programStatus";
 import { Result, Schema } from "effect";
-import { buildCliRegistry } from "anyagent";
+import { type AgentInfoShape, buildCliRegistry } from "anyagent";
 import type { OmpInfo } from "kolu-omp/schemas";
 import type { PiInfo } from "kolu-pi/schemas";
 import { describe, expect, it } from "vitest";
@@ -12,12 +18,15 @@ import { AGENT_DIR_ENV_KEYS, AGENT_PLUGINS } from "./index.ts";
 import {
   AGENT_CLI,
   AGENT_VOCABS,
+  AgentPresenceSchema,
   type AgentInfo,
   AgentInfoSchema,
   AgentKindSchema,
   type AgentKind,
+  agentCliGrammar,
   agentVocab,
-  DETECT_ONLY_AGENTS,
+  isAgentKind,
+  isAgentPresence,
 } from "./vocab.ts";
 
 const KINDS = Object.keys(AGENT_VOCABS) as AgentKind[];
@@ -49,8 +58,26 @@ describe("AGENT_VOCABS ↔ AGENT_PLUGINS", () => {
 });
 
 describe("AgentInfoSchema — a closed discriminated union", () => {
-  it("has one member per vocab", () => {
-    expect(AgentInfoSchema.members.length).toBe(KINDS.length);
+  it("has one member per vocab, plus the one kind-agnostic presence", () => {
+    const [session, presence] = AgentInfoSchema.members;
+    expect(session.members.length).toBe(KINDS.length);
+    expect(presence).toBe(AgentPresenceSchema);
+  });
+
+  it("decodes a presence state of any kind as a presence, never as that kind's transcript info", () => {
+    for (const kind of KINDS) {
+      const decoded = Schema.decodeUnknownSync(AgentInfoSchema)({
+        kind,
+        state: "fresh",
+        sessionId: null,
+        model: null,
+        summary: null,
+        taskProgress: null,
+        contextTokens: null,
+        startedAt: null,
+      });
+      expect(isAgentPresence(decoded)).toBe(true);
+    }
   });
 
   it("narrows on `kind` per member (kind ↔ Info correlation survives)", () => {
@@ -79,6 +106,8 @@ describe("AgentInfoSchema — a closed discriminated union", () => {
       taskProgress: null,
       contextTokens: 30676,
       startedAt: 1787509701451,
+      lastPromptId: "686ac209",
+      lastPromptText: "Run echo hello bash command",
     });
     expect(decoded).toMatchObject({
       kind: "omp",
@@ -89,44 +118,28 @@ describe("AgentInfoSchema — a closed discriminated union", () => {
 });
 
 describe("the CLI registry", () => {
-  it("indexes every vocab and every detect-only grammar by basename", () => {
+  it("resolves every vocab by KIND", () => {
     for (const kind of KINDS) {
-      expect(AGENT_CLI.byBasename(AGENT_VOCABS[kind].cli.basename)).toBe(
-        AGENT_VOCABS[kind],
-      );
+      expect(AGENT_CLI.byKind(kind)).toBe(AGENT_VOCABS[kind]);
     }
-    for (const grammar of DETECT_ONLY_AGENTS) {
-      expect(AGENT_CLI.byBasename(grammar.basename)).toBe(grammar);
-    }
+    expect(AGENT_CLI.byKind("not-an-agent")).toBeUndefined();
   });
 
-  it("THROWS on a duplicate basename (the load-time fence)", () => {
-    // Same basename, DIFFERENT kind — isolates the basename check from the kind
-    // check (which would otherwise fire first).
-    const dupBasename = {
-      ...agentVocab("claude-code"),
-      kind: "codex" as const,
-    };
-    expect(() =>
-      buildCliRegistry([agentVocab("claude-code"), dupBasename], []),
-    ).toThrow(/duplicate agent basename/);
-    expect(() =>
-      buildCliRegistry([], [DETECT_ONLY_AGENTS[0]!, DETECT_ONLY_AGENTS[0]!]),
-    ).toThrow(/duplicate agent basename/);
-  });
-
-  it("THROWS on a duplicate kind", () => {
+  it("THROWS on a duplicate kind (the load-time fence)", () => {
     const a = agentVocab("claude-code");
     const b = { ...a, cli: { ...a.cli, basename: "other" } };
-    expect(() => buildCliRegistry([a, b], [])).toThrow(/duplicate agent kind/);
+    expect(() => buildCliRegistry([a, b])).toThrow(/duplicate agent kind/);
   });
 
-  it("basenames are unique across vocabs and detect-only grammars", () => {
-    const names = [
-      ...KINDS.map((k) => AGENT_VOCABS[k].cli.basename),
-      ...DETECT_ONLY_AGENTS.map((g) => g.basename),
-    ];
+  it("basenames are unique across vocabs", () => {
+    const names = KINDS.map((k) => AGENT_VOCABS[k].cli.basename);
     expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("agentCliGrammar crashes loudly on an unknown kind; isAgentKind does not narrow it", () => {
+    expect(agentCliGrammar("opencode")).toBe(AGENT_VOCABS.opencode.cli);
+    expect(() => agentCliGrammar("not-an-agent")).toThrow(/unknown agent kind/);
+    expect(isAgentKind("not-an-agent")).toBe(false);
   });
 });
 
@@ -145,5 +158,67 @@ describe("AGENT_DIR_ENV_KEYS", () => {
       expect(pluginKeys.length).toBeGreaterThan(0);
       for (const key of pluginKeys) expect(keys).toContain(key);
     }
+  });
+});
+
+describe("program status — each agent's own report reaches its tile", () => {
+  /** A report body per agent, in the shape that agent's own source or docs
+   *  show (key order, `kind`, a base64 `msg`). The `app` is the fact that, if
+   *  wrong, silently switches the whole reading off for that agent. */
+  const REPORTS: readonly [AgentKind, string][] = [
+    ["claude-code", "state=blocked:app=claude-code:kind=question"],
+    ["codex", "state=blocked:app=codex:kind=permission"],
+    ["opencode", "state=blocked:kind=permission:app=opencode"],
+    ["pi", "state=blocked:app=pi:kind=permission:msg=QWxsb3cgYmFzaD8="],
+    [
+      "omp",
+      "state=blocked:kind=permission:app=omp:msg=QXBwcm92ZSB0aGUgY29tbWFuZD8=",
+    ],
+    ["grok", "state=blocked:kind=permission:app=grok"],
+  ];
+
+  /** A kind's reading, over the fields every agent's info shares. */
+  const readingOf = (
+    kind: AgentKind,
+  ):
+    | {
+        apply(
+          info: AgentInfoShape,
+          records: readonly ProgramStatusRecord[],
+        ): AgentInfoShape;
+      }
+    | undefined => AGENT_PLUGINS[kind].adapter.programStatus;
+
+  const thinking = (kind: AgentKind): AgentInfoShape => ({
+    kind,
+    state: "thinking",
+    sessionId: "00000000-0000-4000-8000-000000000000",
+    model: null,
+    summary: "A title",
+    taskProgress: null,
+    contextTokens: null,
+    startedAt: 1,
+  });
+
+  // One test with a fixed name, so the e2e coverage ledger can cite it; each
+  // agent's row is its own soft assertion, so every wrong name is reported.
+  it("a blocked report in each agent's own shape shows awaiting_user through its adapter", () => {
+    for (const [kind, body] of REPORTS) {
+      const report = parseProgramStatus(body);
+      if (report === null || report.type === "check")
+        throw new Error(`not a report: ${body}`);
+      const records = applyProgramStatusReport(NO_PROGRAM_STATUS, report);
+      const reading = readingOf(kind);
+      if (reading === undefined) throw new Error(`${kind} has no reading`);
+      expect
+        .soft(reading.apply(thinking(kind), records).state, kind)
+        .toBe("awaiting_user");
+    }
+  });
+
+  it("Xyne, which sends no report, is the only kind without a reading", () => {
+    expect(KINDS.filter((kind) => readingOf(kind) === undefined)).toEqual([
+      "xyne",
+    ]);
   });
 });

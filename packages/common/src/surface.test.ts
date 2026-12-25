@@ -12,6 +12,7 @@ import {
   DEFAULT_NEW_TERMINAL_POLICY,
   padiSurface,
 } from "@kolu/padi-client/surface";
+import { CheckRunSchema } from "anyforge/schemas";
 import { Result, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -368,6 +369,25 @@ describe("the forwards cell declares what identifies a row", () => {
   });
 });
 
+describe("the work-PR collection declares what identifies a check", () => {
+  it("names a field the check-run schema carries, required and non-nullable", () => {
+    // Same two-places problem as the forwards cell above, with one more
+    // condition: the merge reads a key of `undefined` as "merge this element by
+    // POSITION", so an optional field would hand one check's store row to
+    // another instead of simply declaring nothing. Pinned against the schema.
+    const declared = koluSurface.spec.collections.workPrs.arrayKey;
+    expect(declared).toBe("name");
+    expect(Object.keys(CheckRunSchema.fields)).toContain(declared);
+    expect(accepts(CheckRunSchema)({ outcome: "pass" })).toBe(false);
+    expect(accepts(CheckRunSchema)({ name: null, outcome: "pass" })).toBe(
+      false,
+    );
+    expect(accepts(CheckRunSchema)({ name: "ci::unit", outcome: "pass" })).toBe(
+      true,
+    );
+  });
+});
+
 describe("applyPreferencesPatch — the Agents setting", () => {
   it("writes agentDistro WHOLE, replacing what was stored — the stack and its order included", () => {
     const on = applyPreferencesPatch(DEFAULT_PREFERENCES, {
@@ -416,7 +436,21 @@ describe("applyPreferencesPatch — the Agents setting", () => {
     ).toBe(false);
   });
 
-  it("starts as never chosen (null) — kolu adds nothing to a PATH until asked", () => {
+  it("starts as never chosen (null) — which folds to the agents on, as they ship", () => {
     expect(DEFAULT_PREFERENCES.agentDistro).toBeNull();
+  });
+});
+
+describe("the Conductor's compaction point — Model limit or a whole thousand from 100k to 1M", () => {
+  it("takes Model limit, any whole thousand in range, and every count this branch could have stored", () => {
+    const patchAccepts = accepts(PreferencesPatchSchema);
+    for (const at of [250_000, "model-limit", 100_000, 300_000, 500_000])
+      expect(patchAccepts({ conductorCompactsAt: at })).toBe(true);
+  });
+
+  it("refuses a count out of range, a part thousand, a number spelled as text and another word", () => {
+    const patchAccepts = accepts(PreferencesPatchSchema);
+    for (const at of [99_000, 1_001_000, 250_500, "200000", "unlimited"])
+      expect(patchAccepts({ conductorCompactsAt: at })).toBe(false);
   });
 });

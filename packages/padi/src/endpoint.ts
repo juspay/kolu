@@ -91,11 +91,16 @@ export interface TerminalAttachment {
    *  cursor a no-splice `stale` reply (F3). Undefined only from an older kaval
    *  that predates the field (fail-open — no gate). */
   reflowEpoch?: number;
-  /** The grid the snapshot was SERIALIZED at — for the OBSERVE-ONLY attach,
-   *  which passes no `resizeTo` and so otherwise never learns what size it
-   *  received. Undefined only from an older kaval that predates the field
-   *  (fail-open — a consumer sizes as it did before). */
-  grid?: EndpointGrid;
+  /** The grid the snapshot was LAID OUT at — required since kaval contract 9.0,
+   *  so a consumer (including an OBSERVE-ONLY one, which passes no `resizeTo`
+   *  and asserts no size) sizes its renderer to the bytes instead of guessing.
+   *
+   *  `null` for the ONE attachment that describes no screen: the consumer tore
+   *  the attach down before kaval answered, so there is no snapshot and no grid
+   *  it was laid out at. A relay MUST emit no snapshot frame for it — inventing
+   *  a grid here would tell a consumer to resize to a size nothing was ever
+   *  serialized at. */
+  grid: EndpointGrid | null;
   /** Live output deltas after the snapshot. Ends on iterator return,
    *  signal abort, or PTY exit. Each re-attach frame (after an overflow drop)
    *  carries its own fresh `topLine`, so a mid-stream re-seed stays anchored. */
@@ -108,7 +113,9 @@ export interface TerminalAttachment {
  *  discriminated union" for snapshot-vs-delta, `dev/skills/streaming/SKILL.md` §2).
  *  A `delta` is just bytes to write. A `snapshot` frame — the stream's first
  *  frame and every overflow-driven re-attach — carries the fresh `topLine` seed
- *  for the client's backfill cursor. Modelling it as a union makes the two
+ *  for the client's backfill cursor and the grid those bytes are laid out at. A
+ *  `resized` frame says the pty's mirror changed size HERE, between the byte
+ *  before it and the byte after. Modelling it as a union makes the two
  *  malformed states the old `{ data, topLine? }` shape permitted (a snapshot
  *  without its anchor, a delta carrying one) unrepresentable, so the consumer
  *  discriminates on `kind`, never on field presence. */
@@ -123,11 +130,18 @@ export type TerminalAttachFrame =
        *  halts backfill rather than corrupting it (F3). Undefined from a kaval
        *  predating contract 5.2 (fail-open). */
       reflowEpoch?: number;
-      /** The grid this snapshot was SERIALIZED at. Undefined from a kaval
-       *  predating the additive add (fail-open: a consumer sizes as it did
-       *  before). Its reason for existing is the OBSERVE-ONLY attach — one that
-       *  passes no `resizeTo` and so never learns what size it received. */
-      grid?: EndpointGrid;
+      /** The grid these bytes are LAID OUT at. Required since kaval contract
+       *  9.0: a consumer sets its terminal to this grid and then paints, so a
+       *  snapshot can no longer be painted into a screen of the wrong size. */
+      grid: EndpointGrid;
+    }
+  | {
+      /** The pty's mirror changed size at this point in the stream (kaval
+       *  contract 9.0). A consumer resizes its own terminal HERE — after every
+       *  byte that preceded this frame and before every byte that follows it —
+       *  and its screen then matches the mirror's. */
+      kind: "resized";
+      grid: EndpointGrid;
     };
 
 /** One older-scrollback reply for the client's in-place backfill — the padi
@@ -162,10 +176,12 @@ export interface PtySpawnOpts {
   cwd?: string;
   parentId?: string;
   initialMetadata?: InitialTerminalMetadata;
-  /** A ready-to-run agent resume invocation (the output of `resumeAgentCommand`,
-   *  e.g. `claude -c`), written into the fresh PTY as type-ahead once its sensors
-   *  are wired. Set only on WAKE — session-restore-of-one resumes the sleeping
-   *  terminal's agent exactly as a reboot does. Undefined for an ordinary spawn. */
+  /** A ready-to-run agent resume invocation (the output of `resumeFormFor`,
+   *  e.g. `claude --resume <id> --model sonnet`), rendered from the terminal's
+   *  structured restore target and written into the fresh PTY as type-ahead once
+   *  its sensors are wired. Set only on WAKE — session-restore-of-one resumes the
+   *  sleeping terminal's agent exactly as a reboot does. Undefined for an ordinary
+   *  spawn. */
   resumeCommand?: string;
 }
 
@@ -205,13 +221,14 @@ export interface TerminalHandle {
    *  and a socket/ssh handle reads it over the wire — callers `await` it. */
   getScreenState(): Promise<string>;
   /** Plain text content of the terminal buffer (scrollback + viewport).
-   *  `tailLines` reads only the last N rendered lines — pass it instead of
-   *  fetching the whole buffer when only the screen tail matters (e.g. the
-   *  screen-scrape detector), so a long scrollback isn't allocated per read. */
+   *  `tailRows` reads only the last N buffer rows, blank viewport included —
+   *  pass it instead of fetching the whole buffer when only the screen tail
+   *  matters (e.g. `agent_say`'s read of an agent's steering pane), so a long
+   *  scrollback isn't allocated per read. */
   getScreenText(
     startLine?: number,
     endLine?: number,
-    tailLines?: number,
+    tailRows?: number,
   ): Promise<string>;
   /** Attributed cells — characters plus colours and bold/italic/inverse — for
    *  the screen slice a picture is rendered from.
@@ -313,6 +330,15 @@ export interface TerminalEndpoint {
    *  NOT a resize. The caller has already performed one and is reporting it;
    *  this only publishes the fact. `attach`'s own `resizeTo` publishes itself. */
   noteGrid(id: TerminalId, grid: EndpointGrid): void;
+
+  /** Report that the agent padi is waiting on in this terminal — coming up
+   *  (`starting`), or handed a prompt with no transcript yet (`prompted`) —
+   *  has gone QUIET: padi's effective-finish quiet window
+   *  (`activity/finishQuiet.ts`) saw no output from it for the whole window.
+   *  The terminal's agent detector then publishes it as `fresh`: up, and
+   *  nothing submitted since. Fire-and-forget like {@link noteGrid}; a
+   *  terminal with no live sensor set drops it. */
+  noteScreenSettled(id: TerminalId): void;
 
   readonly fs: TerminalEndpointFs;
   readonly git: TerminalEndpointGit;

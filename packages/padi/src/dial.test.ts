@@ -16,333 +16,47 @@
  * Every padi runs on a shared per-file temp `$XDG_RUNTIME_DIR` (so the digest —
  * not the runtime root — is what isolates them), with its own private state-root,
  * and every test reaps the padi AND the detached kaval it spawned.
+ *
+ * The spawn/dial/reap helpers and the hooks live in `./dial.testlib.ts`. Four
+ * tests of this suite that each wait out a real kaval deadline sit in three
+ * files of their own, under the same suite name:
+ * `dial.kavalComatose.test.ts`, `dial.kavalAnswersLate.test.ts` and
+ * `dial.kavalSilent.test.ts`.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import {
-  assertDaemonSpawnAllowed,
-  describeDaemon,
-  PADI_DIAL_RT_PREFIX,
-  PADI_DIAL_SR_PREFIX,
-} from "@kolu/daemon-test-gate";
-import {
-  assertPadiSurfaceCompatible,
-  type PadiDaemonClient,
-  padiClientOver,
-} from "@kolu/padi-client/dial";
-import { padiGatePath, padiSocketPath } from "@kolu/padi-client/rendezvous";
+import { describeDaemon } from "@kolu/daemon-test-gate";
+import { assertPadiSurfaceCompatible } from "@kolu/padi-client/dial";
+import { padiGatePath } from "@kolu/padi-client/rendezvous";
 import {
   PADI_SURFACE_VERSION,
-  padiDaemonGroup,
   TOPLEVEL_PLACEMENT,
 } from "@kolu/padi-client/surface";
 import { isContractVersionCompatible } from "@kolu/surface/define";
-import { awaitStdioReadiness } from "@kolu/surface/links/readiness";
-import { stdioLink } from "@kolu/surface/links/stdio";
-import { unixSocketLink } from "@kolu/surface/links/unix-socket";
 import { isHolderLive } from "@kolu/surface-daemon";
 import { DaemonContractSkewError } from "@kolu/surface-daemon-supervisor";
 import { Effect, Stream } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import {
+  connect,
+  gatePid,
+  makeStateRoot,
+  reap,
+  reapStdioFront,
+  registerDialHooks,
+  sleep,
+  spawnPadi,
+  spawnPadiStdioFront,
+  startPadi,
+  stdioClient,
+  waitForPadi,
+  waitUntil,
+} from "./dial.testlib.ts";
 import type { TerminalAttachFrame } from "./endpoint.ts";
-import { probeKavalStatus } from "./hostInventory.ts";
 import { padiKavalSocketPath } from "./stateRoot.ts";
 
-const SRC = dirname(fileURLToPath(import.meta.url));
-// Kept in step with the `padi` bin `package.json` declares — #2000 moved the
-// entrypoint under `daemonBoot/` and this spawn path was the one reference left
-// behind, which only the gated daemon suite exercises (the child died with
-// ERR_MODULE_NOT_FOUND, surfacing here as "padi socket never came up").
-const PADI_BIN = join(SRC, "daemonBoot", "bin.ts");
-const TSX_LOADER = pathToFileURL(
-  createRequire(import.meta.url).resolve("tsx"),
-).href;
-
-// Isolate every padi in this file under ONE temp runtime root, so a distinct
-// state-root (→ distinct digest) is the ONLY thing separating two padis — the
-// exact #1313 property under test. Saved + restored so the change is file-local.
-const RUNTIME_ROOT = mkdtempSync(join(tmpdir(), PADI_DIAL_RT_PREFIX));
-const priorXdg = process.env.XDG_RUNTIME_DIR;
-beforeAll(() => {
-  process.env.XDG_RUNTIME_DIR = RUNTIME_ROOT;
-});
-afterAll(() => {
-  process.env.XDG_RUNTIME_DIR = priorXdg;
-  rmSync(RUNTIME_ROOT, { recursive: true, force: true });
-});
-
-const sleep = (ms: number): Promise<void> =>
-  new Promise((r) => setTimeout(r, ms));
-
-/** Poll `pred` until it holds or `ms` elapses (then throw `msg`). */
-async function waitUntil(
-  pred: () => boolean,
-  ms: number,
-  msg: string,
-): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (pred()) return;
-    await sleep(100);
-  }
-  throw new Error(msg);
-}
-
-/** A dialed padi: the two typed faces over one link, plus that link's release.
- *  `dispose` is ASYNC now and is the ONLY thing that frees the link's protocol
- *  fibers — destroying the socket alone leaks one per dial. */
-interface Conn {
-  client: PadiDaemonClient;
-  dispose: () => Promise<void>;
-}
-
-interface Padi {
-  child: ChildProcess;
-  exited: Promise<number | null>;
-  stateRoot: string;
-  socketPath: string;
-  kavalSocket: string;
-}
-
-const spawned: Padi[] = [];
-
-/** Spawn `padi --state-root <sr>` as a real process under tsx's loader (the
- *  shipped launcher shape). padi spawns its OWN kaval from source, detached, so
- *  the child env forces the detached branch (no `KOLU_PADI_BIN`/systemd here) and
- *  scrubs any inherited `INVOCATION_ID` that would divert it to `systemd-run`. */
-function spawnPadi(stateRoot: string, bindPid: number = process.pid): Padi {
-  assertDaemonSpawnAllowed("a real padi daemon (node --import loader bin.ts)");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    XDG_RUNTIME_DIR: RUNTIME_ROOT,
-    KOLU_KAVAL_SPAWN: "detached",
-    // Bind the real spawned padi (and the kaval it spawns) to `bindPid` — THIS test
-    // process by default, so a signal-killed run that skips `afterEach` still can't
-    // leak them (they poll the pid and die when it is gone; `afterEach` remains the
-    // fast path). The cross-process reap test overrides it with a sentinel it can kill
-    // WITHOUT taking vitest down.
-    KOLU_DAEMON_BIND_PID: String(bindPid),
-  };
-  delete env.INVOCATION_ID;
-  delete env.KOLU_KAVAL_BIN;
-  delete env.KOLU_KAVAL_SOCKET;
-  // Never let the dial test's padi run the one-shot legacy import (which would
-  // touch a real kolu config + write a backup) — its state-root is private.
-  delete env.KOLU_STATE_DIR;
-  const child = spawn(
-    process.execPath,
-    [
-      "--import",
-      TSX_LOADER,
-      PADI_BIN,
-      "--state-root",
-      stateRoot,
-      // The test runs inside the nix devshell; padi refuses to spawn PTYs then
-      // unless given the env whitelist (else the devshell env leaks into shells).
-      "--allow-nix-shell-with-env-whitelist",
-      "default",
-    ],
-    { stdio: ["ignore", "ignore", "ignore"], env },
-  );
-  const exited = new Promise<number | null>((res) =>
-    child.on("exit", (code) => res(code)),
-  );
-  const padi: Padi = {
-    child,
-    exited,
-    stateRoot,
-    socketPath: padiSocketPath(stateRoot),
-    kavalSocket: padiKavalSocketPath(stateRoot),
-  };
-  spawned.push(padi);
-  return padi;
-}
-
-async function connect(socketPath: string): Promise<Conn> {
-  const link = await unixSocketLink({ group: padiDaemonGroup, socketPath });
-  return {
-    client: padiClientOver(link.dispatch),
-    dispose: () => link.dispose(),
-  };
-}
-
-/** Poll-connect until padi answers a control-core `hello`, or fail loudly. */
-async function waitForPadi(socketPath: string, ms = 15000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    try {
-      const conn = await connect(socketPath);
-      await Effect.runPromise(conn.client.control.surface.core.hello());
-      await conn.dispose();
-      return;
-    } catch {
-      await sleep(150);
-    }
-  }
-  throw new Error(`padi socket never came up: ${socketPath}`);
-}
-
-async function startPadi(stateRoot: string): Promise<Padi> {
-  const p = spawnPadi(stateRoot);
-  await waitForPadi(p.socketPath);
-  return p;
-}
-
-/** The pid a gate file records (decimal text), or undefined if unreadable. */
-function gatePid(gatePath: string): number | undefined {
-  try {
-    const pid = Number.parseInt(readFileSync(gatePath, "utf8").trim(), 10);
-    return Number.isFinite(pid) ? pid : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Reap a padi AND the detached kaval it spawned (which outlives padi by design
- *  — the PTYs survive a padi restart). */
-async function reap(p: Padi): Promise<void> {
-  p.child.kill("SIGTERM");
-  await p.exited;
-  const kavalPid = gatePid(join(dirname(p.kavalSocket), "kaval.pid"));
-  if (kavalPid !== undefined) {
-    try {
-      process.kill(kavalPid, "SIGKILL");
-    } catch {
-      // Already gone — nothing to reap.
-    }
-  }
-}
-
-afterEach(async () => {
-  for (const p of spawned.splice(0)) {
-    if (p.child.exitCode === null) await reap(p);
-  }
-});
-
-const makeStateRoot = (): string =>
-  mkdtempSync(join(tmpdir(), PADI_DIAL_SR_PREFIX));
-
-/** A `padi --stdio` FRONT child: its piped stdio IS the wire (the ssh transport,
- *  minus ssh), fronting a durable padi daemon it spawned at `stateRoot`. Distinct
- *  from a {@link Padi} whose `child` is the daemon itself. */
-interface PadiStdioFront {
-  child: ChildProcess;
-  exited: Promise<number | null>;
-  stateRoot: string;
-  socketPath: string;
-  kavalSocket: string;
-}
-
-const stdioFronts: PadiStdioFront[] = [];
-
-/** Spawn `padi --stdio --state-root <sr>`: the FRONT process, whose stdin/stdout
- *  are piped so a `stdioLink` speaks the combined contract straight through the
- *  byte relay to the durable padi the front adopt-or-spawns. Mirrors `spawnPadi`'s
- *  env scrubbing; stderr is inherited so a fatal `padi --stdio:` line is visible. */
-function spawnPadiStdioFront(stateRoot: string): PadiStdioFront {
-  assertDaemonSpawnAllowed(
-    "a real padi --stdio front (node --import loader bin.ts)",
-  );
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    XDG_RUNTIME_DIR: RUNTIME_ROOT,
-    KOLU_KAVAL_SPAWN: "detached",
-    // Bind the durable padi this front spawns (and its kaval) to THIS test process,
-    // so a signal-killed run that skips `afterEach` still can't leak them.
-    KOLU_DAEMON_BIND_PID: String(process.pid),
-  };
-  delete env.INVOCATION_ID;
-  delete env.KOLU_KAVAL_BIN;
-  delete env.KOLU_KAVAL_SOCKET;
-  delete env.KOLU_STATE_DIR;
-  const child = spawn(
-    process.execPath,
-    [
-      "--import",
-      TSX_LOADER,
-      PADI_BIN,
-      "--stdio",
-      "--state-root",
-      stateRoot,
-      "--allow-nix-shell-with-env-whitelist",
-      "default",
-    ],
-    { stdio: ["pipe", "pipe", "inherit"], env },
-  );
-  const exited = new Promise<number | null>((res) =>
-    child.on("exit", (code) => res(code)),
-  );
-  const front: PadiStdioFront = {
-    child,
-    exited,
-    stateRoot,
-    socketPath: padiSocketPath(stateRoot),
-    kavalSocket: padiKavalSocketPath(stateRoot),
-  };
-  stdioFronts.push(front);
-  return front;
-}
-
-/** The combined daemon client speaking straight through a front's byte relay.
- *  Opened over the WHOLE daemon group, so both siblings' tags are reachable —
- *  the same one-link-two-faces shape `dialPadiHello` builds. */
-async function stdioClient(front: PadiStdioFront): Promise<Conn> {
-  if (!front.child.stdout || !front.child.stdin)
-    throw new Error("stdio front child has no piped stdio");
-  // The REAL gate over the REAL front (juspay/kolu#2101): `runPadiStdioBridge`
-  // converges the durable padi FIRST and only then greets, so a proof here is
-  // evidence that convergence succeeded on the far side — not merely that a
-  // process started.
-  const readiness = await awaitStdioReadiness({
-    read: front.child.stdout,
-    deadlineMs: 60_000,
-    describe: `padi --stdio front (${front.stateRoot})`,
-  });
-  const link = await stdioLink({
-    group: padiDaemonGroup,
-    read: front.child.stdout,
-    write: front.child.stdin,
-    readiness,
-  });
-  return {
-    client: padiClientOver(link.dispatch),
-    dispose: () => link.dispose(),
-  };
-}
-
-/** Reap a stdio front AND the durable padi it fronted AND that padi's kaval — the
- *  front is a mere proxy, so killing it leaves the detached daemon standing. */
-async function reapStdioFront(front: PadiStdioFront): Promise<void> {
-  front.child.kill("SIGTERM");
-  await front.exited;
-  const padiPid = gatePid(padiGatePath(front.socketPath));
-  if (padiPid !== undefined) {
-    try {
-      process.kill(padiPid, "SIGTERM");
-    } catch {
-      // Already gone.
-    }
-  }
-  const kavalPid = gatePid(join(dirname(front.kavalSocket), "kaval.pid"));
-  if (kavalPid !== undefined) {
-    try {
-      process.kill(kavalPid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
-afterEach(async () => {
-  for (const f of stdioFronts.splice(0)) {
-    if (f.child.exitCode === null) await reapStdioFront(f);
-  }
-});
+registerDialHooks();
 
 describeDaemon("padi the process — dial acceptance", () => {
   it("handshakes the frozen control core over its socket", async () => {
@@ -612,87 +326,6 @@ describeDaemon("padi the process — dial acceptance", () => {
       }
     }
   }, 60000);
-
-  /**
-   * The juspay/kolu#2101 N1 field reproduction, with a REAL padi and a REAL
-   * kaval: **a comatose kaval must not be survivable.**
-   *
-   * `SIGSTOP` is the honest reproduction of the incident's presentation, and the
-   * reason no existing guard caught it. The process stays ALIVE (`Ss`, 0% CPU),
-   * its listening socket stays bound and keeps ACCEPTING connections, and it
-   * answers nothing — no rejection, no close, no in-process error, no exit. G2's
-   * fault arm sees no fault; the client-silence deadlines (H3/K1/J1) are about a
-   * peer that stopped talking to a client, not a daemon that stopped talking at
-   * all. In the field this survived a full night: padi diagnosed it in ten
-   * seconds and handed the user a card and a button.
-   *
-   * Post-N1 the streak exhausts the ledger and padi recycles the daemon itself —
-   * observed here as the gate file coming to hold a DIFFERENT pid, i.e. a
-   * genuinely new kaval process at the same rendezvous.
-   */
-  it("REPAIRS a comatose kaval by itself — SIGSTOP, no human (#2101 N1)", async () => {
-    const stateRoot = makeStateRoot();
-    const p = await startPadi(stateRoot);
-    const kavalGate = join(dirname(p.kavalSocket), "kaval.pid");
-    await waitUntil(
-      () => gatePid(kavalGate) !== undefined,
-      15000,
-      "kaval never came up under the padi",
-    );
-    const comatose = gatePid(kavalGate);
-    if (comatose === undefined) throw new Error("no kaval pid to freeze");
-
-    process.kill(comatose, "SIGSTOP");
-    try {
-      // The DERIVED bound, summed rather than picked:
-      //   ≈45 s  three consecutive probes at the 10 s inventory cadence, each
-      //          spending its full 5 s deadline against a peer that never answers;
-      //   ≤10 s  the bounded drain (`restartLocal`'s killAll deadline);
-      //   ≤5 s   `reapHolder`'s ladder — the graceful leg is SKIPPED here, because
-      //          a SIGSTOP'd process is provably not running a shutdown handler
-      //          (the state is read at the moment of reap; the SIGTERM is queued,
-      //          not delivered), so only REAP_KILL_CEILING_MS is spent. Before
-      //          that check this leg cost the full REAP_TERM_CEILING_MS (120 s)
-      //          for nothing — the #2101 incident's actual price tag;
-      //   ≈10 s  respawn + the fresh daemon's handshake.
-      // ≈70 s, so 120 s is that sum with headroom on a loaded box. The claim
-      // under test is that repair happens AT ALL with no human — the thing that
-      // was false before N1, at any window.
-      await waitUntil(
-        () => {
-          const now = gatePid(kavalGate);
-          return now !== undefined && now !== comatose;
-        },
-        120_000,
-        "padi never repaired the comatose kaval — the #2101 field incident, reproduced",
-      );
-    } finally {
-      // A stopped process ignores SIGTERM until continued, so CONTINUE first and
-      // only then kill: otherwise the reaper's graceful leg is wasted on a
-      // process that cannot receive it. Both are best-effort — padi's own reap
-      // ladder has usually already taken it by here.
-      try {
-        process.kill(comatose, "SIGCONT");
-      } catch {
-        // Already reaped by padi — which is the happy path.
-      }
-      try {
-        process.kill(comatose, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
-
-    // ...and the daemon that replaced it actually SERVES — the repair is not
-    // merely "a new pid exists". A recycled-but-wedged kaval would satisfy the
-    // pid check and fail here, which is exactly the distinction the supervisor's
-    // own `unrepaired` budget is built on.
-    // The SAME probe the supervisor watches through — three read-only verbs over
-    // a fresh link — so "repaired" means the identical thing here and in
-    // production, rather than a second, weaker definition written for the test.
-    const probe = await Effect.runPromise(probeKavalStatus(p.kavalSocket));
-    expect(probe.contractVersion).not.toBeNull();
-  }, 180_000);
 });
 
 describeDaemon(

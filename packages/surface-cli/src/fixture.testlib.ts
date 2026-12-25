@@ -39,6 +39,7 @@ import {
   type VerbAnnotation,
 } from "./commands";
 import type { SurfaceCliHelp } from "./help";
+import { EndpointUsage } from "./exit";
 
 // ── The surface ──────────────────────────────────────────────────────────
 
@@ -490,6 +491,48 @@ export function fixtureRootWithUnresolvableEndpoint(how: "fail" | "throw") {
   });
   return Command.make("demo").pipe(
     Command.withDescription("the surface-cli fixture host (no endpoint)"),
+    Command.withSubcommands([...commands]),
+  );
+}
+
+/** A projection whose endpoint RESOLUTION refuses the COMMAND for a write — the
+ *  shape a host with a default address that is safe for a read and not for a
+ *  write needs: "a command that only reads may use a default; one that changes
+ *  something must name its server, and is refused before anything is dialled".
+ *
+ *  It declares a bespoke verb that does NOT say `mutates` (`poke`), because the
+ *  conservative default is the half of that rule a host may not be told
+ *  otherwise about. That is why this root carries its own verb table rather than
+ *  {@link commandsWith}'s: the fixture's `echo` declares itself read-only, and
+ *  the point here is the verb that says nothing. */
+export function fixtureRootWithReadOrWriteEndpoint() {
+  const commands = surfaceCommands({
+    core: { surface, expose: EXPOSE },
+    verbs: {
+      ...VERBS,
+      poke: {
+        description: "Poke the surface, wherever it is.",
+        input: Schema.String,
+        handler: (args, _client: SurfaceClientCallable) =>
+          Effect.succeed({ poked: args }),
+      },
+    },
+    endpoint: {
+      flags: endpointFlags,
+      resolve: (values, request) =>
+        request.mutates
+          ? Effect.fail(
+              new EndpointUsage({
+                why: "this command changes something; name a socket",
+              }),
+            )
+          : resolveFixture(values),
+    },
+    annotate: ANNOTATE,
+    info: { name: "demo" },
+  });
+  return Command.make("demo").pipe(
+    Command.withDescription("the surface-cli fixture host (read-or-write)"),
     Command.withSubcommands([...commands]),
   );
 }

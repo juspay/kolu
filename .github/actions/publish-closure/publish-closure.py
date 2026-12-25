@@ -26,26 +26,32 @@ Subcommands, one per step of `action.yml`:
     resolve  — the inputs, made concrete: the installables, the declaration
                (caches + index), the index key; written as step outputs.
     index    — build each installable, rewrite it (off darwin), write entries.
-    paths    — every store path the entries name (ia, and ca), one per line.
+    push     — hand the entries' store paths (ia, and ca) to the declaration's
+               own pusher, whole: `attic push`, or `odu cache push --whole` run
+               from this repository's npins pin.
     smoke    — run each rewritten closure's declared program (Linux only).
-    verify   — import each published path from the cache into a throwaway
-               store with this Nix, and verify it.
+    verify   — import each published path from the cache alone into an empty
+               store of its own, as a consumer does, and verify it.
 """
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+from urllib.parse import quote, urlsplit
 
 # An attribute names the index file, so nothing that could climb out of the
 # directory is allowed through.
 ATTR = re.compile(r"[A-Za-z_][A-Za-z0-9_'-]*")
+# This repository — the action ships beside it, so the pinned tools it runs are
+# found from here rather than from the caller's working directory.
+REPO = pathlib.Path(__file__).resolve().parents[3]
 # The baked source's file names, from the registry Nix writes them by and
 # TypeScript reads them by (`packages/surface-remote/agent-env.json`) — the
 # action's checkout is the whole kolu repository, so it is beside this script.
-AGENT_ENV = json.loads(
-    (pathlib.Path(__file__).resolve().parents[3] / "packages/surface-remote/agent-env.json").read_text())
+AGENT_ENV = json.loads((REPO / "packages/surface-remote/agent-env.json").read_text())
 STORE_PATH = re.compile(r"/nix/store/[0-9a-z]{32}-[^/]+")
 FULL_REV = re.compile(r"[0-9a-f]{40}")
 
@@ -54,9 +60,9 @@ def die(message: str):
     sys.exit(f"publish-closure: {message}")
 
 
-def nix(args: list) -> str:
+def nix(args: list, env=None) -> str:
     """What `nix ARGS` prints, or exit naming what nix said."""
-    result = subprocess.run(["nix", *args], capture_output=True, text=True)
+    result = subprocess.run(["nix", *args], capture_output=True, text=True, env=env)
     if result.returncode != 0:
         detail = result.stderr.strip().splitlines()
         die(f"nix {' '.join(args)}: {detail[-1] if detail else result.returncode}")
@@ -69,6 +75,15 @@ def nix_json(args: list):
         return json.loads(text)
     except json.JSONDecodeError as error:
         die(f"nix {' '.join(args)}: unreadable JSON: {error}")
+
+
+def run(command: list, stdin=None) -> None:
+    """Run a publishing client with this process's own stdout/stderr — the push
+    is the one step a person watches live — or exit naming what failed."""
+    data = None if stdin is None else "".join(f"{path}\n" for path in stdin)
+    result = subprocess.run(command, input=data, text=True)
+    if result.returncode != 0:
+        die(f"{' '.join(command)} exited {result.returncode}")
 
 
 def segment(name: str, value: str) -> str:
@@ -87,8 +102,9 @@ def attr_of(installable: str) -> str:
 
 def read_declaration(sidecar: str) -> dict:
     """The declaration a binder bakes (`binary-cache.json`): a path to it, or
-    its JSON inline. Needs a substituter (the cache this publishes to) and an
-    index (where the entries go)."""
+    its JSON inline. Needs a substituter (the cache this publishes to), the
+    keys that cache signs with (the signed path is read back trusting them),
+    and an index (where the entries go)."""
     try:
         text = sidecar if sidecar.lstrip().startswith("{") else pathlib.Path(sidecar).read_text()
     except OSError as error:
@@ -98,9 +114,12 @@ def read_declaration(sidecar: str) -> dict:
     except json.JSONDecodeError as error:
         die(f"the sidecar is not JSON: {error}")
     substituters = declaration.get("substituters") or []
+    keys = declaration.get("trustedPublicKeys") or []
     index = declaration.get("index")
     if not substituters or not all(isinstance(s, str) and s for s in substituters):
         die("the sidecar names no substituter to publish to")
+    if not keys or not all(isinstance(k, str) and k and " " not in k for k in keys):
+        die("the sidecar names no trustedPublicKeys — the signed path is read back trusting them")
     if not isinstance(index, dict) or not index.get("repo") or not index.get("branch"):
         die("the sidecar declares no closure index ({ repo, branch }) — nothing to publish to")
     return declaration
@@ -113,6 +132,80 @@ def attic_target(cache_url: str) -> tuple:
     if match is None:
         die(f"{cache_url} is not an attic cache URL (https://<server>/<cache>)")
     return match.group(1), match.group(2)
+
+
+def pusher_kind(declaration: dict) -> str:
+    """WHICH client pushes the declaration's first substituter.
+
+    Absent means `attic` — every declaration written before this field existed
+    keeps working, and attic keeps deriving its server and cache from the URL,
+    as it always has. An odu cache STATES where it is pushed: its
+    `nix-cache-info` carries `Odu-Origin` and `Odu-Bucket`, and `odu cache push
+    --cache <substituter>` reads them. So a pusher is a KIND and nothing else —
+    there is no address in it to get wrong.
+
+    Strict about the shape: `{"kind": …}` and no other key. A misspelt key
+    would otherwise be silently dropped and the push would go to the wrong
+    place, which is the one outcome this field exists to prevent."""
+    raw = declaration.get("pusher", {"kind": "attic"})
+    if not isinstance(raw, dict):
+        die(f"the declaration's pusher must be an object (got {raw!r}) — "
+            '{"kind": "attic"} or {"kind": "odu"}')
+    kind = raw.get("kind")
+    if kind not in ("attic", "odu"):
+        die(f"the declaration's pusher kind {kind!r} is not one this publisher knows (attic, odu)")
+    extra = set(raw) - {"kind"}
+    if extra:
+        die(f"the declaration's pusher names {sorted(extra)}, which its {kind!r} kind does not take")
+    return kind
+
+
+def odu_pin() -> tuple:
+    """odu's source AND its hash, from THIS repository's npins pin — the
+    publisher installs nothing unpinned. The action ships beside the pin it runs
+    (a consumer using it remotely gets this repository's archive), so the file is
+    found from the script rather than from the caller's working directory."""
+    try:
+        sources = json.loads((REPO / "npins/sources.json").read_text())
+        pin = sources["pins"]["odu"]
+        url, digest = pin["url"], pin["hash"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as error:
+        die(f"npins/sources.json names no odu pin ({error}) — the odu pusher runs the pinned odu")
+    if not isinstance(url, str) or not isinstance(digest, str):
+        die("npins/sources.json's odu pin carries no url/hash — the odu pusher runs the pinned odu")
+    return url, digest
+
+
+def pinned(ref_url: str, ref_hash: str) -> str:
+    """A flake ref that is the PIN, not merely a URL: npins records the
+    archive's hash, and handing it over as the locked `narHash` means a branch
+    that moved (or a switched archive) cannot change what this step runs."""
+    separator = "&" if "?" in ref_url else "?"
+    return f"{ref_url}{separator}narHash={quote(ref_hash)}"
+
+
+def push_plan(cache: str, kind: str) -> dict:
+    """What a push of KIND to CACHE needs, beyond the cache URL itself.
+
+    `resolve` calls it so a malformed declaration fails before a closure is
+    built, and `push` calls it to run the client — the values are a pure
+    function of the same inputs, so the two cannot disagree about the target.
+    An odu push needs no address of its own: the cache states its push origin
+    and bucket, so the only fact left is WHICH odu runs — this repository's pin.
+
+    THE ONE THING STILL CHECKED ABOUT AN ODU SUBSTITUTER IS ITS SCHEME. `odu
+    cache push --cache <url>` reads `<url>/nix-cache-info` with the bucket
+    token as a Bearer header, so a plaintext URL would put the credential on
+    the wire — refused here, before a closure is built, rather than leaked."""
+    if kind == "attic":
+        server, cache_name = attic_target(cache)
+        return {"server": server, "cache-name": cache_name}
+    if urlsplit(cache).scheme != "https":
+        die(f"{cache} is not an https substituter — the odu pusher sends the bucket "
+            "token to <substituter>/nix-cache-info as a Bearer header, which must not "
+            "travel in clear")
+    pin_url, pin_hash = odu_pin()
+    return {"pin-url": pin_url, "pin-hash": pin_hash}
 
 
 def resolve(args) -> int:
@@ -150,14 +243,19 @@ def resolve(args) -> int:
         die(f"the declaration publishes to {declaration['index']['repo']}, "
             f"but this run is in {args.repository} — run it in the declared repository")
     cache = declaration["substituters"][0]
-    server, name = attic_target(cache)
+    kind = pusher_kind(declaration)
+    # Early refusal, before a closure is built: the pusher's own target must be
+    # derivable. `push` derives it again from the values printed below.
+    push_plan(cache, kind)
     outputs = {
         "installables": " ".join(installables),
         "rev-key": rev_key,
         "cache": cache,
-        "attic-server": server,
-        "attic-cache": name,
+        "pusher": kind,
         "index-branch": declaration["index"]["branch"],
+        # The declaration itself, on one line: `verify` reads the keys a
+        # consumer trusts the signed path by out of it, as a consumer does.
+        "declaration": json.dumps(declaration, separators=(",", ":")),
     }
     for key, value in outputs.items():
         print(f"{key}={value}")
@@ -215,13 +313,53 @@ def entries(directory: pathlib.Path, rev_key: str, system: str) -> list:
     return [(path.stem, json.loads(path.read_text())) for path in found]
 
 
-def paths(args) -> int:
-    """Every store path the entries name — the signed `ia` and, off darwin,
-    the content-addressed `ca` — one per line: what the cache must hold."""
-    for _, entry in entries(args.directory, args.rev_key, args.system):
-        print(entry["ia"])
-        if entry.get("ca"):
-            print(entry["ca"])
+def published(directory: pathlib.Path, rev_key: str, system: str) -> list:
+    """Every store path the entries name, as `(attr, form, path)` in entry order:
+    the signed `ia`, and off darwin the content-addressed `ca` too. What the
+    cache must hold, and what `verify` reads back — one list for both."""
+    return [(attr, form, path) for attr, entry in entries(directory, rev_key, system)
+            for form, path in (("ia", entry["ia"]), ("ca", entry.get("ca"))) if path]
+
+
+def store_paths(directory: pathlib.Path, rev_key: str, system: str) -> list:
+    """The paths of `published`, alone: what a pusher is handed."""
+    return [path for _, _, path in published(directory, rev_key, system)]
+
+
+def push(args) -> int:
+    """Push every store path the entries name, WHOLE, with the declaration's client.
+
+    Two clients, one path list. `attic push` takes its server and cache from the
+    substituter URL; `odu cache push --cache <substituter>` takes the SAME URL
+    and reads the cache's own `nix-cache-info` for the origin it pushes to and
+    the bucket it lands in, running the pinned odu — npins' url AND hash,
+    handed to Nix as a locked ref. Each computes the closures itself, so the list
+    is the entries' own roots: `ia` and, off darwin, `ca`.
+
+    THE CACHE MUST HOLD THE WHOLE CLOSURE. A consumer fetches with `nix copy
+    --from <this cache>`, which reads no other cache and stops at the first
+    path it lacks, so the nixpkgs paths an odu bucket skips by default go too:
+    `--whole`. An attic cache is pushed as it is configured; one that filters
+    upstream paths fails `verify` below, which is the right outcome.
+
+    odu's push has one success: every path stored (`200`), or a non-zero exit.
+    There is no "held, catching up" answer to wait on, so a green push is one the
+    verify step below can fetch back from."""
+    plan = push_plan(args.cache, args.pusher)
+    paths = store_paths(args.directory, args.rev_key, args.system)
+    if args.pusher == "attic":
+        if not args.attic_nixpkgs:
+            die("push --pusher attic needs --attic-nixpkgs — the caller's pinned nixpkgs")
+        token = os.environ.get("ATTIC_TOKEN", "")
+        if not token:
+            die("the attic pusher has no ATTIC_TOKEN — the declaration's cache needs its credential")
+        run(["nix", "profile", "add", f"{args.attic_nixpkgs}#attic-client"])
+        run(["attic", "login", "--set-default", "publish", plan["server"], token])
+        run(["attic", "push", "--stdin", f"publish:{plan['cache-name']}"], stdin=paths)
+    else:
+        run(["nix", "run", "--accept-flake-config",
+             f"{pinned(plan['pin-url'], plan['pin-hash'])}#odu",
+             "--", "cache", "push", "--whole", "--cache", args.cache, *paths])
     return 0
 
 
@@ -273,26 +411,45 @@ def smoke(args) -> int:
 
 
 def verify(args) -> int:
-    """What a consumer does, done here with the publishing Nix: import each
-    published content-addressed path from the cache into a throwaway store and
-    verify it. 2.34 and 2.35 refuse each other's rewrite (`ca hash mismatch
-    importing path`, agent-distro#102), so this is what says the publication
-    targets the Nix line consumers verify on."""
-    store = f"local?root={args.store_root}"
-    for attr, entry in entries(args.directory, args.rev_key, args.system):
-        ca = entry.get("ca")
-        if not ca:
-            continue
-        print(f"publish-closure: verify {attr}: importing {ca} from {args.cache}")
-        nix(["--extra-experimental-features", "nix-command",
-                       "copy", "--from", args.cache, "--to", store, ca])
-        nix(["--extra-experimental-features", "nix-command",
-                       "store", "verify", "--store", store, "--recursive", ca])
-    print("publish-closure: what was published imports and verifies")
+    """What a consumer does, done here: import every path the entries name — the
+    signed `ia`, and off darwin the content-addressed `ca` — from the cache
+    alone, each into an EMPTY store of its own with an empty narinfo cache, and
+    verify it. The consumer's command is `nix copy --from <cache> <path>`, which
+    reads no other cache, so a closure the cache does not hold whole fails here,
+    before any index names it. The signed path is imported trusting the
+    declaration's keys; the content-addressed one needs none. 2.34 and 2.35
+    refuse each other's rewrite (`ca hash mismatch importing path`,
+    agent-distro#102), so this is also what says the publication targets the Nix
+    line consumers verify on."""
+    trust = ["--extra-trusted-public-keys", " ".join(read_declaration(args.declaration)["trustedPublicKeys"])]
+    for attr, form, path in published(args.directory, args.rev_key, args.system):
+        root = pathlib.Path(args.store_root) / f"{attr}-{form}"
+        store = f"local?root={root}/store"
+        signed = trust if form == "ia" else []
+        # A FRESH narinfo cache: the build before this asked the same
+        # substituter about these paths, and a "not there" it remembered from
+        # then must not stand in for the cache's answer now.
+        env = dict(os.environ, XDG_CACHE_HOME=str(root / "xdg"))
+
+        def consumer(*command: str) -> str:
+            return nix(["--extra-experimental-features", "nix-command", *command], env=env)
+
+        print(f"publish-closure: verify {attr}: importing {form} {path} from {args.cache} "
+              "alone into an empty store")
+        consumer("copy", *signed, "--from", args.cache, "--to", store, path)
+        consumer("store", "verify", *signed, "--store", store, "--recursive", path)
+        closure = consumer("path-info", "--store", store, "--recursive", path).split()
+        print(f"publish-closure: verify {attr}: {form} imported and verified, {len(closure)} paths")
+    print("publish-closure: every published path imports from the cache alone and verifies")
     return 0
 
 
 def main(argv=None) -> int:
+    # EACH LINE AS IT HAPPENS. A step's stdout is a pipe, which Python would
+    # otherwise buffer to the end: a slow or hung import must name itself in
+    # the log while it runs, and a client this script runs (the push) writes
+    # to the same stream and must not overtake the line that announced it.
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -317,9 +474,13 @@ def main(argv=None) -> int:
     p.add_argument("installables", nargs="+")
     p.set_defaults(run=index)
 
-    p = sub.add_parser("paths")
-    entry_args(p)
-    p.set_defaults(run=paths)
+    parser_push = sub.add_parser("push")
+    entry_args(parser_push)
+    parser_push.add_argument("--cache", required=True, help="the declaration's first substituter")
+    parser_push.add_argument("--pusher", required=True, choices=["attic", "odu"])
+    parser_push.add_argument("--attic-nixpkgs", default="",
+                             help="the caller's pinned nixpkgs, to install attic-client from")
+    parser_push.set_defaults(run=push)
 
     p = sub.add_parser("smoke")
     entry_args(p)
@@ -331,6 +492,8 @@ def main(argv=None) -> int:
     entry_args(p)
     p.add_argument("--cache", required=True)
     p.add_argument("--store-root", required=True)
+    p.add_argument("--declaration", required=True,
+                   help="the declaration (as `resolve` printed it): its keys are what the signed path is trusted by")
     p.set_defaults(run=verify)
 
     args = parser.parse_args(argv)

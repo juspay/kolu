@@ -16,9 +16,16 @@
  *    · awaiting-count pill + finished-unseen amber count stay on the strip
  *      (an unseen tab also washes amber — `.host-tab[data-unseen]`);
  *    · padi/kaval detail lives in the diagnostics popover, not on the strip;
- *    · remove is in the popover with a confirm step.
+ *    · remove is in the popover with a confirm step;
+ *    · DRAG a remote tab to re-order the strip. The arrangement is a server
+ *      preference (`hostOrder`), so every browser and device shows it; the
+ *      ordering fold itself is `hostOrder.ts`, applied once at the membership
+ *      source (wire's `hostKeys` — the ONE ordered list every host LIST reads).
+ *      The local tab is pinned first and takes no part in the gesture.
  *  A click on the label switches the canvas (a synchronous signal write —
- *  `useEntry(activeHost)` re-keys, no reload).
+ *  `useEntry(activeHost)` re-keys, no reload). A finished DRAG's trailing click
+ *  is swallowed (`dragClickGuard`), so re-ordering a tab never also activates
+ *  it and grabbing the status dot never opens diagnostics.
  *
  *  NARROW-WINDOW STAGES (window resize only, never a host switch). Note this
  *  component only ever LIVES at `>= sm` (640px) — `useMobile.ts`'s
@@ -29,7 +36,7 @@
  *   2. Host names ellipsize tighter below `lg`.
  *   3. `md..lg` and up: once the chip row's measured content would overflow
  *      its available width, `computeVisibleHosts` (hostOverflow.ts) keeps
- *      the active chip + as many others as fit, in pool order, and folds
+ *      the active chip + as many others as fit, in the arranged order, and folds
  *      the rest into a trailing "⋯ +N" host switcher (`HostOverflowMenu`) —
  *      click an entry to switch. Strictly one row, fixed height: no wrap, no
  *      clip, no scroll (the old `overflow-x-auto` scroll fallback is
@@ -42,7 +49,17 @@
  *  → `client.hosts.add`. */
 
 import { useActiveHostSelector } from "./isActiveHost";
+import { conductorMode } from "../conductor/useConductorMode";
 
+import {
+  createSortable,
+  DragDropProvider,
+  type DropEvent,
+  type SortableHandle,
+  SortableProvider,
+  transformCss,
+} from "../dnd";
+import { createEventListener } from "@solid-primitives/event-listener";
 import { createMediaQuery } from "@solid-primitives/media";
 import { createResizeObserver } from "@solid-primitives/resize-observer";
 import {
@@ -52,25 +69,26 @@ import {
 } from "kolu-common/hostKey";
 import {
   type Component,
-  type JSX,
   createEffect,
   createMemo,
   createSignal,
+  createStore,
   For,
-  onCleanup,
   Show,
 } from "solid-js";
-import { createStore } from "solid-js/store";
-import { Portal } from "solid-js/web";
+import { Portal } from "@solidjs/web";
 import { AttentionTriplet } from "@kolu/solid-statepip";
 import { hostMarks } from "../attention/attentionMarks";
 import { jumpToAsking } from "../attention/attentionNav";
 import DocLink from "../ui/DocLink";
+import { refOnSettled } from "../ui/refWithRelease";
 import { surface } from "../ui/Surface";
 import { forwardsForHost } from "../forwards/useForwards";
 import { type AnchorSide, useAnchoredPopover } from "../ui/useAnchoredPopover";
 import { useServerIdentity } from "../useServerIdentity";
-import { activeHost, padiMap, setActiveHost } from "../wire";
+import { activeHost, hostKeys, padiMap, updatePreferences } from "../wire";
+import { foldEach } from "@kolu/surface/solid";
+import { selectHostTab } from "./selectHostTab";
 import { addHost } from "./addHost";
 import { focusOnMount } from "./focusOnMount";
 import {
@@ -78,6 +96,7 @@ import {
   toggleHostDiagnostics,
   useHostDiagnosticsSelector,
 } from "./useHostDiagnosticsOpen";
+import { HostChipShell } from "./HostChipShell";
 import { HostIdentityLabel } from "./HostIdentityLabel";
 import AgentDistroHostMark from "../agents/AgentDistroHostMark";
 import { forwardRingLabel, HostStatusDot } from "./HostStatusDot";
@@ -92,10 +111,14 @@ import {
   kavalChainOf,
 } from "./hostChipTone";
 import { useHostKavalChain } from "./useHostKaval";
+import { CONTEXTUAL_TIPS } from "../settings/tips";
+import { useTips } from "../settings/useTips";
 import { runAction } from "../runAction";
 import { computeVisibleHosts, type HostFit } from "./hostOverflow";
+import { sameMembers } from "@kolu/surface/solid";
 import { removeHost } from "./removeHost";
-import { useHostMembers } from "./useHostMembers";
+import { createDragClickGuard } from "./dragClickGuard";
+import { isPinnedHostKey, moveHostKey, reorderableHostKeys } from "./hostOrder";
 
 /** First-frame guess for a chip's width before the measuring row's
  *  ResizeObserver lands real DOM widths (jsdom/async). Measurement is truth;
@@ -120,59 +143,19 @@ const ADD_BUTTON_RESERVE: number = 38;
 const labelForKey: (key: string) => string = (key) =>
   hostLabel(decodeHostKey(key));
 
-/** Data-free geometry shared by the live chip and its measuring twin. */
-const HostChipShell: Component<{
-  host: HostKey;
-  decoration?: string;
-  tab?: JSX.HTMLAttributes<HTMLDivElement> & {
-    "data-asking"?: string;
-    "data-unseen"?: string;
-  };
-  diagnostics?: JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
-    "data-testid"?: string;
-  };
-  select?: JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
-    "data-testid"?: string;
-  };
-  status?: JSX.Element;
-  attention: JSX.Element;
-  /** The host's agents mark, right after the host name (nothing when agents are
-   *  off). The measuring twin renders it too, so a chip's width estimate counts
-   *  it and the strip keeps to one row. */
-  agents?: JSX.Element;
-  /** Pinned to the tab's bottom edge with no layout of its own — the
-   *  measuring twin leaves it out, since it adds no width to measure. */
-  stripe?: JSX.Element;
-}> = (props) => (
-  <div
-    {...props.tab}
-    class="host-tab relative flex h-8 items-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/50 has-[:focus-visible]:ring-inset"
-  >
-    <button
-      type="button"
-      {...props.diagnostics}
-      class="pointer-events-auto ml-2 flex h-7 w-4 shrink-0 items-center justify-center rounded-tl-[10px] transition-colors hover:bg-black/5 dark:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 cursor-pointer"
-    >
-      {props.status}
-    </button>
-    <button
-      type="button"
-      {...props.select}
-      class="pointer-events-auto flex h-8 items-center gap-1.5 pl-1 pr-2.5 transition-colors focus-visible:outline-none cursor-pointer"
-    >
-      <HostIdentityLabel
-        host={props.host}
-        labelClass={`truncate max-w-[5rem] lg:max-w-[10rem] font-medium${props.decoration ?? ""}`}
-      />
-    </button>
-    {props.agents}
-    {props.attention}
-    {props.stripe}
-  </div>
-);
-
 const HostChip: Component<{
   host: HostKey;
+  /** The chip's sortable, filled by {@link SortableHostChip} for a RE-ORDERABLE
+   *  (i.e. non-pinned) chip and left empty for the pinned one — which is
+   *  therefore neither draggable nor a drop target. The per-frame transform is
+   *  written to `element.style.transform` by an effect of its own, which is
+   *  what lets this chip root carry no spread and no `style` binding: Solid
+   *  groups every dynamic attribute on one element into ONE effect, so a
+   *  per-frame `style` here would re-read `isActive()` / `down()` → `glance()`
+   *  → `hostGlance(state(), kaval())` on every pointer move. */
+  drag?: SortableHandle;
+  /** Consume the click a finished drag leaves behind — see `dragClickGuard`. */
+  swallowClick?: () => boolean;
 }> = (props) => {
   // The PURE lens per chip (the host is fixed for this chip's lifetime — the `<For>`
   // gives each chip its own reactive owner, disposed when the host leaves the pool).
@@ -198,7 +181,7 @@ const HostChip: Component<{
   const isActive = () => selectedHost(encodeHostKey(props.host));
   // #2101 N4: the presented state composes the daemon chain — a padi-up host
   // whose kaval is down must not paint the connected green.
-  const kaval = useHostKavalChain(props.host);
+  const kaval = useHostKavalChain(() => props.host);
   const glance = () => hostGlance(state(), kaval());
   const down = () => glance().down;
   // Always-on connection status — also the diagnostics open control.
@@ -210,19 +193,61 @@ const HostChip: Component<{
   const isOpen = useHostDiagnosticsSelector();
   const diagOpen = () => isOpen(encKey);
 
-  let chipEl: HTMLDivElement | undefined;
+  // The chip's element as a SIGNAL, not a plain variable: the click guard is
+  // bound from the component body (a `ref` callback may not register a
+  // cleanup, which is what `makeEventListener` did here), so the binder needs
+  // a reactive target to attach to the frame the ref lands. Writing it from
+  // the ref callback is the one write a ref callback is allowed.
+  const [chipEl, setChipEl] = createSignal<HTMLDivElement>();
+  // The drag transform, straight onto the node (see the `drag` prop's doc):
+  // only the carried chip and the chips its preview shifts re-run this. The
+  // element comes from the compute too — the effect phase reads nothing.
+  createEffect(
+    () => ({ transform: props.drag?.transform(), el: chipEl() }),
+    ({ transform, el }) => {
+      if (!transform || el === undefined) return;
+      el.style.transform = transformCss(transform);
+    },
+  );
+  // A finished drag's trailing `click` can land on whichever of the chip's two
+  // buttons the gesture started on — switching host, or toggling diagnostics.
+  // Swallow it in the CAPTURE phase, before either button's (delegated)
+  // handler runs. The pinned chip passes no guard, so nothing is ever
+  // swallowed there. Bound here rather than in the ref: the binder's teardown
+  // is an effect's returned cleanup, which a ref callback cannot own.
+  createEventListener(
+    chipEl,
+    "click",
+    (e) => {
+      if (props.swallowClick?.() !== true) return;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+    { capture: true },
+  );
+  // The details panel hangs off this chip only through a click on its pip.
+  // When the chip unmounts (overflow fit, the `md` row going away) the undo
+  // of its settled step takes the panel back, so the panel does not stay
+  // floating against a detached node.
+  const anchorRef = refOnSettled<HTMLDivElement>(
+    (el) => () => releaseHostDiagnosticsAnchor(el),
+  );
+  const chipRef = (el: HTMLDivElement) => {
+    setChipEl(el);
+    // A re-orderable chip is the sortable AND its own drag handle: a
+    // press anywhere on it picks it up. The pinned chip has no sortable.
+    props.drag?.ref(el);
+    props.drag?.handleRef(el);
+    anchorRef(el);
+  };
 
   // UNIFORM SHAPE: measurable SIZE never depends on `isActive()` — only
-  // border/bg/text COLOR. Identity switches; status pip opens diagnostics.
+  // border/bg/text COLOR, and the drag transform is a translate, so a chip keeps
+  // its width while it is being carried. Identity switches; status pip opens
+  // diagnostics.
   return (
     <div
-      ref={(el) => {
-        chipEl = el;
-        // This chip owns the element it hands the panel: when it unmounts
-        // (overflow fit, the `md` row going away) the panel must not stay
-        // floating against a detached node.
-        onCleanup(() => releaseHostDiagnosticsAnchor(el));
-      }}
+      ref={chipRef}
       class="group -mb-px flex items-center shrink-0 text-xs"
       data-testid="host-chip"
       data-host={encKey}
@@ -232,6 +257,8 @@ const HostChip: Component<{
       <HostChipShell
         host={props.host}
         decoration={glance().labelDecoration}
+        active={isActive()}
+        down={down()}
         tab={{
           style: { "--host-hue": hostHue(props.host) },
           "data-asking": marks.asking() > 0 && !isActive() ? "" : undefined,
@@ -239,16 +266,11 @@ const HostChip: Component<{
             marks.unseenFinished() > 0 && marks.asking() === 0 && !isActive()
               ? ""
               : undefined,
-          classList: {
-            "host-tab-active": isActive(),
-            "host-tab-idle": !isActive() && !down(),
-            "host-tab-down": down(),
-          },
         }}
         diagnostics={{
           "data-testid": "host-diagnostics-open",
           "aria-haspopup": "dialog",
-          "aria-expanded": diagOpen(),
+          "aria-expanded": diagOpen() ? "true" : "false",
           "aria-label": `Details for ${name()} — ${glance().title}${activeSuffix()}${forwardCount() > 0 ? `, ${forwardRingLabel(forwardCount())}` : ""}`,
           title: `${glance().title}${activeSuffix()} — click for details`,
           onClick: (e) => {
@@ -256,23 +278,24 @@ const HostChip: Component<{
             // The pip is INSIDE the chip, so the ref is set by the time it
             // can be clicked — fail loudly if that ever stops holding rather
             // than eating the click.
-            if (chipEl === undefined)
+            const el = chipEl();
+            if (el === undefined)
               throw new Error("host chip has no element to hang details off");
-            toggleHostDiagnostics(encKey, chipEl);
+            toggleHostDiagnostics(encKey, el);
           },
         }}
         select={{
           role: "tab",
-          "aria-selected": isActive(),
+          "aria-selected": isActive() ? "true" : "false",
           "data-testid": "host-select",
-          classList: {
-            "text-fg": isActive() && !down(),
-            "text-fg-2 hover:text-fg": !isActive() && !down(),
-            "text-fg-3": down(),
-          },
-          onClick: () => {
-            if (!isActive()) setActiveHost(props.host);
-          },
+          // Picking a host tab is also how you LEAVE the conductor, which
+          // is why the already-active tab is not a no-op — see `selectHostTab`.
+          // No `class` here: the shell owns every element's one class
+          // expression now (`HostChipShell`), and a bag that carried one would
+          // be the second authority #2351 removed.
+          // Nothing reads the new host after the switch, so the write stays
+          // staged: no `flush`.
+          onClick: () => selectHostTab(props.host),
           title: `${name()} — ${glance().title}${activeSuffix()}`,
         }}
         status={
@@ -304,6 +327,22 @@ const HostChip: Component<{
   );
 };
 
+/** A RE-ORDERABLE chip — the whole tab is one sortable (`createSortable` needs
+ *  its own reactive owner, hence a component rather than a call inside the
+ *  `<For>` body). Only non-pinned hosts get one: the local host is the pool's
+ *  unremovable default and the always-available escape hatch, so it is pinned
+ *  first, is not draggable, and — not being a droppable — nothing can land
+ *  before it. */
+const SortableHostChip: Component<{ hostKey: string }> = (props) => {
+  const sortable = createSortable(() => props.hostKey);
+  // `props.hostKey` is this chip's identity for its whole lifetime (the row's
+  // `<For>` is keyed by the encoded string), so the host decodes exactly once —
+  // the referential stability `HostChip`'s per-host lenses rest on.
+  const host = decodeHostKey(props.hostKey);
+  const swallowClick = createDragClickGuard(sortable.isActiveDraggable);
+  return <HostChip host={host} drag={sortable} swallowClick={swallowClick} />;
+};
+
 /** One row inside the overflow/narrow host switcher — same vocabulary as the
  *  strip (status pip + Home/hostname; no dual-daemon marks). */
 const HostSwitcherRow: Component<{
@@ -316,25 +355,29 @@ const HostSwitcherRow: Component<{
   const selectedHost = useActiveHostSelector();
   const isActive = () => selectedHost(props.hostKey);
   const state = () => padiMap.entry(host).state();
-  const kaval = useHostKavalChain(host);
+  const kaval = useHostKavalChain(() => host);
   const glance = () => hostGlance(state(), kaval());
   const down = () => glance().down;
   const statusDot = () => chipStatusDot(host, state(), kaval());
   const marks = hostMarks(props.hostKey);
   const pickHost = () => {
-    if (!isActive()) setActiveHost(host);
+    // The switch and the sheet closing are two writes with no read between
+    // them: unflushed, both land in the one update.
+    selectHostTab(host);
     props.onPicked();
   };
 
   return (
     <div
-      class="group/host-row relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-lg p-1.5 pl-2.5 transition-colors"
-      classList={{
-        "bg-accent/20 ring-2 ring-accent/65": isActive() && !down(),
-        "bg-surface-1/55 ring-1 ring-edge/70 hover:bg-surface-2/85 hover:ring-edge-bright/80":
-          !isActive() && !down(),
-        "opacity-70 ring-1 ring-danger/40": down(),
-      }}
+      class={[
+        "group/host-row relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-lg p-1.5 pl-2.5 transition-colors",
+        {
+          "bg-accent/20 ring-2 ring-accent/65": isActive() && !down(),
+          "bg-surface-1/55 ring-1 ring-edge/70 hover:bg-surface-2/85 hover:ring-edge-bright/80":
+            !isActive() && !down(),
+          "opacity-70 ring-1 ring-danger/40": down(),
+        },
+      ]}
       data-active={isActive() ? "" : undefined}
       data-down={down() ? "" : undefined}
     >
@@ -358,12 +401,14 @@ const HostSwitcherRow: Component<{
         />
         <span class="min-w-0 flex-1">
           <span
-            class="flex min-w-0 items-center gap-1.5 text-xs font-medium"
-            classList={{
-              "text-fg": isActive() && !down(),
-              "text-fg-2": !isActive() && !down(),
-              "text-fg-3": down(),
-            }}
+            class={[
+              "flex min-w-0 items-center gap-1.5 text-xs font-medium",
+              {
+                "text-fg": isActive() && !down(),
+                "text-fg-2": !isActive() && !down(),
+                "text-fg-3": down(),
+              },
+            ]}
           >
             <HostIdentityLabel
               host={host}
@@ -376,12 +421,14 @@ const HostSwitcherRow: Component<{
             </Show>
           </span>
           <span
-            class="block truncate text-[10px] leading-3"
-            classList={{
-              "text-accent": isActive() && !down(),
-              "text-fg-3": !isActive() && !down(),
-              "text-danger": down(),
-            }}
+            class={[
+              "block truncate text-[10px] leading-3",
+              {
+                "text-accent": isActive() && !down(),
+                "text-fg-3": !isActive() && !down(),
+                "text-danger": down(),
+              },
+            ]}
           >
             {glance().short}
           </span>
@@ -506,11 +553,15 @@ const HostOverflowMenu: Component<{ hosts: string[] }> = (props) => {
 };
 
 /** Narrow multi-host range (`sm..md`): one tab-shaped unit — the active host
- *  status pip + identity, opening an anchored host switcher. */
+ *  status pip + identity, opening an anchored host switcher. It names the host
+ *  the canvas belongs to, and it is LIT only while that canvas is on screen:
+ *  in the Conductor the conductor's tab is the current one, so this unit rests
+ *  like any other tab that is not where you are. */
 const HostDropdownSwitcher: Component<{ hosts: HostKey[] }> = (props) => {
   const [open, setOpen] = createSignal(false);
   let triggerEl: HTMLButtonElement | undefined;
   const active = () => activeHost();
+  const current = () => !conductorMode();
   const state = () => padiMap.entry(active()).state();
   // The ACTIVE host's chain, read through the active-host memo rather than a
   // per-host subscription: this switcher re-points at whatever host is active, and
@@ -527,8 +578,14 @@ const HostDropdownSwitcher: Component<{ hosts: HostKey[] }> = (props) => {
       <div
         role="tablist"
         aria-label="Hosts"
-        class="host-tab host-tab-active -mb-px flex h-8 items-center shrink-0 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/50"
-        classList={{ "host-tab-down": down() }}
+        class={[
+          "host-tab -mb-px flex h-8 items-center shrink-0 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/50",
+          {
+            "host-tab-active": current(),
+            "host-tab-idle": !current() && !down(),
+            "host-tab-down": down(),
+          },
+        ]}
         style={{ "--host-hue": hostHue(active()) }}
         data-testid="host-dropdown-switcher"
         data-down={down() ? "" : undefined}
@@ -536,11 +593,13 @@ const HostDropdownSwitcher: Component<{ hosts: HostKey[] }> = (props) => {
         <button
           type="button"
           role="tab"
-          aria-selected="true"
-          aria-expanded={open()}
+          aria-selected={current() ? "true" : "false"}
+          aria-expanded={open() ? "true" : "false"}
           ref={triggerEl}
-          class="pointer-events-auto flex h-8 items-center gap-1.5 pl-2.5 pr-2 text-xs transition-colors focus-visible:outline-none cursor-pointer"
-          classList={{ "text-fg": !down(), "text-fg-3": down() }}
+          class={[
+            "pointer-events-auto flex h-8 items-center gap-1.5 pl-2.5 pr-2 text-xs transition-colors focus-visible:outline-none cursor-pointer",
+            { "text-fg": !down(), "text-fg-3": down() },
+          ]}
           aria-label={`Switch host — currently ${hostLabel(active())}`}
           title={`Switch host — currently ${hostLabel(active())}`}
           onClick={() => setOpen((v) => !v)}
@@ -598,9 +657,8 @@ const AddHostAffordance: Component = () => {
   // Focus the input the frame the popover mounts it (the ref isn't attached on
   // the tick `open()` flips, so defer past mount; `isConnected` guards a
   // dismiss that beats the microtask).
-  createEffect(() => {
-    if (!open()) return;
-    focusOnMount(inputEl);
+  createEffect(open, (isOpen) => {
+    if (isOpen) focusOnMount(inputEl);
   });
   // The add MECHANISM (parse · hosts.add · activate-on-join · error toast) is
   // the shared `addHost`; this popover supplies only its own cleanup on success.
@@ -622,7 +680,7 @@ const AddHostAffordance: Component = () => {
         class="pointer-events-auto shrink-0 h-8 w-8 inline-flex items-center justify-center rounded-lg text-fg-3 transition-colors hover:bg-surface-1/60 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 cursor-pointer"
         aria-label="Add a host"
         title="Add a host (ssh target)"
-        aria-expanded={open()}
+        aria-expanded={open() ? "true" : "false"}
         onClick={() => setOpen((v) => !v)}
       >
         +
@@ -652,7 +710,14 @@ const AddHostAffordance: Component = () => {
               onInput={(e) => setDraft(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") submit();
-                if (e.key === "Escape") setOpen(false);
+                if (e.key === "Escape") {
+                  // CONSUME the key. A window-level `Escape` reader (the
+                  // conductor pane leaving its mode) acts on an unhandled
+                  // press, so without this one press would close this panel
+                  // AND drop the conversation behind it.
+                  e.preventDefault();
+                  setOpen(false);
+                }
               }}
             />
           </div>
@@ -666,9 +731,10 @@ const HostSelectorStrip: Component = () => {
   // Multi-host chrome is NO LONGER gated on `KOLU_PADI_HOST`: every pool member
   // gets a chip and the "+ add a host" affordance is always present. With no
   // seed the pool is just the local host, so this renders exactly the local
-  // chip + "+". `useHostMembers` owns the `padiMap.entries` subscription +
-  // `onError` (shared with the mobile row).
-  const renderableHosts = useHostMembers();
+  // chip + "+". `hostKeys` (wire.ts) is the ONE ordered host list — the
+  // app-lifetime `padiMap.entries` membership folded through the `hostOrder`
+  // preference, memoised there, so every surface that lists hosts agrees.
+  const { announceTip } = useTips();
 
   // WHICH host's details are open is a module singleton
   // (`useHostDiagnosticsOpen`), and the panel mounts once at the shell
@@ -684,36 +750,56 @@ const HostSelectorStrip: Component = () => {
   // `computeVisibleHosts` is the pure decision function; this component only
   // supplies its two reactive inputs (per-chip widths, the row's own
   // available width).
-  let containerRef: HTMLDivElement | undefined;
+  // The row's element as a SIGNAL, not a plain `let`: `createResizeObserver`
+  // reads its target inside an effect's COMPUTE, which runs while this body is
+  // still executing — before the returned JSX assigns any `ref`. A plain
+  // variable is read once as `undefined` and never revisited, so the row is
+  // never observed, its width stays 0, the budget below goes negative and
+  // every host but the active one folds into "⋯ +N" however much room the
+  // strip has. A twin entering `measureEls` below in its settled step re-runs
+  // that list's compute in the next round of the same flush.
+  const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
   const [containerWidth, setContainerWidth] = createSignal(0);
-  createResizeObserver(
-    () => containerRef,
-    (rect) => setContainerWidth(rect.width),
-  );
+  createResizeObserver(containerEl, (rect) => setContainerWidth(rect.width));
 
   const [chipWidths, setChipWidths] = createStore<Record<string, number>>({});
-  const [measureRefs, setMeasureRefs] = createStore<
-    Record<string, HTMLDivElement | undefined>
-  >({});
+  // The twins the observer holds are ONE list in ONE signal, not a store
+  // keyed by host: `createResizeObserver` reads its target inside an effect's
+  // compute, so a store read per host made that effect's source count the
+  // pool's size — wide for a large pool (`WIDE_SCOPE_DEPS`). Each twin enters
+  // the list in its item's settled step and leaves in that step's undo.
+  const [measureEls, setMeasureEls] = createSignal<readonly HTMLDivElement[]>(
+    [],
+  );
   createResizeObserver(
-    () =>
-      Object.values(measureRefs).filter(
-        (el): el is HTMLDivElement => el !== undefined,
-      ),
+    () => [...measureEls()],
     (rect, el) => {
       const key = el.dataset.hostKey;
-      if (key) setChipWidths(key, rect.width);
+      if (key)
+        setChipWidths((widths) => {
+          widths[key] = rect.width;
+        });
     },
   );
 
-  const chipFits = createMemo<HostFit[]>(() =>
-    renderableHosts().map((h) => {
-      const key = encodeHostKey(h);
-      return { key, width: chipWidths[key] ?? FIRST_FRAME_CHIP_WIDTH_GUESS };
+  // ONE ROW PER HOST, joined a chunk at a time. Each chip's measured width is
+  // its own store leaf, so a single memo mapping the pool took a source per
+  // host — a deep pool put this scope past the wide-scope judge
+  // (`WIDE_SCOPE_DEPS`), and every measurement tick re-ran the
+  // whole fit. A row re-runs for its own chip alone.
+  const chipFits = foldEach(
+    "hostStrip.chipFits",
+    () => hostKeys().map(encodeHostKey),
+    (key): HostFit => ({
+      key,
+      width: chipWidths[key] ?? FIRST_FRAME_CHIP_WIDTH_GUESS,
     }),
+    (a, b) => a.key === b.key && a.width === b.width,
   );
   // The "+ add a host" affordance is always present now, so its width is always
-  // reserved from the chips' fit budget.
+  // reserved from the chips' fit budget. Nothing else in the row needs room
+  // taken from it: the Conductor's tab sits BEFORE this strip as a `shrink-0`
+  // sibling, so this strip's own width is already what is left after it.
   const chipsBudget = createMemo(() => containerWidth() - ADD_BUTTON_RESERVE);
   // `hostFit()` returns fresh `{visible, overflowed}` arrays of CANONICAL string
   // keys on every recompute (it re-runs whenever `activeHost()` changes, even
@@ -735,9 +821,51 @@ const HostSelectorStrip: Component = () => {
     ),
   );
 
+  // ── Drag to re-order (desktop strip only) ─────────────────────────────
+  // The sortable ids: the SEATED chips minus the pinned one, in rendered order —
+  // `SortableProvider` reads index positions off this list. `hostFit()`
+  // republishes on every host switch, so the filter would mint a fresh array
+  // for an unchanged seating; the gate keeps the prior reference and spares the
+  // whole drag graph below it.
+  const draggableVisible = createMemo(
+    () => hostFit().visible.filter((key) => !isPinnedHostKey(key)),
+    { equals: sameMembers },
+  );
+  // The first strip holding two SEATED remote tabs — the first moment a drag
+  // changes anything (one remote beside the pinned local tab has nowhere to
+  // go). The tip announces the gesture there, then never again — and "never
+  // again" is the tip's own due-ness, folded into this moment by
+  // `announceTip`.
+  announceTip(
+    CONTEXTUAL_TIPS.hostRearrange,
+    () => draggableVisible().length > 1,
+  );
+  /** A drop writes the WHOLE next arrangement — every re-orderable member,
+   *  seated or overflowed — so the stored order stays a total list and the next
+   *  merge rule stays one. `updatePreferences` owns the failure report (a toast
+   *  carrying the server's own message); there is no local fallback order to
+   *  fall back to, and a write that failed must not look like it landed.
+   *
+   *  The drop target is a HOST, not a seat. When the active host was pulled out
+   *  of the overflow it sits LAST on the strip while keeping its own slot in the
+   *  arrangement (`computeVisibleHosts` borrows it a seat, never a position), so
+   *  dropping onto it moves the dragged host to that real slot — which may be
+   *  inside the overflow. Deliberate: the arrangement is the thing being edited,
+   *  and a borrowed seat is a width accident, not an order the user set. */
+  const dropHost = ({ sourceId, targetId }: DropEvent): void => {
+    if (targetId === null || sourceId === targetId) return;
+    updatePreferences({
+      hostOrder: moveHostKey(
+        reorderableHostKeys(hostKeys()),
+        sourceId,
+        targetId,
+      ),
+    });
+  };
+
   return (
     <div
-      ref={containerRef}
+      ref={setContainerEl}
       // `flex-1` is LOAD-BEARING, not decorative: ChromeBar's wrapper around
       // this component is itself `flex-1 min-w-0` so it fills the header's
       // leftover space regardless of content — but a flex item WITHOUT its
@@ -758,23 +886,46 @@ const HostSelectorStrip: Component = () => {
        *  `md:hidden`, which double-filled dual-daemon slots on the active
        *  host. Split is keyed on `md` (768px), not `sm` — ChromeBar never
        *  mounts below `sm` (phone chrome). */}
-      <div classList={{ hidden: atMd() }} inert={atMd()}>
-        <HostDropdownSwitcher hosts={renderableHosts()} />
+      <div class={{ hidden: atMd() }} inert={atMd()}>
+        <HostDropdownSwitcher hosts={hostKeys()} />
       </div>
-      <div classList={{ hidden: !atMd() }} inert={!atMd()}>
-        <div
-          role="tablist"
-          aria-label="Hosts"
-          class="host-tablist flex items-end gap-0.5 min-w-0 flex-nowrap"
-          data-testid="host-chip-row"
-        >
-          <For each={hostFit().visible}>
-            {(key) => <HostChip host={decodeHostKey(key)} />}
-          </For>
-          <Show when={hostFit().overflowed.length > 0}>
-            <HostOverflowMenu hosts={hostFit().overflowed} />
-          </Show>
-        </div>
+      <div class={{ hidden: !atMd() }} inert={!atMd()}>
+        {/* The strip's OWN drag scope, so a chip drag can never surface to
+         *  the canvas's — sortables join the NEAREST drag scope, and the
+         *  nest is the isolation (the dock makes the same nest for the same
+         *  reason). Desktop only: the narrow dropdown switcher and the phone
+         *  host row are lists, not a strip, and have no re-order gesture. */}
+        <DragDropProvider onDragEnd={dropHost}>
+          {/* Only the chips the fit computation SEATED are sortables, so only
+           *  they are drop targets; a host folded into "⋯ +N" keeps its
+           *  relative slot through a drag it took no part in (`moveHostKey`
+           *  splices over the WHOLE re-orderable list). The local chip is
+           *  absent from these ids on purpose — see `SortableHostChip`. */}
+          <SortableProvider ids={draggableVisible()}>
+            <div
+              role="tablist"
+              aria-label="Hosts"
+              class="host-tablist flex items-end gap-0.5 min-w-0 flex-nowrap"
+              data-testid="host-chip-row"
+            >
+              {/* A row's key never changes for that row (the `<For>` is keyed by
+               *  it), so "is this the pinned tab?" is decided ONCE at mount —
+               *  a plain conditional, not a reactive `<Show>` boundary. */}
+              <For each={hostFit().visible}>
+                {(key) =>
+                  isPinnedHostKey(key) ? (
+                    <HostChip host={decodeHostKey(key)} />
+                  ) : (
+                    <SortableHostChip hostKey={key} />
+                  )
+                }
+              </For>
+              <Show when={hostFit().overflowed.length > 0}>
+                <HostOverflowMenu hosts={hostFit().overflowed} />
+              </Show>
+            </div>
+          </SortableProvider>
+        </DragDropProvider>
       </div>
 
       {/* Hidden measuring row — off-screen (position absolute, so it never
@@ -792,16 +943,18 @@ const HostSelectorStrip: Component = () => {
         aria-hidden="true"
         class="invisible pointer-events-none absolute left-0 top-0 flex items-center gap-1.5"
       >
-        <For each={renderableHosts()}>
+        <For each={hostKeys()}>
           {(host) => {
             const key = encodeHostKey(host);
-            onCleanup(() => setMeasureRefs(key, undefined));
+            // This twin enters the observed list once its item has settled
+            // and leaves it in the undo that step returns, so a departed host
+            // leaves no element for the measuring observer to hold.
+            const measureRef = refOnSettled<HTMLDivElement>((el) => {
+              setMeasureEls((els) => [...els, el]);
+              return () => setMeasureEls((els) => els.filter((x) => x !== el));
+            });
             return (
-              <div
-                ref={(el) => setMeasureRefs(key, el)}
-                data-host-key={key}
-                class="shrink-0"
-              >
+              <div ref={measureRef} data-host-key={key} class="shrink-0">
                 <div class="group -mb-px flex items-center shrink-0 text-xs">
                   <HostChipShell
                     host={host}

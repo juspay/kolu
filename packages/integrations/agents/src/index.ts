@@ -6,8 +6,9 @@
  *  record padi folds, and the flattened env-key list `padiBinding` forwards
  *  server→padi. */
 
-import type { AgentPlugin } from "anyagent";
+import { type AgentPlugin, programStatusApps } from "anyagent";
 import type { Fetcher } from "kolu-transcript-core";
+import { antigravityPlugin } from "kolu-antigravity";
 import { claudeCodePlugin } from "kolu-claude-code";
 import { codexPlugin } from "kolu-codex";
 import { grokPlugin } from "kolu-grok";
@@ -32,7 +33,16 @@ export const AGENT_PLUGINS: {
   pi: piPlugin,
   omp: ompPlugin,
   xyne: xynePlugin,
+  antigravity: antigravityPlugin,
 };
+
+/** The `app` names known agents' Program Status reports carry, read off each
+ *  agent's own `programStatus` declaration — never a hand-kept list. padi
+ *  tells an agent's record from a program's by it. Built at load, so an agent
+ *  that reads reports without naming them fails here, loudly. */
+export const AGENT_STATUS_APPS: ReadonlySet<string> = programStatusApps(
+  Object.values(AGENT_PLUGINS).map((plugin) => plugin.adapter),
+);
 
 /** Every agent-detection dir/db override env key, flattened from the plugins.
  *  The server→padi hop forwards these so a built, forced-detached deployment

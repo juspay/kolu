@@ -31,9 +31,10 @@ import {
 import { serveOverStdio, type ServeOverStdioEnd } from "../peer-server";
 import { implementSurface } from "../server";
 import { stdioLink } from "./stdio";
-import type { WireLink } from "./wire";
+import type { SelfEnd, WireLink } from "./wire";
 
-/** The surface both files exercise: a unary `math.add`, plus a stream whose
+/** The surface the stdio files exercise: a unary `math.add`, a unary
+ *  `math.stall` that never answers (a call held IN FLIGHT), plus a stream whose
  *  `to: 0` arm means "emit one frame, then never end" — the probe for "the
  *  server stops producing when the consumer goes away". */
 export const loopbackSurface = defineSurface({
@@ -41,6 +42,10 @@ export const loopbackSurface = defineSurface({
     math: {
       add: {
         input: Schema.Struct({ a: Schema.Number, b: Schema.Number }),
+        output: Schema.Number,
+      },
+      stall: {
+        input: Schema.Struct({}),
         output: Schema.Number,
       },
     },
@@ -58,7 +63,10 @@ export const loopbackSurface = defineSurface({
 export function buildLoopbackRuntime(onFinalize?: () => void) {
   return implementSurface(loopbackSurface, {
     procedures: {
-      math: { add: ({ input }) => Effect.succeed(input.a + input.b) },
+      math: {
+        add: ({ input }) => Effect.succeed(input.a + input.b),
+        stall: () => Effect.never,
+      },
     },
     streams: {
       counter: {
@@ -98,6 +106,7 @@ export interface LoopbackWired {
 export async function wiredLoopback(opts?: {
   readonly onFinalize?: () => void;
   readonly describe?: string;
+  readonly onSelfEnd?: (end: SelfEnd) => void;
 }): Promise<LoopbackWired> {
   const runtime = buildLoopbackRuntime(opts?.onFinalize);
   const pair = createLoopbackPair();
@@ -112,6 +121,7 @@ export async function wiredLoopback(opts?: {
     read: pair.client.read,
     write: pair.client.write,
     readiness,
+    onSelfEnd: opts?.onSelfEnd,
   });
   return {
     link,

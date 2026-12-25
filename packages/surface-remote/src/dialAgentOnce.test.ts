@@ -228,16 +228,11 @@ describe("dialAgentOnce: deferred drv resolution", () => {
     });
   });
 
-  it("forwards BOTH halves of link silence — keepalive AND liveness", async () => {
-    // The two are a coupled pair, and this facade is the one seam that owns
-    // both: `keepalive` governs the DIALLING phases while the session's own
-    // watchdog governs a CONNECTED link and force-cycles it at ≈25s by default
-    // (`keepaliveOrdering.test.ts`). Forwarding only `keepalive` would make a
-    // raised CI policy provably inert here — on exactly the path every `--host`
-    // CLI and unattended runner takes — with the documented remedy unreachable
-    // without abandoning `dialAgentOnce` altogether.
+  it("forwards the ssh keepalive policy to the connector", async () => {
+    // The one seam every `--host` CLI and unattended runner dials through: a
+    // raised CI policy that stopped here would be provably inert on exactly
+    // that path.
     const keepalive = CI_KEEPALIVE;
-    const liveness = { intervalMs: 240_000, timeoutMs: 60_000 };
     fakeSession({});
     await dialAgentOnce({
       host: "nix@prod",
@@ -248,26 +243,8 @@ describe("dialAgentOnce: deferred drv resolution", () => {
       localEnv: {},
       probe: () => Effect.succeed(undefined),
       keepalive,
-      liveness,
     });
     expect(sshOpts()).toMatchObject({ keepalive });
-    expect(h.sessions[0]?.opts).toMatchObject({ liveness });
-  });
-
-  it("leaves liveness undefined when none given — the ≈25s default stands", async () => {
-    fakeSession({});
-    await dialAgentOnce({
-      host: "nix@prod",
-      surface: dialSurface,
-      package: "agent",
-      binary: "agent",
-      fatalPrefix: "agent:",
-      localEnv: {},
-      probe: () => Effect.succeed(undefined),
-    });
-    expect(
-      (h.sessions[0]?.opts as { liveness?: unknown }).liveness,
-    ).toBeUndefined();
   });
 
   it("leaves extraArgs undefined when none given (discover-by-default)", async () => {

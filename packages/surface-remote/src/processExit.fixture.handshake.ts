@@ -27,7 +27,6 @@ const session = makeSession<{ hello: () => Promise<void> }>({
       closed: new Promise<never>(() => {
         /* never settles; holds no handle */
       }),
-      isAlive: () => Promise.resolve(),
       teardown: () => {
         /* nothing to tear down */
       },

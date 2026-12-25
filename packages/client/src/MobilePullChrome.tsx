@@ -13,12 +13,16 @@
  *  that class uniformly: the handle is reachable while a host comes up, fails,
  *  or has zero terminals, exactly as the desktop host strip always is.
  *
- *  The handle shows the ACTIVE terminal's compact meta when there is one (the
- *  `workspace` case) and a plain "kolu" otherwise — so a not-yet-connected host
- *  reads cleanly without a stale terminal title. */
+ *  The handle names WHERE YOU ARE: the Conductor while it is the current
+ *  place, otherwise the ACTIVE terminal's compact meta when there is one (the
+ *  `workspace` case) and a plain "kolu" otherwise — so a not-yet-connected
+ *  host reads cleanly without a stale terminal title, and the conversation is
+ *  never captioned with a terminal it is not showing. */
 
-import Drawer from "@corvu/drawer";
+import Drawer from "@corvu-next/drawer";
 import { type Component, Show } from "solid-js";
+import { useConductorBadge } from "./conductor/useConductorFacts";
+import { conductorMode } from "./conductor/useConductorMode";
 import MobileChromeSheet from "./MobileChromeSheet";
 import type { WsStatus } from "./rpc/rpc";
 import { TerminalMetaCompact } from "./terminal/TerminalMeta";
@@ -35,12 +39,6 @@ import { clientStale, StaleBadge } from "./ui/StaleBadge";
  *  opening. Sits above the browser's tap-slop (≈10px) and below a casual finger
  *  jitter so a real tap still opens via the click handler. */
 const PULL_OPEN_THRESHOLD = 24;
-/** Corvu @0.2.4 defaults `snapPoints` to `[0, 1]`, but on the mouse-click open
- *  path it reads the signal before the default attaches and trips a
- *  reactive-ordering bug (#977). Passing the value explicitly sidesteps it;
- *  touch-driven opens hit a different code path and never trip the bug. Delete
- *  on the Corvu upgrade that fixes #977. */
-const CORVU_SNAP_WORKAROUND: [number, number] = [0, 1];
 
 const MobilePullChrome: Component<{
   status: WsStatus;
@@ -48,6 +46,8 @@ const MobilePullChrome: Component<{
   onOpenPalette: () => void;
 }> = (props) => {
   const store = useTerminalStore();
+  // The one count of what is waiting on you — the tab's and the OS badge's.
+  const badge = useConductorBadge();
   // The open state is a module singleton (`useChromeDrawer`, imported aliased
   // above) so the `#/settings` deep link can raise the drawer that hosts the
   // settings popover on touch.
@@ -109,14 +109,27 @@ const MobilePullChrome: Component<{
         <span class="w-16 h-2 rounded-full bg-fg-3/40" aria-hidden="true" />
         <div class="flex items-center gap-2 w-full">
           <Show
-            when={activeRow()}
-            fallback={<span class="text-sm text-fg-2">kolu</span>}
+            when={!conductorMode()}
+            fallback={
+              <span
+                data-testid="mobile-handle-conductor"
+                class="flex items-center gap-1.5 text-sm font-medium text-accent"
+              >
+                <span aria-hidden="true">◆</span>
+                Conductor
+              </span>
+            }
           >
-            {(row) => (
-              <div data-testid="mobile-tile-titlebar" class="flex-1 min-w-0">
-                <TerminalMetaCompact info={row().info} meta={row().meta} />
-              </div>
-            )}
+            <Show
+              when={activeRow()}
+              fallback={<span class="text-sm text-fg-2">kolu</span>}
+            >
+              {(row) => (
+                <div data-testid="mobile-tile-titlebar" class="flex-1 min-w-0">
+                  <TerminalMetaCompact info={row().info} meta={row().meta} />
+                </div>
+              )}
+            </Show>
           </Show>
           {/* At-a-glance "client out of sync with server" catch — the mobile
            *  echo of the desktop rail's `≠ srv` badge, on the always-visible
@@ -127,17 +140,29 @@ const MobilePullChrome: Component<{
               <StaleBadge />
             </div>
           </Show>
+          {/* WHAT NEEDS YOU, at rest — the same one count the desktop tab
+           *  wears, on the one piece of chrome a phone always shows, so a wait
+           *  on you is seen without pulling the sheet down. */}
+          <Show when={badge.waiting() > 0}>
+            <span
+              data-testid="mobile-handle-needs-you"
+              data-waiting={badge.waiting()}
+              class={[
+                "shrink-0 min-w-5 rounded-full bg-alert px-1.5 text-center text-[0.68rem] font-semibold leading-5 text-surface-0",
+                { "ml-auto": !clientStale() },
+              ]}
+            >
+              {badge.waiting()}
+            </span>
+          </Show>
         </div>
       </button>
 
-      {/* Chrome (top pull-down) drawer — global controls + the host row.
-       *  Carries `CORVU_SNAP_WORKAROUND` — same #977 sidestep as the dock drawer
-       *  in `MobileTileView`, since both open via mouse-click. */}
+      {/* Chrome (top pull-down) drawer — global controls + the host row. */}
       <Drawer
         side="top"
         open={chromeOpen()}
         onOpenChange={onChromeOpenChange}
-        snapPoints={CORVU_SNAP_WORKAROUND}
         // Keep Corvu from restoring focus to the terminal textarea on close;
         // `onChromeOpenChange` then actively blurs it. restoreFocus={false}
         // stops Corvu re-summoning the keyboard, and the blur drops a keyboard

@@ -21,6 +21,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { agentDistroSettingEqual } from "@kolu/agent-distro/schema";
 import { siblingTagPrefix } from "@kolu/surface/define";
+import { isDeadTransportError } from "@kolu/surface/errors";
 import { directDispatch } from "@kolu/surface/links/direct";
 import { surfaceClientRef } from "@kolu/surface/project";
 import { parseAllowedOrigins } from "@kolu/surface/ws-origin";
@@ -36,9 +37,15 @@ import {
   projectConnection,
   sessionConnection,
 } from "@kolu/surface-remote/connection";
+import {
+  type ProcessIdentity,
+  runTieFromEnv,
+  watchRun,
+} from "@kolu/surface-daemon";
 import { Cause, Effect, Layer, Option, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { discoverKavalDaemons, legacyKavalSocketPath } from "kaval";
+import { processIdentityFromEnv } from "osfacts-client";
 import { agentDiagnostics } from "kolu-agents";
 import { decodeHostKey, encodeHostKey } from "kolu-common/hostKey";
 import {
@@ -47,7 +54,48 @@ import {
   type PadiEntryFailure,
   padiHostMap,
 } from "kolu-common/surfacesWithPadi";
+import {
+  type FleetFinishedWorktree,
+  type FleetMemory,
+  type FleetWorks,
+  serveKoluFleetMcp,
+} from "kolu-mcp";
+import { MemoryRefused } from "kolu-common/conductorMemory";
+import { fleetMemoryView } from "./conductor/fleetMemory.ts";
+import {
+  driverOf,
+  hostOf,
+  modeOf,
+  onGreenOf,
+  policyOf,
+  settledQuestions,
+  standing,
+  type Work,
+  worktreeKeptWords,
+  worktreeSaid,
+} from "kolu-work";
+import { placement } from "kolu-conductor";
+
+import { dirname } from "node:path";
 import type { KoluBootFlags } from "./bootFlags.ts";
+import { koluOfferOver } from "./conductor/koluOffer.ts";
+import { fleetHostsOver } from "./fleet/fleetHosts.ts";
+import { startFleetMcpEndpoint } from "./fleet/mcpEndpoint.ts";
+import {
+  disposeServerConductor,
+  liveServerConductor,
+  setConductorCompactsAt,
+  setConductorFleetHosts,
+  setConductorOffer,
+  setFleetMcpEndpoint,
+  setMemoryListener,
+  setWatchScopeListener,
+  setWorksListener,
+} from "./conductor/live.ts";
+import {
+  type ConductorWatcher,
+  startConductorWatcher,
+} from "./conductor/watcher.ts";
 import { healthRouteLayer } from "./healthRoute.ts";
 import { serverHostname, serverProcessId, serverVersion } from "./hostname.ts";
 import { getPersistedHosts, savePoolMembership } from "./hostPersistence.ts";
@@ -64,6 +112,7 @@ import {
   type AgentDeliveryHandle,
   installAgentDelivery,
 } from "./agentDelivery/install.ts";
+import { withAttachTelemetry } from "./padi/attachTelemetry.ts";
 import { entryDispatch } from "./padi/entryDispatch.ts";
 import { installNewTerminalPolicyPusher } from "./padi/newTerminalPolicy.ts";
 import { installPadiCellPusher } from "./padi/padiCellPusher.ts";
@@ -89,7 +138,7 @@ import { makeHostPortsReader } from "./portForward/hostPorts.ts";
 import { makeViewerHostResolver } from "./portForward/resolveViewerHost.ts";
 import { pwaIdentityForHostname } from "./pwaIdentity.ts";
 import { buildAppRouter, CurrentViewer } from "./router.ts";
-import { stateBackupRing } from "./state.ts";
+import { stateBackupRing, store } from "./state.ts";
 import {
   listServerStateBackups,
   restoreServerStateBackup,
@@ -97,11 +146,35 @@ import {
 import {
   assembleServedHandlers,
   currentAgentDistroSetting,
+  currentConductorCompactsAt,
   currentNewTerminalPolicy,
   implementKoluSurface,
   servedGroup,
 } from "./surface.ts";
 import { resolveTlsOptions } from "./tls.ts";
+import {
+  WORK_FILE_ROUTE_PATTERN,
+  workFileRouteHandler,
+} from "./workFilesRoute.ts";
+
+/** WHAT BECAME OF A FINISHED WORK'S WORKTREE, as the `works` resource says it
+ *  — `kolu-work`'s one reading, with a kept reason in the same words the
+ *  card uses. */
+function finishedWorktree(work: Work): FleetFinishedWorktree {
+  const said = worktreeSaid(work);
+  switch (said.kind) {
+    case "removed":
+      return { kind: "removed", branch: said.branch };
+    case "kept":
+      return { kind: "kept", why: worktreeKeptWords(said.why) };
+    case "kept-unasked":
+      return { kind: "kept-unasked", ending: said.ending };
+    case "silent":
+      return { kind: "none" };
+    default:
+      return said satisfies never;
+  }
+}
 
 // The web face's boot contract (`KoluBootFlags`) lives in `bootFlags.ts` —
 // the leaf `packages/kolu-cli`'s command tree also imports, so schema and
@@ -167,6 +240,12 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
   // until the claim lands; a crash skips it and the next boot's liveness reap
   // handles the stale pid.
   let releaseLocalSupervisor: (() => void) | null = null;
+  /** The Conductor's watch over the fleet, once it is started — far below,
+   *  after the surface exists. Declared HERE because the shutdown handler
+   *  closes over it and is installed before it: a teardown that could not
+   *  reach it would leave a standing subscription per host running under a
+   *  process that is exiting. */
+  let conductorWatcher: ConductorWatcher | undefined;
 
   // --- Graceful shutdown ---
   // Signals map to a clean exit; the fatal handlers make a floating promise or a
@@ -174,12 +253,35 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
   // NO on-exit scratch cleanup here anymore: the per-process scratch dir moved into
   // the padi process (padi owns `ensureKoluRoot`/`shutdownCleanup` under its
   // state-root), so kolu-server has nothing to wipe.
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-    process.on(sig, () => {
-      log.info({ signal: sig }, "shutting down");
+  //
+  // THE ACP CHILD FIRST, and this is why the handler is async now. The
+  // conductor's adapter is spawned `detached` — deliberately, so a crashing
+  // kolu-server cannot take a conversation's subprocess down by accident —
+  // which means nothing ELSE in this teardown reaches it. A SIGTERM that
+  // skipped `disposeServerConductor` would leave the adapter and the
+  // `claude` under it running with nothing on the other end, and the next boot
+  // would spawn a second set beside them. (The same ordering padi's
+  // `serveDaemonSurfaces.close` had, carried over with the hosting.)
+  let shuttingDown = false;
+  const shutDown = (why: Record<string, unknown>): void => {
+    // A second signal while the first teardown is in flight must not start a
+    // second one — the dispose is idempotent, but a double `process.exit`
+    // would cut the first one off mid-write.
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log.info(why, "shutting down");
+    void (async () => {
+      // The watch first: its subscriptions are what could still start a turn,
+      // and a wake delivered into a conversation that is being disposed is a
+      // row written to a file the next boot reads as unfinished business.
+      await conductorWatcher?.dispose();
+      await disposeServerConductor();
       releaseLocalSupervisor?.();
       process.exit(0);
-    });
+    })();
+  };
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    process.on(sig, () => shutDown({ signal: sig }));
   }
   process.on("uncaughtException", (err) => {
     log.fatal({ err }, "uncaught exception");
@@ -198,6 +300,23 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
     );
     process.exit(1);
   });
+
+  // --- The run tie ---
+  // A server started FOR a run — an e2e worker, a dev session, an evidence
+  // capture — names that run in `KOLU_DAEMON_BIND_PID`, and ends when the run
+  // does, through the same teardown a signal takes. Without it a run cut short
+  // (its runner killed before its own clean-up ran) left this server listening
+  // and redialling its helpers indefinitely. Reading the tie PINS it to the run's
+  // identity in this process's env, BEFORE the padi binding below forwards it,
+  // so every padi this server spawns names the run exactly. Absent for the
+  // installed service: it has no run, and stays up until it is told to stop.
+  const readProcessIdentity = (pid: number): ProcessIdentity | undefined =>
+    processIdentityFromEnv("KOLU_OSFACTS_BIN", pid);
+  const run = runTieFromEnv(readProcessIdentity);
+  if (run !== undefined)
+    watchRun(run, readProcessIdentity, () =>
+      shutDown({ run, reason: "the run this server was started for is gone" }),
+    );
 
   // ─────────────────────────────────────────────────────────────────────────────
   // ASYNC BOOT — bind the padi PROCESS, re-serve its surface, assemble the router.
@@ -399,19 +518,38 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
         // `onFault` at ERROR level: a projection-layer death used to reach this
         // `log.debug` alone, which production drops, so the deploy-#2 freeze
         // produced not one line (juspay/kolu#2101 G5).
+        //
+        // ONE fault is not an error: a member that failed because kolu CLOSED
+        // the link itself (`death: "disposed"` — a recheck cycling a wedged or
+        // just-woken link). The session already says why it cycled, the pump
+        // re-mirrors on the next link from a fresh snapshot, and an error line
+        // on every laptop wake would teach the reader to skip error lines. It
+        // stays a warn, so the mirror's death is still on the record.
         log: (line) => log.debug({ line, host: enc }, "padi re-serve"),
-        onFault: (fault) =>
+        onFault: (fault) => {
+          const fields = {
+            err: fault.err,
+            host: enc,
+            member: fault.label,
+            scope: fault.scope,
+          };
+          if (
+            isDeadTransportError(fault.err) &&
+            fault.err.death === "disposed"
+          ) {
+            log.warn(
+              fields,
+              "padi projection: a mirrored read ended because kolu closed the host's link — re-mirroring on the next link",
+            );
+            return;
+          }
           log.error(
-            {
-              err: fault.err,
-              host: enc,
-              member: fault.label,
-              scope: fault.scope,
-            },
+            fields,
             fault.scope === "key"
               ? "padi projection: a collection key stopped being mirrored (key-local; the host mirror is still live)"
               : "padi projection: a mirrored member's upstream stream died — the mirror is dead",
-          ),
+          );
+        },
       });
       reServes.set(enc, r);
       // A HOST's padi is held open whether or not anybody is subscribed to it.
@@ -510,7 +648,13 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
     dispatchFor: (h, s) =>
       entryDispatch({
         siblingTagPrefixes,
-        mirror: directDispatch({ handlers: reServeFor(h, s).handlers }),
+        // Observed, not altered: `terminalAttach` subscriptions on this host are
+        // timed per burst and reported in ONE journald line (a host switch is
+        // such a burst) — see `attachTelemetry.ts` for what the line says.
+        mirror: withAttachTelemetry(
+          directDispatch({ handlers: reServeFor(h, s).handlers }),
+          { host: encodeHostKey(h), log },
+        ),
         link: () => s.currentDispatch?.(),
         host: encodeHostKey(h),
       }),
@@ -547,6 +691,241 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
       isConnected: (c) => c.phase === "connected",
     },
   });
+
+  // ── The FLEET MCP face, and the door it is served through ────────────────
+  //
+  // ONE conversation for the whole fleet, hosted here. Its hands are the kolu
+  // MCP expose map lifted over the host map just built above — every terminal
+  // on every host, `host/id` on the wire — served in-process over streamable
+  // HTTP on a loopback listener of its own (`fleet/mcpEndpoint.ts` argues why
+  // its own door and not a route on the app listener below).
+  //
+  // AWAITED, and before anything can ask for the conductor. Binding a
+  // loopback socket is immediate and bounded — unlike a padi dial, which is
+  // why THOSE are fail-open — so there is no window to defend and nothing to
+  // degrade into: a failure here throws out of `bootKoluWeb` naming itself,
+  // rather than leaving the endpoint null and a conductor quietly
+  // handless.
+  //
+  // ONE host port, a face PER SESSION. The door mints a transport for each MCP
+  // client that initializes (`fleet/mcpEndpoint.ts` argues why: a stateful
+  // transport serves exactly one), so `serve` runs once per session — but the
+  // host map is this process's, not a client's, and building a second one per
+  // session would re-dial nothing and re-cache everything, handing each face
+  // its own copy of a per-session padi client this boot has already paid for.
+  const fleetHosts = fleetHostsOver({
+    pool,
+    // THE SERVED MAP ITSELF — `padiMap` above, the same `{ group, handlers }`
+    // pair spliced into the app's wire and reached by the browser's socket.
+    // The fleet face dials it in process, so the agent and the operator read
+    // one surface at one set of tags; handing this port the re-serve cache
+    // instead is what made the agent's face and this process's runtime two
+    // different surfaces (`fleet/fleetHosts.ts` tells that story).
+    padiMap,
+    // The local host's display name, as the host tab shows it: this machine by
+    // its hostname, a remote by its ssh target. An agent holding three hosts
+    // at once cannot do anything with "local".
+    localName: serverHostname,
+  });
+  // THE CONDUCTOR'S FLEET, handed to the conversation before anything can ask
+  // for it: a work's `.waterfall/` files are read off the machine its
+  // terminals are on, through these clients. Registered rather than imported
+  // for the reason every other conductor seam here is — the host is built on
+  // its first reader, and this module is one of three callers that hold no
+  // handle on each other.
+  setConductorFleetHosts(() => fleetHosts);
+  // THE WORKS, as the fleet face reaches them. The record lives with the
+  // conversation (it is saved under the state root, and the Conductor's own
+  // `work_open` / `work_adopt` / `work_leave` / `work_note` move it); what the
+  // face needs is this handful of verbs, and kolu-server is what knows that
+  // "the conversation" means `liveServerConductor()`. Read through the thunk
+  // on every call rather than captured, for the reason every other conductor
+  // seam here is: the host is built on its first reader, and a face held at
+  // boot would force it up.
+  //
+  // `lifecycle_create` on the fleet face takes a work and a role and `join`s
+  // what it creates, so a terminal the Conductor starts is a member without it
+  // having to ask — and says HOW it was created, because a terminal opened
+  // with a command is the only one whose return to a shell prompt means
+  // anything (`kolu-conductor`'s `WatchJoin`). `said` is every `agent_say`
+  // that landed its keystrokes, and `isMember` is what refuses one first: a
+  // say to a terminal no work in progress holds is refused before any host is
+  // reached, because its agent's stop would wake nobody. The members are the
+  // watcher's own scope (`memberRefs`), so "would its stop wake you" has one
+  // answer. `closed` is every `lifecycle_kill` that landed: a terminal the
+  // Conductor closed leaves its work without a `gone` wake about its own
+  // action.
+  //
+  // `rows` is the READ — the `works` resource the Conductor reads its own work
+  // from — and `subscribe` is how that resource hears the record move without
+  // the Conductor calling anything. The subscribers are fired from the
+  // conversation's own "the works moved" event below — its own sink, beside
+  // the one that re-scopes the watcher.
+  //
+  // Every ROW here is a READING of the stored record (`kolu-work`'s
+  // `hostOf`/`modeOf`/`onGreenOf`/`standing`), never a second copy of it: the
+  // setup is decisions, so the one place "what to do on green" is written is
+  // the decision the script reads back through `onGreen`.
+  const worksReaders = new Set<() => void>();
+  const works: FleetWorks = {
+    rows: () => {
+      const stored = liveServerConductor().works();
+      const detail = liveServerConductor().membersDetail();
+      return {
+        works: stored
+          .filter(([, work]) => work.state.kind === "open")
+          .map(([id, work]) => ({
+            id,
+            title: work.title,
+            key: work.key,
+            host: hostOf(work),
+            mode: modeOf(work),
+            onGreen: onGreenOf(work),
+            standing: standing(work, policyOf(work)),
+            members: detail
+              .filter((one) => one.work === id)
+              .map((one) => ({
+                ref: one.ref,
+                role: one.role,
+                // "" is the member's "nothing has read this terminal yet", and
+                // a reader handed it would be told the terminal is called
+                // nothing.
+                name: one.name === "" ? null : one.name,
+                agent: one.agent,
+                joined: one.joined,
+                // WHOSE KEYBOARD IT IS — a reading of the work's own timeline.
+                driver: driverOf(work, one.ref, Option.some(one)),
+              })),
+            // The questions still standing, in the words they were put in: an
+            // agent reading its own work must see what the human has not
+            // answered yet without guessing at an ask id.
+            openQuestions: work.decisions
+              .filter((one) => one.kind === "asked")
+              .map((one) => one.question),
+            // ... and what is SETTLED, by the human or by the Conductor
+            // itself while they were away: read back after a restart or a
+            // compaction, so nothing is decided twice.
+            settledQuestions: settledQuestions(work),
+          })),
+        finished: stored.flatMap(([id, work]) =>
+          work.state.kind === "ended"
+            ? [
+                {
+                  id,
+                  title: work.title,
+                  outcome: work.state.outcome,
+                  endedAt: work.state.at,
+                  // THE CARD'S OWN VERDICT, in the words an agent reads, so
+                  // "why is it still there" has an answer without a browser.
+                  worktree: finishedWorktree(work),
+                },
+              ]
+            : [],
+        ),
+      };
+    },
+    subscribe: (cb) => {
+      worksReaders.add(cb);
+      return () => {
+        worksReaders.delete(cb);
+      };
+    },
+    // The host answers with the SETUP READING (host, mode, roles, on-green —
+    // all of it read back off the decisions recorded so far) and the ask the
+    // questions went out as; the face's answer carries that reading WHOLE,
+    // so the agent is told what it asked for without a second shape in
+    // between — and without a flattening that would have to invent a value
+    // for a role nobody has chosen one for.
+    // NOTHING WAITS: the human's answers arrive later, as a wake.
+    open: async (intent) => {
+      const { work, setup, ask, asked, created, reopened } =
+        await liveServerConductor().openWork(intent);
+      return { work, setup, ask, asked, created, reopened };
+    },
+    // THE WORKS `work_open` RE-KEYS BEFORE IT OPENS, and the re-key itself —
+    // the host's, which carries everything that names the work along.
+    unrooted: (host, branch) =>
+      liveServerConductor()
+        .unrootedWorks(host, branch)
+        .map(({ id, repo, open }) => ({ work: id, repo, open })),
+    rekey: async (work, root) =>
+      placement(await liveServerConductor().rekeyWork(work, root)),
+    // WHAT A PLANNER OR IMPLEMENTOR STARTS, read off the work's own answers
+    // and judged again — the face builds the command from this, so there is
+    // one source for it.
+    startOf: (work, role) => liveServerConductor().startOf(work, role),
+    stop: (work) => {
+      liveServerConductor().stopWork(work, "conductor");
+    },
+    ask: (work, questions) =>
+      liveServerConductor().askAboutWork(work, questions),
+    join: (ref, work, role, joined) => {
+      liveServerConductor().joinWork(work, ref, role, joined);
+    },
+    leave: (ref) => liveServerConductor().leaveWork(ref),
+    note: (work, text) => {
+      liveServerConductor().note(work, text);
+    },
+    said: (ref) => {
+      liveServerConductor().saidTo(ref);
+    },
+    isMember: (ref) => liveServerConductor().memberRefs().includes(ref),
+    closed: (ref) => {
+      liveServerConductor().closedTerminal(ref);
+    },
+    // The PRE-CHECK `lifecycle_create` runs before anything is created, off
+    // the same record every other row is read from: a work the face cannot
+    // find, or one that has ended, is a refusal with nothing spawned behind
+    // it. None means there is nothing to refuse.
+    check: (work) => {
+      const found = liveServerConductor()
+        .works()
+        .find(([id]) => id === work)?.[1];
+      if (found === undefined) return Option.some("unknown-work");
+      return found.state.kind === "ended"
+        ? Option.some("work-ended")
+        : Option.none();
+    },
+  };
+  // THE CONDUCTOR'S MEMORY, as the fleet face reads and asks for it. The
+  // record is the live host's; a refusal comes back as its sentence, which
+  // the tool answers with.
+  const memoryReaders = new Set<() => void>();
+  const memory: FleetMemory = {
+    view: () => fleetMemoryView(liveServerConductor().memory()),
+    subscribe: (cb) => {
+      memoryReaders.add(cb);
+      return () => {
+        memoryReaders.delete(cb);
+      };
+    },
+    propose: (change, why) => {
+      try {
+        const proposal = liveServerConductor().proposeMemory(change, why);
+        return { kind: "waiting", proposal: proposal.id };
+      } catch (err) {
+        if (err instanceof MemoryRefused)
+          return { kind: "refused", why: err.why };
+        throw err;
+      }
+    },
+  };
+  const fleetMcp = await startFleetMcpEndpoint({
+    log,
+    serve: (transport) =>
+      serveKoluFleetMcp({
+        hosts: fleetHosts,
+        transport,
+        serverInfo: { name: "kolu-fleet", version: serverVersion },
+        works,
+        memory,
+      }),
+  });
+  // The conductor PROVES this endpoint before it names it to an agent — the
+  // same `initialize` the adapter's client will send, answered with a session
+  // (the discipline padi's socket probe already had) — so what it is handed is
+  // a reading, not a promise.
+  setFleetMcpEndpoint(() => ({ url: fleetMcp.url, token: fleetMcp.token }));
 
   // ── SR8.a: serve kolu-server's OWN surface HERE, after padiSession ───────
   //
@@ -805,6 +1184,15 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
   // from source has no delivery bake and delivers nothing (its hosts read
   // `undelivered`).
   const agentDistroListing = readAgentDistroListing();
+  // WHAT KOLU OFFERS for a work's harness and model questions — this listing
+  // and every host's own word on its models — handed to the conversation
+  // before the surface is served, so every work is checked against one thing.
+  setConductorOffer(
+    koluOfferOver({ listing: agentDistroListing, hosts: fleetHosts }),
+  );
+  // ... and WHERE ITS CONVERSATION IS COMPACTED, the person's preference, read
+  // at each bring-up of its agent.
+  setConductorCompactsAt(currentConductorCompactsAt);
   const deliveryBake = readAgentDistroDeliveryBake();
   // The delivery itself is installed BELOW, once kolu's surface — whose
   // `agentProfiles` cell it writes — is served: installing it delivers at once
@@ -913,6 +1301,41 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
           log,
         });
 
+  // ── The CONDUCTOR'S WATCH, started now that the cell exists ──────────────
+  //
+  // AFTER `implementKoluSurface`, and that order is load-bearing: the watcher
+  // reads the works' membership, which reads the remembered record, which
+  // PUBLISHES what it restored — and a publish before the cell writers are
+  // registered is the boot-order crash `conductor/live.ts` states. It is also
+  // why nothing above this line asks the conversation anything.
+  //
+  // It may WAKE the conversation (that is the whole feature) but it must never
+  // start the agent merely to read the membership, which is the line
+  // `ConductorHost.memberRefs` draws: reading is bookkeeping, a wake is a turn.
+  conductorWatcher = startConductorWatcher({
+    hosts: fleetHosts,
+    conductor: liveServerConductor,
+    log,
+  });
+  // WHAT MOVED, as the conversation itself says it — two facts, two sinks.
+  //
+  // The WATCH'S SCOPE is the member refs and the branches with work in
+  // flight: a terminal created for a work, one the Conductor adopted or
+  // released, one that went away, a work opened, reopened or ended. The
+  // watcher re-chooses its legs off it, and compares the scope itself, so
+  // saying it when nothing moved costs one comparison.
+  //
+  // The `works` RESOURCE moves for one more reason than the scope does: a
+  // reading that renames a terminal, finds an agent in it or appends an event
+  // leaves the scope alone and still changes every row an agent reads.
+  setWorksListener(() => {
+    for (const tell of worksReaders) tell();
+  });
+  setMemoryListener(() => {
+    for (const tell of memoryReaders) tell();
+  });
+  setWatchScopeListener(() => conductorWatcher?.scopeMoved());
+
   // The ROOT procedures — kolu-server's own seven, bound as the third served
   // fragment. There is no router SPLICE any more: the wire namespace is flat, so the
   // padi map's members already carry their own `surface/padi/*` tags and the
@@ -962,9 +1385,11 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
         return s.renew();
       }),
     // The state-backup ring (#1658). Restore drives the two Conf-backed cells'
-    // server-internal writers (returned by `implementKoluSurface` above) and
+    // server-internal writers (returned by `implementKoluSurface` above),
     // converges the pool through the SAME add/remove path the strip's
-    // `hosts/add`/`hosts/remove` take — the pool stays membership's one writer.
+    // `hosts/add`/`hosts/remove` take — the pool stays membership's one writer —
+    // and hands the snapshot's works to the live conversation, which is THEIR
+    // one writer for exactly the same reason.
     listStateBackups: listServerStateBackups,
     restoreStateBackup: (input) =>
       restoreServerStateBackup(input, {
@@ -975,6 +1400,12 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
         hasLiveHost: (key) => pool.getHandler(key) !== undefined,
         addHostKey: (key) => pool.add(key),
         removeHostKey: (key) => pool.remove(key),
+        restoreWorks: (works, members, views) => {
+          liveServerConductor().restoreWorks(works, members, views);
+        },
+        restoreMemory: (memory) => {
+          liveServerConductor().restoreMemory(memory);
+        },
       }),
   });
 
@@ -1102,6 +1533,24 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
       "GET",
       PREVIEW_ROUTE_PATTERN,
       withArtifactSdk(SDK_SCRIPT_PATH)(previewRouteHandler({ pool, log })),
+    ),
+
+    // The KEPT-FILE byte route — the `.waterfall/` files kolu copied under the
+    // state root when a work ended, which is the only place they still exist
+    // once the worktree is gone. Rooted per work and guarded in
+    // `workFilesRoute.ts`; the composition root supplies only the state root,
+    // taken off the store so this and the conductor's own corner can never
+    // name different directories.
+    //
+    // DECORATED the same way the preview route is, and for the same reason: a
+    // kept `review.html` is a document an agent wrote, and the Code tab's
+    // comments-on-files has to work inside it.
+    HttpRouter.add(
+      "GET",
+      WORK_FILE_ROUTE_PATTERN,
+      withArtifactSdk(SDK_SCRIPT_PATH)(
+        workFileRouteHandler({ stateRoot: dirname(store.path) }),
+      ),
     ),
   );
 
@@ -1240,6 +1689,7 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
                 ws: event.connection.id,
                 code: event.code,
                 ...(event.reason && { reason: event.reason }),
+                reaped: event.reaped,
                 remaining: --liveConnections,
               },
               "disconnected",

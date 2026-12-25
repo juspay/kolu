@@ -73,7 +73,6 @@ function dial() {
         ),
     }),
     reconnectDelayMs: 100_000,
-    liveness: false,
     label: "testhost",
   });
   session.pin().catch(() => {});

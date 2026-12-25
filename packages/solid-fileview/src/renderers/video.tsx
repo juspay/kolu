@@ -24,7 +24,10 @@ export type VideoRendererProps = {
 export const VideoRenderer: Component<VideoRendererProps> = (props) => (
   <div
     data-testid="browse-preview-video"
-    class={`flex h-full w-full items-center justify-center overflow-auto p-4 ${props.class ?? ""}`}
+    class={[
+      "flex h-full w-full items-center justify-center overflow-auto p-4",
+      props.class,
+    ]}
   >
     {/* biome-ignore lint/a11y/useMediaCaption: a previewed repo asset has no
         caption track to offer; this is a file viewer, not authored media. */}

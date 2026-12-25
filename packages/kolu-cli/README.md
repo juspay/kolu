@@ -35,13 +35,36 @@ kolu watch [id] [--json]      stream terminal changes and output activity
 kolu web [flags]              the web server (the browser face)
 kolu mcp [--socket|--state-root|--host]
                               serve a padi's terminals to a coding agent over MCP (stdio)
-kolu surface <verb> [flags]   the `kolu mcp` tool table as shell verbs (via @kolu/surface-cli)
+kolu surface <verb> [flags]   the `kolu mcp` tool table as shell verbs (via @kolu/surface-cli) —
+                              `agent_say <id> --text …` is how you SPEAK to an agent (below)
 kolu tui                      reserved — the terminal canvas (a later PR)
 ```
 
 `padi-tui` and `kaval-tui` still ship and still work; they retire in a later
 PR. There is **no `kolu attach`** yet — for interactive attach the browser is
 the face, with `kaval-tui attach` as the terminal-side fallback.
+
+## Speaking to an AGENT — `kolu surface agent_say`
+
+```
+kolu surface agent_say <id> --text 'skip the review on this one'
+```
+
+**This is the way to say something to an agent in a terminal**, and it is the
+verb to reach for whenever the target is a detected agent rather than a shell.
+kolu already knows WHICH agent is in there (that is what agent detection is
+for), so it types the words, waits for the TUI to settle, and presses **that
+agent's own submit keys** — you never send an Enter yourself. The answer says
+what it did: the agent, whether it was working, the `delivery` (`submitted`
+· `steer` · `queue`) and whether the words **took** — for an idle agent it
+watches a few seconds for the agent to begin working and says plainly which
+happened. A say that did not take is an answer with a screen read named in it,
+never a silent success.
+
+`kolu send` stays what it always was: type text, or press one named key, at a
+terminal. That is the right verb for a **shell**, a menu, a dialog, or an
+interrupt (`--key Escape`, `--key C-c`) — and it is the three-step submit
+(text · settle · Enter) you drive by hand when nothing is detected in there.
 
 ## The shared endpoint flags — position-independent by construction
 
@@ -106,10 +129,17 @@ spelling.
 | `1` | a usage error, or the padi link dropped |
 | `2` | `wait` ran out of time — the condition never landed |
 | `3` | `wait`'s terminal exited before reaching the condition |
+| `4` | the terminal is **asleep** (or parked) — it exists, but has no live screen |
 | `130` | interrupted — Ctrl+C (SIGINT) or SIGTERM |
 
-`2` and `3` are deliberately distinct: "still alive but stuck" is retryable,
-"the agent I was driving died" is not.
+`2`, `3` and `4` are deliberately distinct, because a driver recovers from each
+differently: "still alive but stuck" is retryable (`2`), "the agent I was
+driving died" is not (`3`), and "it is fine, it is just not awake" is fixed by
+waking it and running the command again (`4` — `kolu snapshot`, `kolu
+screenshot`, `kolu history`, `kolu wait`/`kolu debrief`, each naming the
+terminal and its state). A sleeping terminal used to come back as `1` carrying
+"Terminal <id> not found", so a script that dropped the id on that code was
+dropping a terminal its user still had.
 
 `SIGINT` and `SIGTERM` are the **only** two signals in that row, because
 `NodeRuntime.runMain` installs handlers for exactly those and turns each into an
@@ -262,12 +292,14 @@ loop pays for at 3am.
 `--tail N` is the read that answers "what's on screen": the last N lines with the
 buffer's trailing run of blank rows dropped first (a rendered buffer ends in the
 empty viewport below the cursor, so a naive `snapshot | tail -8` hands you eight
-blank lines). It is deliberately the only bounding knob — there is **no
-`--viewport`**, because padi's wire reports no terminal's grid size, so "the
-viewport" is not a thing this transport can express and approximating it
-client-side would be a silent lie about which lines you are looking at. The same
-shape as the MCP face's `screen_text { tail }`, so the two faces have one
-contract between them. Older-than-the-screen output is `kolu history`'s job.
+blank lines). padi cuts it — `--tail` rides `screen.text` as `tail` — so only
+those N lines cross the link, however long the scrollback. It is deliberately
+the only bounding knob — there is **no `--viewport`**, because `screen.text`
+takes an absolute line window or a tail and neither is "the viewport";
+approximating it client-side would be a silent lie about which lines you are
+looking at. The same shape as the MCP face's `screen_text { tail }`, so the two
+faces have one contract between them. Older-than-the-screen output is
+`kolu history`'s job.
 
 ## `screenshot` — the picture `snapshot` flattens away
 

@@ -1,0 +1,79 @@
+/// <reference types="vite/client" />
+
+/**
+ * THE SOLID-DIAGNOSTICS LANE'S WINDOW ONTO THE RUNTIME, opened before the app
+ * exists.
+ *
+ * `OBSERVE` is Solid's diagnostics channel, present only in its development
+ * runtime — which both the `solid-dev` Vite mode builds against (the dist the
+ * `ci::e2e` lane serves) and the plain Vite dev server serves
+ * (`@solidjs/vite-plugin` replaces the runtime with the dev one for `serve`),
+ * so both are let through. The e2e harness subscribes from an init script to
+ * get each finding's code, owner path and location, which the console cannot
+ * carry for a diagnostic whose call site throws; nothing in a bundle would
+ * otherwise hand it the module's export.
+ *
+ * THE ATTRIBUTION ENGINE, WHICH ONLY THIS BUILD HAS TO INSTALL. Nineteen of
+ * Solid's 75 codes — `EFFECT_WRITES_OWN_SOURCE`, `EFFECT_RELAY_TEAR`,
+ * `UNSTABLE_MEMO_OUTPUT`, `WASTED_RECOMPUTE`, the hold and waterfall family —
+ * are raised by `@solidjs/signals/attribution`, which `solid-js/attribution`
+ * re-exports: an engine the development runtime ships BESIDE itself and
+ * leaves uninstalled, so until something calls `attribution.enable()` those
+ * codes cannot fire at all, whatever the page does. Under `vite serve` the
+ * plugin installs it for us — the performance-tracks module it injects calls
+ * `enablePerformanceTracks()`, which is
+ * `attribution.enable({ log: false, checks: false })` — but that plugin
+ * applies to `serve` only (`@solidjs/vite-plugin`'s `solid:performance-tracks`,
+ * `env.command === "serve"`). In the `solid-dev` BUILD nothing else would, so
+ * the engine is this module's to turn on: otherwise the e2e lane clicks
+ * through the whole app with those 19 codes unraisable, and `ci::dev-smoke`,
+ * which boots and never clicks, is the only lane that can raise them.
+ *
+ * Enabled with `SOLID_ATTRIBUTION_OPTIONS`, the one judged set this lane
+ * shares with the vitest setup. It lives in `kolu-common/solidDiagnostics`
+ * (which imports nothing), beside the measurement ledger both lanes judge
+ * with, and the codes it leaves on, the nine it folds off and the argument
+ * for each are enumerated there rather than restated here. The shape of it
+ * for this lane: no console print, nothing that times a real wait — those
+ * would fail scenarios for a daemon's latency rather than for code — and the
+ * count checks on, since a count judges the graph a diff built. Every
+ * finding that stays on still reaches `OBSERVE.diagnostics`, which is what
+ * the harness reads.
+ *
+ * Production is excluded twice over: `import.meta.env.DEV` and
+ * `import.meta.env.MODE` are build-time literals, so a production build drops
+ * these branches, and there `solid-js` exports `OBSERVE` as `undefined` and
+ * resolves `solid-js/attribution` to its inert production twin anyway.
+ * `default.nix`'s `mkClientDist` holds both halves to that: the dev-mode dist
+ * must carry one of the engine's own code strings, and the shipped dist must
+ * carry neither that nor an option name this `enable()` call contributes —
+ * which is what proves the branch itself was dropped, since minification
+ * cannot rename the keys of an object handed to another package.
+ *
+ * WHY ITS OWN MODULE, IMPORTED FIRST. A diagnostic raised while a module is
+ * evaluating — kolu has module-scope `createRoot`s, which are owned scopes —
+ * is only seen if the channel was handed over, and the engine enabled, before
+ * that module ran. ES modules are evaluated in import order, so this one must
+ * be imported first in `index.tsx` AND must import nothing of the app's:
+ * `solid-js`, its attribution entry and one constant module that itself
+ * imports nothing (`kolu-common/solidDiagnostics`).
+ */
+
+import {
+  SOLID_ATTRIBUTION_OPTIONS,
+  SOLID_OBSERVE_GLOBAL,
+} from "kolu-common/solidDiagnostics";
+import { OBSERVE } from "solid-js";
+import { attribution } from "solid-js/attribution";
+
+if (import.meta.env.DEV || import.meta.env.MODE === "solid-dev") {
+  (window as unknown as Record<string, unknown>)[SOLID_OBSERVE_GLOBAL] =
+    OBSERVE;
+}
+
+// The build mode alone, not `DEV`: under `vite serve` the plugin's
+// performance-tracks module already holds the engine open, and this build is
+// the only one where nobody else does.
+if (import.meta.env.MODE === "solid-dev") {
+  attribution.enable(SOLID_ATTRIBUTION_OPTIONS);
+}

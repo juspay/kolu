@@ -28,6 +28,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { PadiTerminal } from "@kolu/padi-client/surface";
 import { inMemoryChannel } from "@kolu/surface/server";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
 import type {
   AgentInfo,
   TerminalEvent,
@@ -220,14 +221,13 @@ function startTerminal(id: TerminalId, agentPid: number): Harness {
   const signals = {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
-    commandRun: inMemoryChannel<{
-      command: string;
-      replayed: boolean;
-      shellJoin: boolean;
-    }>(),
+    commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),
+    screenSettled: inMemoryChannel<void>(),
+    submitted: inMemoryChannel<void>(),
   };
   const stop = startAgentSensor(
     codexAdapter,
@@ -236,10 +236,10 @@ function startTerminal(id: TerminalId, agentPid: number): Harness {
     REPO,
     id,
     signals,
-    undefined,
     (o) => emits.push(o),
     log,
     false,
+    () => {},
   );
   // A fresh terminal sits at its shell, and kaval pushes a current foreground
   // snapshot on subscribe. Publishing it is what lets kolu WATCH the shell →
@@ -257,7 +257,7 @@ function startTerminal(id: TerminalId, agentPid: number): Harness {
         e.kind === "agent" &&
         typeof e.agent === "object" &&
         e.agent.value !== null
-          ? [e.agent.value]
+          ? [e.agent.value.info]
           : [],
       );
       return agents.at(-1);

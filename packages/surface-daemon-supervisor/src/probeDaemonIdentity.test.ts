@@ -1,5 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { silentLogger } from "@kolu/log/loggerStubs.testutil";
@@ -7,10 +7,15 @@ import { controlCoreFragment, controlCoreSurface } from "@kolu/surface-daemon";
 import { defineSurface } from "@kolu/surface/define";
 import { implementSurface, implementSurfaces } from "@kolu/surface/server";
 import { serveOverUnixSocket } from "@kolu/surface/unix-socket";
+import {
+  RPC_PING_INTERVAL_MS,
+  RPC_PING_TIMEOUT_MS,
+} from "@kolu/surface/keepAlive";
 import { Effect, Fiber } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isUnspeakableProtocolError } from "./convergence/unspeakable.ts";
 import {
+  CONTROL_CORE_HELLO_TIMEOUT_MS,
   probeDaemonIdentity,
   probeDaemonIdentityFrom,
   readControlCoreHello,
@@ -85,6 +90,37 @@ async function serveGarbage(
     });
   });
   return server;
+}
+
+/** A unix-socket relay in front of a real daemon socket: the shape a busy
+ *  machine produces — the peer is alive, the answer is just late. Every
+ *  server→client chunk is held for `delayMs` and then forwarded. */
+async function startRelay(
+  target: string,
+  delayMs: number,
+): Promise<{ path: string }> {
+  const path = socketPath("relay-");
+  const server = createServer((client) => {
+    client.on("error", () => {});
+    const upstream = createConnection(target);
+    upstream.on("error", () => client.destroy());
+    client.pipe(upstream);
+    upstream.on("data", (chunk) =>
+      setTimeout(() => {
+        if (!client.destroyed) client.write(chunk);
+      }, delayMs),
+    );
+    client.on("close", () => upstream.destroy());
+  });
+  rawServers.push(server);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  return { path };
 }
 
 describe("probeDaemonIdentity", () => {
@@ -243,10 +279,10 @@ describe("probeDaemonIdentity", () => {
   //
   // A real previous-release daemon never gets as far as an undecodable frame:
   // its oRPC server waits for a client hello it can recognise, our ndjson is not
-  // one, and nobody says anything until the protocol's own ping timeout kills
-  // the connection ~10 s later as an ordinary transport death. That is the
-  // measured failure `previousRelease.e2e` hit (probe-failed ⇒ refuse ⇒ the old
-  // daemon left standing), and these three tests are its fix.
+  // one, and nobody says anything until the link's keep-alive backstop ends the
+  // connection as an ordinary transport death. That is the measured failure
+  // `previousRelease.e2e` hit (probe-failed ⇒ refuse ⇒ the old daemon left
+  // standing), and these three tests are its fix.
 
   it("classifies a peer that accepts and stays SILENT as unspeakable", async () => {
     const path = socketPath("probe-silent-");
@@ -284,19 +320,40 @@ describe("probeDaemonIdentity", () => {
       trigger: "silence",
       silentForMs: UNSPEAKABLE_SILENCE_MS,
     });
-    // The bound must WIN against the RPC protocol's own ping timeout — past
-    // that the connection is dead of an ordinary transport error and there is
-    // nothing left to classify. This is the assertion that would have caught
-    // the previousRelease regression at unit scale.
-    expect(elapsed).toBeLessThan(9_500);
-  }, 20_000);
+    // The bound must WIN against the link's keep-alive backstop — past that the
+    // connection is dead of an ordinary transport error and there is nothing
+    // left to classify. This is the assertion that would have caught the
+    // previousRelease regression at unit scale.
+    expect(elapsed).toBeLessThan(RPC_PING_TIMEOUT_MS);
+    expect(elapsed).toBeLessThan(UNSPEAKABLE_SILENCE_MS + 1_500);
+  }, 45_000);
 
-  it("brackets the silence bound between the protocol's ping and its ping timeout", () => {
-    // Not a magic number: Effect's RPC socket protocol pings every 5 s (so a
-    // peer of this epoch has demonstrably spoken by then, below its handlers)
-    // and fails the connection after two unanswered intervals.
-    expect(UNSPEAKABLE_SILENCE_MS).toBeGreaterThan(5_000);
-    expect(UNSPEAKABLE_SILENCE_MS).toBeLessThan(10_000);
+  it("a daemon of this epoch that is silent for 12 s is identified, not classified", async () => {
+    // The peer is OURS and merely stalled: every byte it writes is held for 12 s
+    // and then delivered. On a bound below that, the probe gives up on a daemon
+    // that was speaking all along and replaces it.
+    const target = socketPath("probe-late-");
+    await serveControl(target);
+    const relay = await startRelay(target, 12_000);
+    const probe = await Effect.runPromise(
+      probeDaemonIdentity({ capability: "not-drainable" })(relay.path),
+    );
+    expect(probe?.identity).toEqual({
+      contractVersion: "2.4",
+      build: { kind: "known", id: "build-9" },
+    });
+    probe?.dispose();
+  }, 45_000);
+
+  it("brackets the silence bound between the ping interval and the hello deadline", () => {
+    // Not a magic number: the bound is the latest the structure allows — one
+    // ping interval under the hello deadline, so the silence timer always fires
+    // first and a mute previous-epoch peer is still classified; and the link's
+    // backstop sits far above, so the classifier decides before the transport
+    // dies underneath it.
+    expect(RPC_PING_INTERVAL_MS).toBeLessThan(UNSPEAKABLE_SILENCE_MS);
+    expect(UNSPEAKABLE_SILENCE_MS).toBeLessThan(CONTROL_CORE_HELLO_TIMEOUT_MS);
+    expect(CONTROL_CORE_HELLO_TIMEOUT_MS).toBeLessThan(RPC_PING_TIMEOUT_MS);
   });
 
   it("does NOT misfire on a slow-but-speaking daemon: a pong is speech (#9)", async () => {
@@ -304,8 +361,7 @@ describe("probeDaemonIdentity", () => {
     // A hello that answers only AFTER the silence bound would have expired if
     // nothing else spoke. Nothing else has to: the protocol's 5 s ping draws a
     // pong from the peer's protocol layer while its handler is still parked,
-    // and that byte disarms the deadline. This is why the floor is the ping
-    // interval and not the handler's latency.
+    // and that byte disarms the deadline. Any speech is speech.
     const runtime = implementSurfaces(
       { control: controlCoreSurface },
       {},
@@ -344,7 +400,7 @@ describe("probeDaemonIdentity", () => {
       build: { kind: "known", id: "build-9" },
     });
     probe?.dispose();
-  }, 30_000);
+  }, 45_000);
 
   it("a peer whose framing decodes is SPEAKABLE even when its payload is not ours", async () => {
     // A well-framed ndjson line that is not an RPC message at all. The

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
+import { flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 const camera = vi.hoisted(() => ({
   setPanX: vi.fn(),
@@ -12,7 +13,11 @@ vi.mock("../../hostScope/hostScopes", () => ({
   }),
 }));
 vi.mock("./gestures", () => ({ installGestures: () => () => {} }));
-import { useCanvasViewport } from "./useCanvasViewport";
+import { refOnSettled } from "../../ui/refWithRelease";
+import {
+  createContainerSizeObserver,
+  useCanvasViewport,
+} from "./useCanvasViewport";
 it("waits for laid-out dimensions, uses them for centering and zoom, and releases the observer", () => {
   let width = 600;
   let disconnected = 0;
@@ -41,10 +46,24 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
   const host = document.createElement("div");
   document.body.append(host);
   const viewport = useCanvasViewport();
-  const dispose = render(
-    () => <div ref={(el) => viewport.setContainerRef(el)} />,
-    host,
-  );
+  const dispose = render(() => {
+    // The measuring is the component's own owner's (a ref callback may
+    // neither create a primitive nor register a cleanup), and the attach is
+    // exactly the pairing `TerminalCanvas` uses: `refOnSettled`, which
+    // attaches once the owner has settled and releases in that step's undo.
+    createContainerSizeObserver();
+    return (
+      <div
+        ref={refOnSettled<HTMLDivElement>((el) => {
+          viewport.setContainerRef(el, {
+            wheelTargetScrollsItself: () => false,
+            covered: () => false,
+          });
+          return () => viewport.releaseContainer(el);
+        })}
+      />
+    );
+  }, host);
   try {
     // Insertion alone is not readiness: the split panels can still be sizing.
     expect(viewport.mounted()).toBe(false);
@@ -62,6 +81,9 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
       ],
       {} as ResizeObserver,
     );
+    // The observer's measurement is a staged write: a real reader sees it on
+    // the next flush, never in the same synchronous turn as the delivery.
+    flush();
     expect(viewport.viewportSize()).toEqual({ width: 600, height: 400 });
     expect(viewport.viewportCenter()).toEqual({ x: 300, y: 200 });
     width = 800;
@@ -77,6 +99,7 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
       ],
       {} as ResizeObserver,
     );
+    flush();
     expect(viewport.viewportSize().width).toBe(800);
     expect(viewport.viewportCenter()).toEqual({ x: 400, y: 200 });
     viewport.zoomIn();
@@ -89,6 +112,8 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
     vi.unstubAllGlobals();
     host.remove();
   }
+  // The release clears the measurement; settle it before reading `mounted`.
+  flush();
   expect(disconnected).toBe(1);
   expect(viewport.mounted()).toBe(false);
 });

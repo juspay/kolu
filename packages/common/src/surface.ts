@@ -65,15 +65,74 @@ import {
 import {
   type ProcessRss,
   ProcessRssSchema,
+  PrResultSchema,
   TcpPortSchema,
 } from "@kolu/terminal-vocab/schema";
 import type { TaskProgressSchema } from "anyagent/schemas";
 import { Schema, Struct } from "effect";
 import { match } from "ts-pattern";
+// THE RECORD itself — the `works` collection's value is `kolu-work`'s own
+// `Work`, imported rather than re-declared: a browser reads the stored record,
+// and a second wire shape beside it would be a second answer to what a piece
+// of work IS.
+import { WorkMemberSchema, WorkSchema } from "kolu-work";
 // The host key, from its own padi-LESS module — the forward vocabulary below is
 // keyed by it, so a row can be filtered to a terminal's host without parsing an
 // ssh string. `./hostKey.ts` imports nothing of padi, so this keeps the seal.
 import { HostKeySchema } from "./hostKey.ts";
+// The CONDUCTOR's wire vocabulary — the transcript row union, the state
+// cell's shape, and the procedure I/O — plus the two errors its procedures
+// declare. Their own modules beside this one (they import nothing of kolu, so
+// they can never join a cycle with this file), re-exported below so a consumer
+// reaches them through the `kolu-common/surface` door it already uses.
+import {
+  CONDUCTOR_COMPACTS_AT_DEFAULT,
+  ConductorCompactsAtSchema,
+  DEFAULT_CONDUCTOR_STATE,
+  ConductorAnswerInputSchema,
+  ConductorAnswerOutputSchema,
+  ConductorAnswerWorkInputSchema,
+  ConductorWorkInputSchema,
+  ConductorMarkDecisionsInputSchema,
+  ConductorSetAwayInputSchema,
+  ConductorAnswerWorkOutputSchema,
+  ConductorAttachInputSchema,
+  ConductorAttachOutputSchema,
+  ConductorEmptySchema,
+  ConductorFrameSchema,
+  ConductorPromptInputSchema,
+  ConductorPromptOutputSchema,
+  ConductorRecoverInputSchema,
+  ConductorRecoverOutputSchema,
+  ConductorSetOptionInputSchema,
+  ConductorSignInInputSchema,
+  ConductorSignInOutputSchema,
+  ConductorStateSchema,
+  ConductorTerminalInputSchema,
+  ConductorTextInputSchema,
+} from "./conductorSchema.ts";
+import { ConductorRefused, ConductorUnavailable } from "./conductorErrors.ts";
+import {
+  ConductorMemoryViewSchema,
+  EMPTY_MEMORY_VIEW,
+  MemoryApproveInputSchema,
+  MemoryApproveOutputSchema,
+  MemoryEntryInputSchema,
+  MemoryEntrySchema,
+  MemoryImportInputSchema,
+  MemoryImportOutputSchema,
+  MemoryProposalInputSchema,
+  MemoryRefused,
+  MemorySaveInputSchema,
+} from "./conductorMemory.ts";
+export * from "./conductorSchema.ts";
+export * from "./conductorErrors.ts";
+import {
+  MemberReadingSchema,
+  WorkCodeViewInputSchema,
+  WorkCodeViewSchema,
+} from "./worksSchema.ts";
+export * from "./worksSchema.ts";
 
 // The host-daemon inventory row TYPES are re-exported from @kolu/padi-client/surface (their
 // home) so existing `kolu-common/surface` importers (the client dialogs) keep resolving
@@ -132,7 +191,10 @@ export type {
   AttentionTransition,
   AttentionTransitions,
 } from "@kolu/terminal-vocab/attentionTransitions";
-export { createAttentionTransitions } from "@kolu/terminal-vocab/attentionTransitions";
+export {
+  attentionTransitions,
+  createAttentionTransitions,
+} from "@kolu/terminal-vocab/attentionTransitions";
 export type {
   AgentIdentity,
   AgentInfo,
@@ -293,8 +355,8 @@ export const PreferencesSchema = Schema.Struct({
   rightPanel: RightPanelPrefsSchema,
   /** The Agents setting — see {@link AgentDistroPrefsSchema}. `null` until
    *  someone chooses: "never chosen" is the absence of a value, and it behaves
-   *  as off (`agentDistroSettingOf` in `@kolu/agent-distro/status` is the one
-   *  fold to the effective setting). */
+   *  as the agents on, as agent-distro ships them (`agentDistroSettingOf` in
+   *  `@kolu/agent-distro/status` is the one fold to the effective setting). */
   agentDistro: Schema.NullOr(AgentDistroPrefsSchema),
   /** The profile references the user added before, most recent first, at
    *  most eight (`rememberProfiles` in `@kolu/agent-distro/status`) — the add
@@ -304,6 +366,21 @@ export const PreferencesSchema = Schema.Struct({
    *  small tab hanging from its bottom-right edge (`true`). One switch for
    *  every tile; it says nothing about which tip shows. */
   tipBarCollapsed: Schema.Boolean,
+  /** The user's HOST TAB arrangement — CANONICAL encoded host keys
+   *  (`encodeHostKey`) in the order their tabs should sit, dragged on the
+   *  desktop host strip. A preference rather than a per-device setting so every
+   *  browser and device shows one arrangement.
+   *
+   *  An OVERLAY on pool membership, never a second membership authority: a
+   *  member this list does not name sorts after the ones it does (in pool
+   *  order), and a key that is no longer a member is ignored — the client's
+   *  `host/hostOrder.ts` owns that fold. The LOCAL host is pinned first and so
+   *  is never stored here, the same rule `PersistedHostsSchema` applies to the
+   *  persisted fleet. */
+  hostOrder: Schema.Array(Schema.String),
+  /** Where the Conductor compacts its conversation — see
+   *  {@link ConductorCompactsAtSchema}. */
+  conductorCompactsAt: ConductorCompactsAtSchema,
 });
 
 /** Preference patch — top-level fields are optional; `rightPanel` is deep-partial.
@@ -427,11 +504,16 @@ export const DEFAULT_PREFERENCES: typeof PreferencesSchema.Type = {
     size: 0.25,
     codeTabTreeSize: 0.35,
   },
-  // Nobody has chosen yet: kolu adds nothing to a terminal's PATH, and the
-  // welcome card's first-run step asks (Settings → Agents is the same choice).
+  // Nobody has chosen yet, and the default is the agents themselves: kolu puts
+  // agent-distro's harnesses on a new terminal's PATH, with no profile over
+  // them, and the welcome card's first-run step offers one (Settings → Agents
+  // is the same choice).
   agentDistro: null,
   agentProfilesRecent: [],
   tipBarCollapsed: false,
+  // Nobody has rearranged yet — pool order, local first.
+  hostOrder: [],
+  conductorCompactsAt: CONDUCTOR_COMPACTS_AT_DEFAULT,
 };
 
 // `applyPreferencesPatch` references `Preferences` / `PreferencesPatch`
@@ -895,11 +977,13 @@ export const koluBuildInfo = defineBuildInfo<KoluBuildInfo>({
 //
 //   - `koluSurface` — the primitives kolu OWNS that are NOT part of the terminal
 //     domain: the `preferences` + `processMemory` + `padiLink` + `processStartedAt`
-//     cells. Served under the `kolu` key. Every terminal-DERIVED member (`activityFeed`, `session`,
+//     cells, and the Conductor's `works` + `memberReadings` collections.
+//     Served under the `kolu` key. Every terminal-DERIVED member (`activityFeed`, `session`,
 //     the `terminalExit` event, the per-terminal record, urgency, daemon status,
 //     the expected-kaval axis) relocated to `@kolu/padi` (the package-boundary
-//     seal) — so koluSurface has NO collections and NO events, and the terminal
-//     RECORD rides padi's `terminals` collection, not here.
+//     seal) — so koluSurface has NO events, and the terminal RECORD rides
+//     padi's `terminals` collection, not here. The collections it DOES serve are
+//     the Conductor's record, which is kolu's own and no terminal's.
 //   - `surfaceAppSurface_kolu` — surface-app's COMPLETE surface (the
 //     build-identity `buildInfo` cell — `commit` + `version`). Served under the
 //     `surfaceApp` key; its wire path is `surface.surfaceApp.buildInfo`. The restart
@@ -929,8 +1013,9 @@ export const surfaceAppSurface_kolu = surfaceAppSurfaceWith(koluBuildInfo);
  *  urgency, daemon status — now rides `padiSurface` (the package-boundary seal):
  *  only the conf-store STORAGE for session/activityFeed stays kolu-server-side
  *  (injected INTO padi at boot) until W2.2 gives padi its own state-root. So this
- *  surface serves NO collections and NO events. surface-app's buildInfo/identity
- *  ride the sibling surface above, not here. */
+ *  surface serves NO events, and its only collections are the Conductor's own
+ *  record (`works`, `memberReadings`) — kolu's, not the terminal domain's.
+ *  surface-app's buildInfo/identity ride the sibling surface above, not here. */
 export const koluSurface = defineSurfaceWithPolicy<ToastOnlyPolicy>()({
   cells: {
     /** User preferences — local-authority on the client; server-canonical
@@ -1111,6 +1196,136 @@ export const koluSurface = defineSurfaceWithPolicy<ToastOnlyPolicy>()({
       verbs: ["get"],
       client: { onError: { kind: "toast", label: "Port forwards" } },
     },
+    /** THE CONDUCTOR — kolu's one ACP conversation, as a value.
+     *
+     *  kolu-server holds one Claude session whose hands are kolu's own MCP
+     *  face lifted over the host map, and this cell is everything about it
+     *  that is not a transcript row: the phase chip, the model and its context
+     *  meter, the adapter's advertised options and commands, the MCP roster,
+     *  what is still out, the open asks (whose COUNT is the chrome-bar badge —
+     *  derived from the list, never a second number on the wire), the fleet it
+     *  has touched, and the sign-in state. Read-only on the client: every
+     *  write goes through the `conductor` procedure namespace, because a
+     *  conversation is a thing you ask rather than a value you set. */
+    conductor: {
+      schema: ConductorStateSchema,
+      default: DEFAULT_CONDUCTOR_STATE,
+      verbs: ["get"],
+      // A PLAIN toast, not padi's host-qualified one: `koluSurface` is served
+      // by one process and `hostToast` has no host to name here — which is
+      // exactly right for this member, because there is now one conversation
+      // rather than one per host.
+      client: { onError: { kind: "toast", label: "Conductor" } },
+    },
+    /** THE CONDUCTOR'S MEMORY — what is remembered, and the proposals
+     *  waiting on the human. Its own cell rather than a field of `conductor`:
+     *  it outlives every session, and it moves when a person chooses, not on
+     *  the conversation's keystrokes. */
+    conductorMemory: {
+      schema: ConductorMemoryViewSchema,
+      default: EMPTY_MEMORY_VIEW,
+      verbs: ["get"],
+      client: { onError: { kind: "toast", label: "Memory" } },
+    },
+  },
+
+  collections: {
+    /** THE WORKS — every piece of work the Conductor opened, as kolu stores
+     *  it, keyed by work id. Their own member rather than a field of
+     *  `conductor`: a work outlives the conversation that opened it ("New
+     *  session" clears the conversation, never the work), and every mark on a
+     *  dock row or a tile reads membership from here.
+     *
+     *  A COLLECTION rather than one cell holding the list, because the list is
+     *  long-lived and moves in one place at a time: an agent-state event on one
+     *  piece of work sent the whole list — the twenty finished ones included —
+     *  to every connected browser, and an agent that stops every minute for a
+     *  day is tens of thousands of those. Keyed, a work that moved sends
+     *  itself.
+     *
+     *  Read-only: the record is written by the Conductor's open/join calls and
+     *  by what kolu observes, and the human's part is answering its questions
+     *  (and taking a terminal over — `conductor.takeOver` below). */
+    works: {
+      keySchema: Schema.String,
+      schema: WorkSchema,
+      verbs: ["keys", "get"],
+      client: { onError: { kind: "toast", label: "Works" } },
+    },
+    /** WHICH WORK EACH MEMBER TERMINAL IS IN — one entry per member, keyed by
+     *  its `<host>/<id>` ref, holding the work it belongs to, its role, when
+     *  it joined and where it is working.
+     *
+     *  ITS OWN COLLECTION, and that is what makes "a terminal is in at most
+     *  one piece of work" true rather than checked: membership is one row
+     *  under one key, so a terminal cannot be listed inside two works. A
+     *  terminal with no row is a terminal no work has — and an open work with
+     *  no rows pointing at it is the "no terminals" card. */
+    workMembers: {
+      keySchema: Schema.String,
+      schema: WorkMemberSchema,
+      verbs: ["keys", "get"],
+      client: { onError: { kind: "toast", label: "Works" } },
+    },
+    /** HOW EACH MEMBER TERMINAL STANDS — one entry per terminal the watch has
+     *  read in THIS process, keyed by its `<host>/<id>` ref. Runtime only and
+     *  never stored: an absent key is "not read yet", never "0s".
+     *
+     *  Beside the works rather than inside them for the reason they are two
+     *  members at all: a member's level moves on the terminal's clock (every
+     *  keystroke an agent answers), the record on the work's, and a reader of
+     *  one has no business re-receiving the other. */
+    memberReadings: {
+      keySchema: Schema.String,
+      schema: MemberReadingSchema,
+      verbs: ["keys", "get"],
+      client: { onError: { kind: "toast", label: "Works" } },
+    },
+    /** EACH WORK'S PULL REQUEST, LIVE — the forge's last answer for the
+     *  work's own `(repo, branch)`, keyed by work id: what the card's PR
+     *  mark, its link and the check count beside "CI running" are drawn
+     *  from. Runtime only and never stored. A key is present exactly while
+     *  its work is an open branch work and the work's own watch has read its
+     *  branch in this process. Written only by the work's PR watch
+     *  (`observedPr`), never off a member terminal's record: a terminal may
+     *  stand on any branch, and a work's PR is its branch's. */
+    workPrs: {
+      keySchema: Schema.String,
+      schema: PrResultSchema,
+      // A CHECK IS ITS NAME — the only array inside a PR reading is its
+      // per-check breakdown, and the forge's name for a check is what
+      // identifies it (`CheckRunSchema.name`, required and non-nullable). So
+      // the client's store merges those rows BY it: a frame that moved the
+      // PR's title, its review decision or one check's outcome keeps every
+      // other check's row rather than replacing the list, and the Work
+      // section's `<For>` — keyed by the same name — keeps the rows a reader
+      // is looking at.
+      arrayKey: "name",
+      verbs: ["keys", "get"],
+      client: { onError: { kind: "toast", label: "Works" } },
+    },
+    /** WHERE EACH WORK'S CODE VIEW STANDS — its mode and the file open in
+     *  each mode, keyed by work id. Its own member rather than a field of the
+     *  work: a person moves it on every file click, and a work republished on
+     *  each would send the whole record to every browser. A work with no
+     *  entry has never had its view moved. An entry lives exactly as long as
+     *  its work. Written only by `conductor.setWorkCodeView`. */
+    workCodeViews: {
+      keySchema: Schema.String,
+      schema: WorkCodeViewSchema,
+      verbs: ["keys", "get"],
+      client: { onError: { kind: "toast", label: "Works" } },
+    },
+  },
+  streams: {
+    /** The conductor's transcript — an EXPLICITLY discriminated
+     *  snapshot-then-deltas feed. The snapshot is only ever the first frame of
+     *  a FRESH stream, and a replayed one spliced into a live stream would
+     *  double every row a reducer had already upserted. */
+    conductorTranscript: {
+      inputSchema: Schema.Struct({}),
+      outputSchema: ConductorFrameSchema,
+    },
   },
 
   procedures: {
@@ -1143,6 +1358,247 @@ export const koluSurface = defineSurfaceWithPolicy<ToastOnlyPolicy>()({
        *  are off, or on a kolu built without agents. */
       deliver: {
         input: Schema.Struct({ host: Schema.NullOr(HostKeySchema) }),
+      },
+    },
+    /** Talking to kolu's conductor. Every one of these is a REQUEST of a
+     *  conversation rather than a write of a value, which is why the cell
+     *  beside them is read-only.
+     *
+     *  `prompt` never refuses for being busy: the queue is the AGENT'S, so a
+     *  message sent mid-turn goes out immediately as a plain `session/prompt`
+     *  and waits there — nothing is held on this side, which is also why
+     *  `cancel` has nothing to throw away. */
+    conductor: {
+      prompt: {
+        input: ConductorPromptInputSchema,
+        output: ConductorPromptOutputSchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** ONE CHUNK of a file on its way up, ahead of the `prompt` that names
+       *  it. Sequential per attachment: the server appends to one growing
+       *  file, so two chunks in flight interleave and corrupt it with nobody
+       *  the wiser. Refusable because every reason to say no here is one a
+       *  person must read — an id that is not a filename, an `appendTo` that
+       *  points outside the attachments directory, or a file that grew past
+       *  the per-attachment cap as it was written. */
+      attach: {
+        input: ConductorAttachInputSchema,
+        output: ConductorAttachOutputSchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      cancel: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** Settle one ask. `answers: null` DECLINES it. Refusable: two tabs
+       *  looking at the same conversation settle the same ask, and the loser
+       *  is told the agent is no longer asking — a server that let that escape
+       *  undeclared would crash a caller doing the ordinary thing. */
+      answer: {
+        input: ConductorAnswerInputSchema,
+        output: ConductorAnswerOutputSchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** ANSWER ONE OF KOLU'S OWN QUESTIONS ABOUT A PIECE OF WORK — from the
+       *  card, the chat, the reader or its pop-out window. The decision is
+       *  written on the work and the conversation is WOKEN with what was
+       *  said; nothing was waiting on it, so nothing is released.
+       *
+       *  `ConductorRefused` ALONE, deliberately, exactly as the two hand-over
+       *  verbs are: a person reading a plan must be able to approve it while
+       *  the conversation is down, signed out or busy. The refusals are the
+       *  work's own ("there is no piece of work called…").
+       *
+       *  Answering the same ask twice is NOT a refusal: the loser is told
+       *  `settled: false`, because two tabs (or a card and a pop-out) looking
+       *  at the same question is the ordinary thing. */
+      answerWork: {
+        input: ConductorAnswerWorkInputSchema,
+        output: ConductorAnswerWorkOutputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      signIn: {
+        input: ConductorSignInInputSchema,
+        output: ConductorSignInOutputSchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** One line into a running `terminal`-kind sign-in — the code box.
+       *  Refusable for the same reason `answer` is: the attempt it is typed
+       *  into can have ended between the keystroke and the call. */
+      signInInput: {
+        input: ConductorTextInputSchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      signInCancel: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable]),
+      },
+      /** A PERSON ASKS TO SIGN IN — signed in or not: a limit reached, the
+       *  wrong account, a login that went stale. Puts the sign-in row on
+       *  screen with the methods the agent's handshake advertised (or the
+       *  sentence saying it advertised none). */
+      askSignIn: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable]),
+      },
+      /** PICK UP A SIGN-IN MADE ELSEWHERE — restart the agent so it reads the
+       *  signature afresh, back into the same conversation. A running agent
+       *  keeps the credential it started with. */
+      reloadAgent: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** Change one adapter-advertised option (the model included — it is just
+       *  the option whose id the agent's leg names). A refusal leaves the
+       *  confirmed value where it was. */
+      setOption: {
+        input: ConductorSetOptionInputSchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** Start a fresh conversation OVER the transcript: the old one is left,
+       *  the rows stay, the break gains a `— new session —` divider, and the
+       *  standing prompt is taught again. The *try again* under a refused
+       *  bring-up is what asks for this. */
+      newSession: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** Start a fresh conversation AND EMPTY IT: the rows, the record, the
+       *  files those rows named and the fleet the conversation remembered all
+       *  go, while the works and the memory stay. The header menu's `New
+       *  session` is the gesture, behind its one confirm; being explicit is
+       *  why it leaves no divider behind — there is nothing above the break
+       *  to divide from. */
+      clearSession: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
+      },
+      /** TAKE A DRIVEN TERMINAL OFF THE CONDUCTOR — the person is typing into
+       *  it now. Appends the act to the work (it is a fact about the work, so
+       *  it survives a reload and every browser sees it), and wakes the
+       *  conversation so the agent stops sending that terminal input.
+       *
+       *  `ConductorRefused` ALONE, deliberately: the refusals are the work's
+       *  own ("that terminal is not driven", "it is already yours"), and a
+       *  conversation that is down or signed out must not stand between a
+       *  person and the keyboard of a terminal in front of them.
+       *  `terminal` is the `<host>/<id>` ref. */
+      takeOver: {
+        input: ConductorTerminalInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** ... and give it back: the Conductor drives it again, and is woken to
+       *  say so. Same single error, for the same reason. */
+      handBack: {
+        input: ConductorTerminalInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** STOP A PIECE OF WORK — the card's button, behind its confirm. The
+       *  work ends `stopped by you`, its members leave with it and its open
+       *  questions are dropped. The ONLY endings are this, the Conductor's
+       *  own `work_stop`, and the forge saying merged or closed: nothing kolu
+       *  merely fails to SEE ends a work.
+       *
+       *  `ConductorRefused` alone, as the hand-over verbs are: stopping work
+       *  must not wait on a conversation being up. */
+      stopWork: {
+        input: ConductorWorkInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** ... and bring one back: Ended → Open, every decision and the whole
+       *  timeline kept, a `reopened` line on it. The same work — never a
+       *  second card for the same branch. */
+      reopenWork: {
+        input: ConductorWorkInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** MARK THE DECISIONS MADE FOR THE HUMAN READ, or unread again — the
+       *  human's own act, on a work in progress or an ended one. It moves
+       *  the work's own record and nothing else: no chat row, no event, and
+       *  nobody is woken. `ConductorRefused` alone, as the verbs beside it:
+       *  the record answers while the conversation is down. */
+      markDecisions: {
+        input: ConductorMarkDecisionsInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** THE AWAY SWITCH — the person is leaving for a fixed time, or back.
+       *  `away` turns it on for one of {@link AWAY_HOURS} hours and it stays
+       *  on until that time runs out, whatever they write in between;
+       *  `back` ends it early. While it is on, the Conductor decides the
+       *  questions about a work it can and holds the rest for them; the end
+       *  — by them or by the clock — writes one summary in the chat. Saved,
+       *  and kept across a restart and `New session`. Turning it on while
+       *  it is already on does nothing, and so does `back` while they are
+       *  here.
+       *
+       *  No declared error, and never through the agent: it moves kolu's own
+       *  state and asks the conversation nothing, so it works while the
+       *  conversation is down, signed out or busy. */
+      setAway: {
+        input: ConductorSetAwayInputSchema,
+      },
+      /** PUT A WORK'S CODE VIEW WHERE A PERSON LEFT IT — the work and its
+       *  whole view, a replace. A write equal to what is held is dropped,
+       *  because the browser reports on every file click. Refused for a work
+       *  kolu does not hold. `ConductorRefused` alone, as the other work verbs:
+       *  it asks the agent nothing. */
+      setWorkCodeView: {
+        input: WorkCodeViewInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** PUT A RECORD KOLU CANNOT READ BACK IN A STATE IT CAN — the two
+       *  buttons under an unreadable-record refusal, and the only two things
+       *  kolu can honestly do about one.
+       *
+       *  `how: "backup"` restores the newest state-backup snapshot whose
+       *  store decodes; `how: "empty"` keeps the unreadable value aside in a
+       *  file of its own and starts that record empty. The running server
+       *  re-reads its records afterwards — no restart — and the answer says
+       *  which snapshot it took or where the value was kept.
+       *
+       *  `ConductorRefused` ALONE: every no here is one a person reads and
+       *  acts on ("no backup reads either", "there is nothing to recover —
+       *  kolu can read its records"), and none of them is the agent being
+       *  down. There is no agent: that is why this screen is up. */
+      recoverStore: {
+        input: ConductorRecoverInputSchema,
+        output: ConductorRecoverOutputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** THE HUMAN'S CHOICES ON THE CONDUCTOR'S MEMORY. `MemoryRefused`
+       *  alone, as `answerWork`: they write the record and ask the agent
+       *  nothing, so they work while the conversation is down. Each refusal
+       *  is a sentence with its numbers in it. */
+      approveMemory: {
+        input: MemoryApproveInputSchema,
+        output: MemoryApproveOutputSchema,
+        error: Schema.Union([MemoryRefused]),
+      },
+      declineMemory: {
+        input: MemoryProposalInputSchema,
+        error: Schema.Union([MemoryRefused]),
+      },
+      saveMemory: {
+        input: MemorySaveInputSchema,
+        output: MemoryEntrySchema,
+        error: Schema.Union([MemoryRefused]),
+      },
+      deleteMemory: {
+        input: MemoryEntryInputSchema,
+        error: Schema.Union([MemoryRefused]),
+      },
+      importMemory: {
+        input: MemoryImportInputSchema,
+        output: MemoryImportOutputSchema,
+        error: Schema.Union([MemoryRefused]),
+      },
+      /** BRING OVER WHAT THE AGENT REMEMBERED ON ITS OWN — a message kolu
+       *  writes, sent in the person's name, asking the Conductor to propose
+       *  what is still true. It asks the agent, so it refuses as `prompt`
+       *  does. */
+      importOwnMemory: {
+        input: ConductorEmptySchema,
+        error: Schema.Union([ConductorUnavailable, ConductorRefused]),
       },
     },
   },

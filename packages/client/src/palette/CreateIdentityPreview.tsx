@@ -9,7 +9,7 @@ import type { TerminalMetadata } from "@kolu/padi-client/surface";
 import { terminalKey } from "@kolu/terminal-vocab/terminalKey";
 import type { Component } from "solid-js";
 import { createMemo, Show } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { dynamic } from "@solidjs/web";
 import type {
   PaletteCommand,
   PaletteLabel,
@@ -18,7 +18,6 @@ import type {
 import { recentRepos } from "../hostScope/activeWire";
 import { assignColors } from "../terminal/terminalDisplay";
 import { useTerminalStore } from "../terminal/useTerminalStore";
-import { iconForCommand } from "../ui/agentDisplay";
 import { TerminalIcon } from "../ui/Icons";
 import RepoMonogram from "../ui/RepoMonogram";
 import { NEW_TERMINAL_GROUP } from "./newTerminalGroup";
@@ -118,12 +117,12 @@ export function createPreviewModel(
     const typed = query.trim();
     const agentLabel =
       highlighted?.kind === "label" ? highlighted.name : "Plain shell";
-    const agentCmd =
-      highlighted?.kind === "label" && typeof highlighted.data === "string"
-        ? highlighted.data
-        : undefined;
+    // The label already carries the agent's registry mark (the value group
+    // builds its rows through `iconForKind`), so the preview reads it off the
+    // highlighted row instead of re-deriving a kind from displayed text.
     const AgentIcon =
-      (agentCmd ? iconForCommand(agentCmd) : undefined) ?? TerminalIcon;
+      (highlighted?.kind === "label" ? highlighted.icon : undefined) ??
+      TerminalIcon;
     return buildModel(
       repoName,
       typed || "worktree name…",
@@ -202,6 +201,7 @@ const CreateIdentityPreview: Component<{
         // keystroke / highlight move while the Show condition never goes falsy,
         // so unwrapping the accessor here would freeze the card on the first
         // model. Non-keyed Show keeps the subtree alive across those recomputes.
+        const AgentIcon = dynamic(() => preview().AgentIcon);
         const annotationColor = () => preview().annotationColor;
         const annotationStyle = () => {
           const color = annotationColor();
@@ -224,7 +224,7 @@ const CreateIdentityPreview: Component<{
                 title={preview().agentLabel}
                 data-testid="create-preview-agent"
               >
-                <Dynamic component={preview().AgentIcon} class="w-3.5 h-3.5" />
+                <AgentIcon class="w-3.5 h-3.5" />
               </span>
               <RepoMonogram
                 group={preview().repoName}
@@ -240,11 +240,13 @@ const CreateIdentityPreview: Component<{
                   {preview().repoName}
                 </div>
                 <div
-                  class="font-mono text-[0.68rem] truncate leading-snug mt-0.5"
-                  classList={{
-                    "annotation-ink": annotationColor() != null,
-                    "text-fg-3": annotationColor() == null,
-                  }}
+                  class={[
+                    "font-mono text-[0.68rem] truncate leading-snug mt-0.5",
+                    {
+                      "annotation-ink": annotationColor() != null,
+                      "text-fg-3": annotationColor() == null,
+                    },
+                  ]}
                   style={annotationStyle()}
                   data-testid="create-preview-annotation"
                 >

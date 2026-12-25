@@ -25,6 +25,7 @@ import {
   type SavedTerminal,
   SavedTerminalSchema,
   type TerminalInfo,
+  TerminalNotActive,
   TerminalParentCycle,
   type TerminalPlacement,
 } from "@kolu/padi-client/surface";
@@ -39,6 +40,7 @@ import {
   getTerminal,
   requireActiveTerminal,
   terminalEntries,
+  terminalNotFound,
 } from "./terminal-registry.ts";
 import {
   beginSleepLocal,
@@ -140,7 +142,7 @@ export function snapshotSession(): SessionSnapshot {
  *  `setCanvasLayout` / `setTheme` / `setSubPanel` RPCs against the client's
  *  canvas-cascade effect). Its `CreateTerminalInput` type carries NO server-derived
  *  authored facts — a fresh terminal earns `lastActivityAt` / `promptedAt` /
- *  `lastAgentCommand` / `restoreTarget` from padi's own observation, and the type makes them unspellable
+ *  `restoreTarget` from padi's own observation, and the type makes them unspellable
  *  here. The one path with prior truth about them, session restore, uses
  *  {@link restoreSpawn} instead.
  *
@@ -171,6 +173,18 @@ export function createTerminal(
  *  the type, not a convention. Called ONLY by `sessionRestore.ts`'s `respawnActive`;
  *  `restoreOnly` rides its own named parameter, never merged into `initial`.
  *
+ *  It takes the terminal's OWN id rather than minting one, which is what makes a
+ *  terminal's identity survive a kaval recycle. A recycle parks the saved record
+ *  under its id and restore re-spawns it; minting a fresh id here made the restored
+ *  terminal a DIFFERENT terminal to every id-keyed reader — the Conductor's work
+ *  membership, an agent's cached id, the client's per-terminal chrome — even though
+ *  nothing but the PTY had changed. Re-spawning under the saved id is the same move
+ *  `wake` and `lifecycle.restart` already make (both hand `spawnPty` the existing
+ *  id), so restore stops being the one path that renames a terminal it is reviving.
+ *  `respawnActive` guarantees no live terminal holds the id: the spawn flips a parked
+ *  entry to active in place, and an id that still names a LIVE terminal is skipped
+ *  rather than re-spawned.
+ *
  *  It keeps a bare `parentId` where {@link createTerminal} now takes a
  *  `TerminalPlacement`, and that difference is the point rather than an oversight: a
  *  restore AUTHORS nothing. It replays the parent edge already recorded on disk, so
@@ -179,12 +193,12 @@ export function createTerminal(
  *  the callers who DECIDE a placement — the wire, the CLI, the MCP face, the canvas
  *  — none of which is this. */
 export function restoreSpawn(
+  id: TerminalId,
   cwd: string | undefined,
   parentId: string | undefined,
   initial: CreateTerminalInput,
   restoreOnly: RestoreOnlyMetadata,
 ): TerminalInfo {
-  const id = crypto.randomUUID();
   return localEndpoint.spawnPty(id, {
     cwd,
     parentId,
@@ -334,8 +348,9 @@ export async function restartTerminal(
 const restartsInFlight = new Map<TerminalId, Promise<undefined>>();
 
 /** The terminal an ATTACH may open. Ordinarily that is `requireActiveTerminal`:
- *  a sleeping or absent id answers `TerminalNotFound`, which a client's attach
- *  loop reads as "this terminal is gone" and stops.
+ *  a sleeping or absent id is refused, and the refusal is re-worded HERE to the
+ *  one tag a stream consumer can act on — see the `TerminalNotFound` note
+ *  below.
  *
  *  A RESTART is the exception, because its sleeping arm is not a fact about the
  *  terminal — it is the few milliseconds between killing the old PTY and
@@ -346,13 +361,29 @@ const restartsInFlight = new Map<TerminalId, Promise<undefined>>();
  *  would be told the terminal is gone and stop for good, leaving the tile blank
  *  until a reload. So an attach that lands during a restart WAITS for it, then
  *  attaches to the new PTY (or, if the respawn failed, gets the ordinary
- *  answer for a sleeping terminal). */
+ *  answer for a sleeping terminal).
+ *
+ *  **Why a dormant id still answers `TerminalNotFound` here** (kolu#2361). The
+ *  gate now tells "no such terminal" from "it exists but is asleep"
+ *  (`TerminalNotActive`), and every PROCEDURE behind it declares both. A
+ *  `StreamSpec` has no error channel to declare either on, so on `terminalAttach`
+ *  the value crosses as a bare tagged defect and the client's attach loop
+ *  recognises exactly ONE tag as its teardown verdict — `TerminalNotFound` ends
+ *  the loop, anything else is retried every 300ms. Handing it the new tag would
+ *  turn sleeping a tile into a re-attach storm against a terminal that has no
+ *  PTY by definition. The distinction is for callers that can act on it; a
+ *  consumer with no error channel gets the verdict it can act on. */
 export async function requireAttachableTerminal(
   id: TerminalId,
 ): Promise<ActiveTerminalProcess> {
   const pending = restartsInFlight.get(id);
   if (pending !== undefined) await pending;
-  return requireActiveTerminal(id);
+  try {
+    return requireActiveTerminal(id);
+  } catch (err) {
+    if (err instanceof TerminalNotActive) throw terminalNotFound(id);
+    throw err;
+  }
 }
 
 /** Refuse a parent edge that is nonsense in any tree model: self-parent, or an
@@ -432,8 +463,7 @@ export function setCanvasLayout(
  *  Equality-gated: the client RPCs this on every drag tick of the
  *  resizable handle, so without a guard each mouse-move would fan a
  *  full per-key metadata publish to every connected client. Same shape
- *  as the `lastAgentCommand` gate inside `LocalTerminalEndpoint`'s
- *  agent-command tracker. */
+ *  as the restore-target gate inside `LocalTerminalEndpoint`'s fold loop. */
 export function setSubPanelState(
   id: TerminalId,
   state: { collapsed: boolean; panelSize: number },

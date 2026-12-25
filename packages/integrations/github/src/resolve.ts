@@ -21,6 +21,37 @@ const execFileAsync = promisify(execFile);
 
 const GH_TIMEOUT_MS = 5_000;
 
+/** The exit code of a failed child, or `null` when the failure is not one the
+ *  command itself reported: a missing binary, a timeout, a signal. */
+const exitCodeOf = (err: unknown): number | null => {
+  if (typeof err !== "object" || err === null) return null;
+  const e = err as { code?: unknown; killed?: unknown };
+  return typeof e.code === "number" && e.killed !== true ? e.code : null;
+};
+
+/** Whether the folder is on this branch right now — asked of git. A detached
+ *  HEAD is on none: `symbolic-ref --quiet` exits 1 for it and that alone is
+ *  the "no such branch" answer. Every other failure is a FAILURE and is
+ *  thrown, named with the command and carrying its cause: no git, a timeout
+ *  on a busy machine, a folder git cannot read. A plain `Error`, with no
+ *  `code` and no `killed`, so it is never mistaken for a `gh` failure. */
+const isOn = async (repoRoot: string, branch: string): Promise<boolean> => {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["symbolic-ref", "--quiet", "--short", "HEAD"],
+      { cwd: repoRoot, timeout: GH_TIMEOUT_MS },
+    );
+    return stdout.trim() === branch;
+  } catch (err) {
+    if (exitCodeOf(err) === 1) return false;
+    throw new Error(
+      "git symbolic-ref --quiet --short HEAD failed in the branch's folder",
+      { cause: err },
+    );
+  }
+};
+
 /** Lazy lookup for the pinned `gh` binary path. Reads `KOLU_GH_BIN` set by
  *  the Nix wrapper / dev shell (see `nix/env.nix`). Throws on first call —
  *  not at module load — so importing this file into a browser bundle
@@ -39,13 +70,24 @@ function getGhBin(): string {
   return v;
 }
 
-/** Look up the GitHub PR for the current branch.
+/** Look up a PULL REQUEST for a git context: the one of the branch checked
+ *  out in `repoRoot`, or one pull request by its number.
  *
- *  Uses `gh pr view` which resolves via git remote tracking — it finds the
- *  PR opened from this repo (or fork) for the current branch, unlike
- *  `gh pr list --head <name>` which matches by branch name alone and picks
- *  up unrelated fork PRs. (That is also why only `git.repoRoot` is read
- *  from the context: gh derives branch + remote from the repo itself.)
+ *  A checked-out branch is asked about with `gh pr view --json …` and NO
+ *  branch named, so gh applies git's own push configuration — the tracked
+ *  branch, `branch.<name>.pushRemote`, `remote.pushDefault`, a fork — and
+ *  asks about the branch this folder would push to. Naming the local branch
+ *  skipped that mapping and asked about the local NAME, which is not the
+ *  remote branch: a branch pushed to a fork, or one tracking a differently
+ *  named remote branch, answered nothing at all.
+ *
+ *  A caller that already HOLDS a pull request asks by number, the one
+ *  selector no branch name can answer for.
+ *
+ *  A checked-out ask is answered only while the folder is still on that
+ *  branch: gh looked at whatever was checked out when it ran, so a folder
+ *  that was already elsewhere has no pull request to answer about (`absent`)
+ *  and one that left while gh ran has no answer to keep (`pending`).
  *
  *  Logs failures at the appropriate level when a logger is passed:
  *  absent→debug (expected), unknown→error (actual bug), other→warn
@@ -55,12 +97,32 @@ export async function resolveGitHubPr(
   log?: Logger,
 ): Promise<PrResult<GhUnavailableSource>> {
   try {
+    if (
+      git.ask.kind === "checked-out" &&
+      !(await isOn(git.repoRoot, git.ask.branch))
+    ) {
+      return { kind: "absent" };
+    }
     const { stdout } = await execFileAsync(
       getGhBin(),
-      ["pr", "view", "--json", GH_PR_VIEW_JSON_FIELDS],
+      git.ask.kind === "number"
+        ? [
+            "pr",
+            "view",
+            String(git.ask.number),
+            "--json",
+            GH_PR_VIEW_JSON_FIELDS,
+          ]
+        : ["pr", "view", "--json", GH_PR_VIEW_JSON_FIELDS],
       { cwd: git.repoRoot, timeout: GH_TIMEOUT_MS },
     );
     const data = JSON.parse(stdout) as GhPrViewJson;
+    if (
+      git.ask.kind === "checked-out" &&
+      !(await isOn(git.repoRoot, git.ask.branch))
+    ) {
+      return { kind: "pending" };
+    }
     return {
       kind: "ok",
       value: prInfoFromGhView(data),
@@ -86,5 +148,6 @@ export async function resolveGitHubPr(
  *  and is intentionally distinct from this in-process `kind`. */
 export const githubForgeAdapter = {
   kind: "github" as const,
-  resolve: resolveGitHubPr,
+  // The cause (why the watcher asked) changes nothing about how gh is asked.
+  resolve: (git, _cause, log) => resolveGitHubPr(git, log),
 } satisfies ForgeAdapter<GhUnavailableSource>;

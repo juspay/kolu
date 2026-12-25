@@ -1,5 +1,11 @@
 import type { Terminal } from "@xterm/xterm";
-import { createRoot } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+} from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScrollLock, SCROLL_INTENT_WINDOW_MS } from "./scrollLock";
 
@@ -11,6 +17,10 @@ function makeMockTerm() {
   const handlers: ((y: number) => void)[] = [];
   const buf = { baseY: 0, viewportY: 0, type: "normal" as const };
   const written: string[] = [];
+  /** Writes AND resizes, in the one order they reached the terminal — the only
+   *  way to tell a door that kept them in order from one that did not. */
+  const trace: string[] = [];
+  const grid = { cols: 80, rows: 24 };
 
   function fire() {
     for (const h of [...handlers]) h(buf.viewportY);
@@ -18,6 +28,12 @@ function makeMockTerm() {
 
   const term = {
     buffer: { active: buf },
+    get cols() {
+      return grid.cols;
+    },
+    get rows() {
+      return grid.rows;
+    },
     onScroll(h: (y: number) => void) {
       handlers.push(h);
       return {
@@ -29,13 +45,28 @@ function makeMockTerm() {
     },
     write(d: string, cb?: () => void) {
       written.push(d);
+      trace.push(`w:${d}`);
       // Real xterm fires this once the chunk parses; synchronous here is enough
       // to prove a buffered chunk's callback survives the flush.
       cb?.();
     },
+    resize(cols: number, rows: number) {
+      grid.cols = cols;
+      grid.rows = rows;
+      trace.push(`r:${cols}x${rows}`);
+    },
     scrollToBottom() {
       if (buf.viewportY === buf.baseY) return;
       buf.viewportY = buf.baseY;
+      fire();
+    },
+    /** xterm's own `reset()` clears the buffer and fires its scroll event
+     *  before it returns (`BufferSet.reset` → `_onBufferActivate` →
+     *  `BufferService`'s `onScroll`) — so a scroll listener runs INSIDE
+     *  whoever called `reset()`. */
+    reset() {
+      buf.baseY = 0;
+      buf.viewportY = 0;
       fire();
     },
   };
@@ -44,6 +75,8 @@ function makeMockTerm() {
     term: term as unknown as Terminal,
     buf,
     written,
+    trace,
+    grid: () => ({ cols: grid.cols, rows: grid.rows }),
     /** New PTY lines land while the viewport is pinned to the bottom —
      *  baseY and viewportY advance together, firing onScroll. */
     emitOutputAtBottom(lines: number) {
@@ -201,6 +234,42 @@ describe("createScrollLock — user-intent latch (#1272)", () => {
       t.dispose();
     }
   });
+
+  it("an effect that resets the terminal is not re-run when the lock engages", () => {
+    const t = setup();
+    let runs = 0;
+    // A consumer's effect that resets the terminal: xterm runs the lock's
+    // scroll listener inside that call, so whatever the listener reads would
+    // otherwise subscribe the consumer's effect to it. The reset stays in the
+    // COMPUTE phase on purpose — that is the tracked scope where the stray
+    // subscription would form; an effect-phase call is untracked and would
+    // prove nothing.
+    const disposeEffect = createRoot((d) => {
+      createEffect(
+        () => {
+          runs += 1;
+          t.term.reset();
+          return runs;
+        },
+        () => {},
+      );
+      return d;
+    });
+    expect(runs).toBe(1);
+    t.emitOutputAtBottom(100);
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+    // The flush is the assertion's subject: a stray subscription formed in the
+    // compute would re-run it HERE, on the lock's own write. Reading `runs`
+    // without it would pass whether or not one formed.
+    flush();
+    expect({ runs, locked: t.lock.isLocked() }).toEqual({
+      runs: 1,
+      locked: true,
+    });
+    disposeEffect();
+    t.dispose();
+  });
 });
 
 describe("createScrollLock — held pointer intent (#1272)", () => {
@@ -355,6 +424,269 @@ describe("createScrollLock — existing semantics preserved", () => {
     expect(t.lock.isLocked()).toBe(false);
     expect(t.written).toEqual(["pending"]);
     expect(t.buf.viewportY).toBe(t.buf.baseY);
+    t.dispose();
+  });
+});
+
+// The pty tells a viewer its mirror resized at a point BETWEEN two bytes, and
+// the viewer's screen only matches the mirror's if it resizes at that same
+// point. An engaged scroll lock is where that is easiest to get wrong: the
+// bytes are being held, so a resize applied when it arrives reflows a screen
+// made of output that has not been parsed yet.
+describe("createScrollLock — a resize keeps its place in the stream", () => {
+  it("applies a resize immediately when the lock is not engaged", () => {
+    const t = setup();
+    t.lock.writeData(t.term, "a");
+    t.lock.resizeInOrder(100, 40);
+    t.lock.writeData(t.term, "b");
+    expect(t.trace).toEqual(["w:a", "r:100x40", "w:b"]);
+    expect(t.grid()).toEqual({ cols: 100, rows: 40 });
+    t.dispose();
+  });
+
+  it("holds a resize behind the bytes it followed and replays both in order", () => {
+    const t = setup();
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+    expect(t.lock.isLocked()).toBe(true);
+
+    t.lock.writeData(t.term, "before");
+    t.lock.resizeInOrder(100, 40);
+    t.lock.writeData(t.term, "after");
+    // Nothing has reached the terminal: the resize is held with the bytes, not
+    // around them. Applying it now would reflow the screen the user is reading
+    // under output it has not seen.
+    expect(t.trace).toEqual([]);
+    expect(t.grid()).toEqual({ cols: 80, rows: 24 });
+    // Only the BYTES count as output the user has not seen.
+    expect(t.lock.pendingChunks()).toBe(2);
+
+    t.buf.viewportY = t.buf.baseY; // user returns to the bottom → flush
+    t.lock.handleTabVisible();
+    t.lock.reset();
+    expect(t.trace).toEqual(["w:before", "r:100x40", "w:after"]);
+    expect(t.grid()).toEqual({ cols: 100, rows: 40 });
+    t.dispose();
+  });
+
+  it("replays several held resizes each at its own point in the byte stream", () => {
+    const t = setup();
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+
+    t.lock.writeData(t.term, "a");
+    t.lock.resizeInOrder(90, 30);
+    t.lock.writeData(t.term, "b");
+    t.lock.resizeInOrder(70, 20);
+    t.lock.writeData(t.term, "c");
+    t.lock.reset();
+    // Collapsing them — "apply the last one at the end" — would parse `b` at a
+    // width it was never written for.
+    expect(t.trace).toEqual(["w:a", "r:90x30", "w:b", "r:70x20", "w:c"]);
+    t.dispose();
+  });
+
+  it("fires a held chunk's onParsed before the resize that follows it", () => {
+    const t = setup();
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+
+    const order: string[] = [];
+    t.lock.writeData(t.term, "snapshot", () => order.push("parsed"));
+    t.lock.resizeInOrder(100, 40);
+    t.lock.reset();
+    // The seed a snapshot's callback commits describes the buffer those bytes
+    // landed in — which is the buffer BEFORE the resize that followed them.
+    expect(order).toEqual(["parsed"]);
+    expect(t.trace).toEqual(["w:snapshot", "r:100x40"]);
+    t.dispose();
+  });
+
+  it("drops held resizes with the bytes on a fresh-snapshot drop", () => {
+    const t = setup();
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+
+    t.lock.writeData(t.term, "stale");
+    t.lock.resizeInOrder(100, 40);
+    // A fresh snapshot replaces the screen AND states its own grid, so a resize
+    // held for the screen it replaces describes nothing.
+    t.lock.dropPending();
+    t.lock.reset();
+    expect(t.trace).toEqual([]);
+    expect(t.grid()).toEqual({ cols: 80, rows: 24 });
+    t.dispose();
+  });
+});
+
+describe("createScrollLock — the write door runs inside the effect phase", () => {
+  it("buffers a locked write made from an effect's apply arm", () => {
+    const t = setup();
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+    const [bytes, setBytes] = createSignal("");
+    // The production shape: terminal output arrives as a signal and reaches
+    // the write door from an effect's APPLY arm — a strict-read window, where
+    // a door that subscribed to the lock's reactive mirror raises
+    // STRICT_READ_UNTRACKED and the setup file's `afterEach` throws.
+    const disposeEffect = createRoot((d) => {
+      createEffect(
+        () => bytes(),
+        (data) => {
+          if (data.length > 0) t.lock.writeData(t.term, data);
+        },
+        { name: "scrollLockDoorFromApplyArm" },
+      );
+      return d;
+    });
+    flush();
+    setBytes("held");
+    flush();
+    // Held, not painted: the door asked the plain authority and got "locked".
+    expect(t.trace).toEqual([]);
+    expect(t.lock.hasNewOutput()).toBe(true);
+    t.lock.reset();
+    expect(t.trace).toEqual(["w:held"]);
+    disposeEffect();
+    t.dispose();
+  });
+
+  it("writes straight through from an effect's apply arm while unlocked", () => {
+    const t = setup();
+    const [bytes, setBytes] = createSignal("");
+    const disposeEffect = createRoot((d) => {
+      createEffect(
+        () => bytes(),
+        (data) => {
+          if (data.length > 0) t.lock.writeData(t.term, data);
+        },
+        { name: "scrollLockOpenDoorFromApplyArm" },
+      );
+      return d;
+    });
+    flush();
+    setBytes("live");
+    flush();
+    expect(t.trace).toEqual(["w:live"]);
+    disposeEffect();
+    t.dispose();
+  });
+
+  it("queues a resize from an effect's apply arm behind the held bytes", () => {
+    const t = setup();
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+    t.lock.writeData(t.term, "before");
+    const [cols, setCols] = createSignal(80);
+    const disposeEffect = createRoot((d) => {
+      createEffect(
+        () => cols(),
+        (c) => {
+          t.lock.resizeInOrder(c, 24);
+        },
+        { name: "scrollLockResizeFromApplyArm" },
+      );
+      return d;
+    });
+    flush();
+    setCols(100);
+    flush();
+    expect(t.trace).toEqual([]);
+    t.lock.reset();
+    expect(t.trace).toEqual(["w:before", "r:100x24"]);
+    disposeEffect();
+    t.dispose();
+  });
+
+  it("does not wake the disabled-setting effect for every buffered chunk", () => {
+    // The setting rides a signal the pane's own state moves — that is the
+    // ROOT write in the product: a sub-terminal list length the lock's
+    // `enabled` accessor transitively reads. Buffered output must not join it
+    // as a second dependency, or this effect runs twice for that one write:
+    // once in its flush, once when the door's mirror write lands in the effect
+    // phase (EFFECT_RELAY_TEAR, `warn` from the third sighting).
+    const [panes, setPanes] = createSignal(1);
+    const [setting, setSetting] = createSignal(true);
+    const t = setup(() => setting() && panes() > 0);
+    t.lock.armUserScrollIntent("wheel");
+    t.scrollUp(10);
+    const disposeEffect = createRoot((d) => {
+      createEffect(
+        () => panes(),
+        (n) => {
+          // TWO door writes in the one flush: the second must not be a second
+          // wake-up either.
+          t.lock.writeData(t.term, `a${n}`);
+          t.lock.writeData(t.term, `b${n}`);
+        },
+        { name: "scrollLockOutputSink" },
+      );
+      return d;
+    });
+    flush();
+    // Past the escalation threshold, not at it.
+    for (const n of [2, 3, 4, 5]) {
+      setPanes(n);
+      flush();
+    }
+    expect(t.trace).toEqual([]);
+
+    // Turning the setting off drains everything the door accumulated — the
+    // apply arm reads the buffer at the moment it runs, not at the moment it
+    // subscribed.
+    setSetting(false);
+    flush();
+    expect(t.trace).toEqual(["w:a1b1a2b2a3b3a4b4a5b5"]);
+    expect(t.lock.isLocked()).toBe(false);
+    disposeEffect();
+    t.dispose();
+  });
+
+  it("answers unlocked in the setting's own flush, three toggles over", () => {
+    // "Disabled means unlocked" is DERIVED: a reader of `isLocked` learns it
+    // from the write that turned the setting off, in that write's own flush,
+    // and runs exactly once per change — not a second time for a mirror the
+    // disable effect would otherwise write behind it.
+    const [setting, setSetting] = createSignal(true);
+    const t = setup(() => setting());
+    const seen: boolean[] = [];
+    const disposeReader = createRoot((d) => {
+      // A memo in the compute, as the cheatsheet asks: the apply arm then
+      // counts CHANGES, not re-decisions.
+      const locked = createMemo(() => t.lock.isLocked());
+      createEffect(
+        locked,
+        (now) => {
+          seen.push(now);
+        },
+        { name: "scrollLockLockedReader" },
+      );
+      return d;
+    });
+    flush();
+    expect(seen).toEqual([false]);
+    for (const round of [1, 2, 3]) {
+      t.lock.armUserScrollIntent("wheel");
+      t.scrollUp(10);
+      flush();
+      expect(seen.at(-1), `round ${round} engaged`).toBe(true);
+      const runsBeforeDisable = seen.length;
+      setSetting(false);
+      flush();
+      // One run, in this flush: unlocked, and only once.
+      expect(seen.length, `round ${round} runs`).toBe(runsBeforeDisable + 1);
+      expect(seen.at(-1), `round ${round} disabled`).toBe(false);
+      setSetting(true);
+      flush();
+      // Re-enabling finds no latch: the effect cleared the authority.
+      expect(seen.length, `round ${round} re-enabled`).toBe(
+        runsBeforeDisable + 1,
+      );
+    }
+    expect(seen).toEqual([false, true, false, true, false, true, false]);
+    // Nothing was ever held, so the drain wrote nothing.
+    expect(t.trace).toEqual([]);
+    disposeReader();
     t.dispose();
   });
 });

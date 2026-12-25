@@ -13,8 +13,10 @@
  *  not a popover, so it shares no chrome with this panel. The panel-chrome
  *  itself is shared via `surface()`. */
 
-import { For, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, createUniqueId, For, Show, untrack } from "solid-js";
+
+import { Portal, type JSX } from "@solidjs/web";
+import { refOnSettled } from "./refWithRelease";
 import { surface } from "./Surface";
 import { type AnchorSide, useAnchoredPopover } from "./useAnchoredPopover";
 
@@ -30,7 +32,9 @@ export const OptionMenu = <T extends string>(props: {
   onDismiss: () => void;
   anchor: AnchorSide;
   options: readonly OptionMenuItem<T>[];
-  value: T;
+  /** The option drawn as selected — none for a menu that is a choice among
+   *  things rather than a setting. */
+  value?: T;
   onSelect: (value: T) => void;
   /** Used to derive `data-testid` on the panel and each option button —
    *  `<prefix>-menu` and `<prefix>-option-<value>`. */
@@ -48,8 +52,15 @@ export const OptionMenu = <T extends string>(props: {
   /** Flip a `bottom-*` anchored panel to open upward when it wouldn't fit
    *  below the trigger. Threaded to `useAnchoredPopover` (see its `flip`). */
   flip?: boolean;
+  /** A line above the options saying what is being chosen — read out as the
+   *  menu's name. */
+  heading?: JSX.Element;
+  /** Draw an option as something richer than its label (the label stays
+   *  its accessible name and its tooltip). The drawing must not be
+   *  interactive: the option is already the button. */
+  renderOption?: (option: OptionMenuItem<T>) => JSX.Element;
 }) => {
-  const { panelRef, panelStyle } = useAnchoredPopover({
+  const { panelRef, releasePanel, panel, panelStyle } = useAnchoredPopover({
     triggerRef: props.triggerRef,
     open: props.open,
     onDismiss: props.onDismiss,
@@ -60,21 +71,102 @@ export const OptionMenu = <T extends string>(props: {
     // viewport. Matches the panel's own `min-w-[180px]` Tailwind class.
     panelMinWidth: 180,
   });
+  const headingId = createUniqueId();
+  /** FOCUS GOES IN, AND COMES BACK. Every menu takes focus when it opens —
+   *  the checked item of a setting, else the first — so the keys below reach
+   *  it whoever opened it; and when it closes with focus left nowhere (the
+   *  panel it was in is gone), focus returns to the trigger, so a keyboard
+   *  reader keeps their place. */
+  createEffect(
+    // The trigger is read UNTRACKED: the effect needs the element that is
+    // standing when the menu closes, and a later remount of the trigger is
+    // not a reason to re-run the focus hand-back.
+    () => ({
+      open: props.open(),
+      trigger: untrack(() => props.triggerRef()),
+    }),
+    (now, was) => {
+      if (was?.open !== true || now.open) return;
+      const lost =
+        document.activeElement === null ||
+        document.activeElement === document.body;
+      if (now.trigger?.isConnected === true && lost) now.trigger.focus();
+    },
+  );
+  /** THE KEYS A MENU PROMISES: ↑/↓ move between its items (wrapping),
+   *  Home/End go to the ends. Escape and an outside press are the popover's
+   *  own dismissal. */
+  const onKeyDown = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(
+        '[role^="menuitem"]',
+      ),
+    );
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to = (() => {
+      switch (event.key) {
+        case "ArrowDown":
+          return at < 0 ? 0 : (at + 1) % items.length;
+        case "ArrowUp":
+          return at < 0
+            ? items.length - 1
+            : (at - 1 + items.length) % items.length;
+        case "Home":
+          return 0;
+        case "End":
+          return items.length - 1;
+        default:
+          return undefined;
+      }
+    })();
+    if (to === undefined) return;
+    event.preventDefault();
+    items[to]?.focus();
+  };
 
   const chrome = surface({ radius: "lg", shadow: "light", portalled: true });
   // When truncation is on, cap the panel width too — an ellipsised label needs
   // a bound to ellipsise against, or the row would still stretch to its full
   // single-line width. The dock/minimap leave this off and stay auto-width.
-  const widthClass = props.truncate
-    ? "min-w-[180px] max-w-[min(420px,90vw)]"
-    : "min-w-[180px]";
+  // A derivation, not a body read: `props.truncate` is read where it is used,
+  // in the JSX below.
+  const widthClass = () =>
+    props.truncate ? "min-w-[180px] max-w-[min(420px,90vw)]" : "min-w-[180px]";
+  /** THE PANEL ELEMENT comes from the popover hook, which already holds it:
+   *  a ref runs BEFORE its element is attached, so the focus below cannot
+   *  happen there — it is an effect over the element and the open fact,
+   *  which Solid runs once the DOM is in place. Never a microtask.
+   *
+   *  `refOnSettled` is called in the JSX below, so the panel enters the hook
+   *  once the `<Show>`'s own scope has settled, and the undo of that step
+   *  takes it back when the `<Show>` closes. */
+  createEffect(
+    () => ({ open: props.open(), panel: panel() }),
+    ({ open, panel }) => {
+      if (!open || panel === undefined) return;
+      (
+        panel.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
+        panel.querySelector<HTMLButtonElement>('[role^="menuitem"]')
+      )?.focus();
+    },
+  );
   return (
     <Show when={props.open()}>
       <Portal>
         <div
-          ref={panelRef}
+          ref={refOnSettled<HTMLElement>((el) => {
+            panelRef(el);
+            return releasePanel;
+          })}
           data-testid={`${props.testIdPrefix}-menu`}
-          class={`fixed z-50 flex flex-col ${chrome.class} p-1 ${widthClass} ${props.maxHeight !== undefined ? "overflow-y-auto" : ""}`}
+          class={[
+            "fixed z-50 flex flex-col",
+            chrome.class,
+            "p-1",
+            widthClass(),
+            { "overflow-y-auto": props.maxHeight !== undefined },
+          ]}
           style={{
             ...panelStyle(),
             ...chrome.style,
@@ -83,29 +175,75 @@ export const OptionMenu = <T extends string>(props: {
               : {}),
           }}
         >
-          <For each={props.options}>
-            {(opt) => (
-              <button
-                type="button"
-                data-testid={`${props.testIdPrefix}-option-${opt.value}`}
-                data-selected={props.value === opt.value ? "" : undefined}
-                title={props.truncate ? opt.label : undefined}
-                class="text-left text-xs px-2 py-1.5 rounded-md transition-colors cursor-pointer"
-                classList={{
-                  "truncate whitespace-nowrap": props.truncate,
-                  "bg-accent/20 text-accent": props.value === opt.value,
-                  "text-fg-2 hover:bg-surface-3 hover:text-fg":
-                    props.value !== opt.value,
-                }}
-                onClick={() => {
-                  props.onSelect(opt.value);
-                  props.onDismiss();
-                }}
+          {/* The heading names the menu, beside it rather than inside it:
+              a menu holds only its items. */}
+          <Show when={props.heading}>
+            {(heading) => (
+              <p
+                id={headingId}
+                class="m-0 px-2 pb-1 pt-0.5 text-[0.7rem] text-fg-3"
               >
-                {opt.label}
-              </button>
+                {heading()}
+              </p>
             )}
-          </For>
+          </Show>
+          <div
+            role="menu"
+            aria-labelledby={
+              props.heading === undefined ? undefined : headingId
+            }
+            class="flex flex-col"
+            onKeyDown={onKeyDown}
+          >
+            <For each={props.options}>
+              {(opt) => {
+                /** What both kinds of item share: their name, their look and
+                 *  their press. */
+                const item = () => ({
+                  type: "button" as const,
+                  "aria-label": props.renderOption ? opt.label : undefined,
+                  "data-testid": `${props.testIdPrefix}-option-${opt.value}`,
+                  "data-selected": props.value === opt.value ? "" : undefined,
+                  title: props.truncate ? opt.label : undefined,
+                  class: `text-left text-xs px-2 py-1.5 rounded-md transition-colors cursor-pointer ${
+                    props.truncate === true ? "truncate whitespace-nowrap" : ""
+                  } ${
+                    props.value === opt.value
+                      ? "bg-accent/20 text-accent"
+                      : "text-fg-2 hover:bg-surface-3 hover:text-fg"
+                  }`,
+                  onClick: () => {
+                    props.onSelect(opt.value);
+                    props.onDismiss();
+                  },
+                });
+                const face = () =>
+                  props.renderOption ? props.renderOption(opt) : opt.label;
+                // A SETTING (a value is passed) is a set of radio items, the
+                // current one checked; a CHOICE among things is plain items.
+                return (
+                  <Show
+                    when={props.value !== undefined}
+                    fallback={
+                      <button role="menuitem" {...item()}>
+                        {face()}
+                      </button>
+                    }
+                  >
+                    <button
+                      role="menuitemradio"
+                      aria-checked={
+                        props.value === opt.value ? "true" : "false"
+                      }
+                      {...item()}
+                    >
+                      {face()}
+                    </button>
+                  </Show>
+                );
+              }}
+            </For>
+          </div>
         </div>
       </Portal>
     </Show>

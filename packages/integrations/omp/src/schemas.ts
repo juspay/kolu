@@ -7,8 +7,15 @@
  *  Anything exported here MUST stay free of `node:*` imports and filesystem
  *  access — Effect Schema and `anyagent`'s schema re-exports only. */
 
-import { type AgentVocab, type FlagArity, TaskProgressSchema } from "anyagent";
+import {
+  type AgentVocab,
+  type FlagArity,
+  NODE_CLI_SHIMS,
+  SESSION_PATH_OR_UUID_RE,
+  TaskProgressSchema,
+} from "anyagent";
 import { Schema } from "effect";
+import { ompSteerPane } from "./steer-pane.ts";
 
 export type { TaskProgress } from "anyagent";
 export { TaskProgressSchema };
@@ -25,9 +32,10 @@ export const OmpInfoSchema = Schema.Struct({
    *    thinking, never a stale tool_use).
    *  - `waiting`: newest assistant message ended `stop` / `length` / `error`
    *    / `aborted` — the turn ended, the agent is idle at its prompt.
-   *  - `awaiting_user`: never derived from the transcript — the `screenScrape`
-   *    promotion lifts a pollable state when omp paints an approval or `ask`
-   *    dialog on the terminal. */
+   *  - `awaiting_user`: never derived from the transcript — omp reports its
+   *    own dialogs (OSC 7501, a `blocked` record), and the adapter's
+   *    `programStatus` reading lifts the transcript's state to this while the
+   *    report stands. */
   state: Schema.Literals(["thinking", "tool_use", "awaiting_user", "waiting"]),
   /** Session UUID from the transcript filename (`<timestamp>_<uuid>.jsonl`,
    *  read off the breadcrumb's session path). */
@@ -49,9 +57,9 @@ export const OmpInfoSchema = Schema.Struct({
    *  and fabricating one from the first message would invent a name omp itself
    *  does not have. */
   summary: Schema.NullOr(Schema.String),
-  /** omp's `todo` tool keeps its list in the session's tool traffic rather
-   *  than a first-class count kolu reads — permanently null here; folding it
-   *  is a follow-up. The field is kept for union shape uniformity. */
+  /** Progress through omp's `todo` list, counted as omp's own
+   *  `Overall: N/M done` line counts it (`countTodo` in `todo.ts`). Null when
+   *  the conversation's live branch has no list, or omp cleared it. */
   taskProgress: Schema.NullOr(TaskProgressSchema),
   /** Running context-window token count from the newest assistant message's
    *  `usage.input + cacheRead + cacheWrite` — the same "full context the model
@@ -64,6 +72,17 @@ export const OmpInfoSchema = Schema.Struct({
    *  survives a resume). Null if the filename carried no parseable timestamp.
    *  Drives the inspector's "Running for" elapsed display. */
   startedAt: Schema.NullOr(Schema.Number),
+  /** The `id` of the newest `user` message entry in the transcript tail.
+   *  omp writes a steer as a user entry only when the running turn TAKES it,
+   *  so this changing after `agent_say`'s keys is the proof the words landed.
+   *  Null before the first prompt is written. */
+  lastPromptId: Schema.NullOr(Schema.String),
+  /** That entry's TEXT, whitespace-collapsed and cut to
+   *  `LAST_PROMPT_TEXT_CHARS` — what makes a moved `lastPromptId` THIS
+   *  steer's landing rather than an older held steer's or the human's own
+   *  typing. Null when the entry carried no text part, or before the first
+   *  prompt. */
+  lastPromptText: Schema.NullOr(Schema.String),
 });
 
 export type OmpInfo = typeof OmpInfoSchema.Type;
@@ -85,13 +104,6 @@ const OMP_MARK = {
   paths: ["M5.25 6h13.5v3H15v12h-3V9H9.75v8.25H6.75V9H5.25z"],
 };
 
-/** omp's resume ref admits a session id or an absolute session PATH, restricted
- *  to shell-inert writing-system characters (no control, no quotes, no
- *  `$`/`;`/backtick/metachars). The splice itself always goes through
- *  `shellJoin`, which is the lock; this is the second wall. */
-const OMP_RESUME_REF_RE =
-  /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\/[\w .,@=+(){}#%/~-]*\.jsonl)$/;
-
 /** omp's vocabulary — display name, brand mark, CLI grammar (including its
  *  one-shot/subcommand carve-outs), resume policy, and wire schema.
  *
@@ -104,6 +116,7 @@ export const ompVocab: AgentVocab<OmpInfo> = {
   mark: OMP_MARK,
   cli: {
     basename: "omp",
+    shims: NODE_CLI_SHIMS,
     stableFlags: new Map<string, FlagArity>([
       ["--model", "value"],
       ["--smol", "value"],
@@ -120,74 +133,48 @@ export const ompVocab: AgentVocab<OmpInfo> = {
       ["--no-title", "boolean"],
       ["--hide-thinking", "boolean"],
     ]),
-    // omp's one-shot surface: `-v` is its version spell (there is no `-V`),
-    // and `--export` / `-p` (`--print`) / `--alias` print a result and exit.
-    extraExitFlags: new Set(["-v", "--export", "-p", "--print", "--alias"]),
-    // `--no-session` is ephemeral, so no session file appears and no breadcrumb
-    // is written — there is nothing to bind to. `--session-dir <dir>` is
-    // deliberately NOT here: it moves the session FILE, but omp still writes
-    // the breadcrumb, which carries the absolute path — kolu binds that session
-    // exactly as it binds a default-store one.
-    nonSessionFlags: new Set(["--no-session"]),
-    // BARE positional subcommand words — only in argv position 0: omp
-    // dispatches a subcommand from its FIRST argument alone, and any later
-    // occurrence is prompt text for an interactive session.
-    //
-    // `cleanse`, `commit`, and `join` are deliberately ABSENT: each drives a
-    // real omp session in the current terminal (`cleanse` via
-    // `SessionManager.create`, `commit` via the SDK's `createAgentSession`,
-    // `join` by launching the TUI), so each writes a breadcrumb kolu binds —
-    // listing them as non-session would deny a session that exists.
-    nonSessionSubcommands: new Set([
-      "acp",
-      "agents",
-      "auth-broker",
-      "auth-gateway",
-      "bench",
-      "browser-relay",
-      "collab",
-      "completions",
-      "compress",
-      "config",
-      "dry-balance",
-      "gallery",
-      "gc",
-      "git",
-      "grep",
-      "grievances",
-      "if-bench",
-      "images",
-      "install",
-      "models",
-      "plugin",
-      "ps",
-      "read",
-      "render",
-      "say",
-      "search",
-      "setup",
-      "share",
-      "shell",
-      "ssh",
-      "stats",
-      "tiny-models",
-      "token",
-      "ttsr",
-      "update",
-      "usage",
-      "worktree",
-      "wt", // `omp worktree`'s alias
-    ]),
+    // omp's one-shot surface (`-v`, `--export`, `-p`, `--alias`) and its
+    // subcommand words (`list`, `config`, …) used to be carved out here so a
+    // TYPED line could not enter the recent-agents MRU. Nothing reads a typed
+    // line any more: the MRU is fed by a detected LIVE agent, so a one-shot
+    // invocation (which has no session and exits) can never appear in it.
   },
   resume: {
-    last: "-c",
     byId: (id) => `--resume ${id}`,
-    idPattern: OMP_RESUME_REF_RE,
+    idPattern: SESSION_PATH_OR_UUID_RE,
     // omp prefers the PATH over the id: `--resume <ref>` accepts an id prefix, a
     // filename prefix, OR an absolute path, and only the path survives a store
     // that moved (a `--session-dir` run, a profile switch) — the breadcrumb
     // hands kolu that path, so it is always available.
     ref: (info) => info.sessionPath,
+  },
+  // Measured: `omp` 18.20.2 in a kolu terminal on 2026-11-15. Idle, text plus
+  // ONE Enter submits — including a multiline bracketed paste: an Enter sent in
+  // the same breath as the paste is swallowed by the TUI's paste debounce, so
+  // it is the SETTLE between the two writes that fixes it, never a second key.
+  // WHILE WORKING, the same one Enter puts the words in omp's steering pane
+  // ("Steering · 1") — a short line, a 654-byte line and a multiline paste
+  // alike — and the turn takes them at its next step. During a `bash` call
+  // that is at once (omp backgrounds the command to take the message); during
+  // an eval cell it is when the cell ends, on its own. A SECOND Enter on the
+  // empty prompt delivers a held steer by interrupting the running tool (the
+  // cell died with KeyboardInterrupt and was run again), so it is never part
+  // of the recipe. The user entry lands in the transcript only when the turn
+  // takes the words, which is what `lastPromptId` reads.
+  say: {
+    idle: ["Enter"],
+    working: {
+      keys: ["Enter"],
+      delivery: "steer",
+      sight: {
+        lastPrompt: (info) =>
+          info.lastPromptId === null
+            ? null
+            : { id: info.lastPromptId, text: info.lastPromptText },
+        pane: ompSteerPane,
+      },
+    },
+    verified: "ran omp 18.20.2 in a kolu terminal, 2026-11-15",
   },
   infoSchema: OmpInfoSchema,
 };

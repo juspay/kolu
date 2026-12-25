@@ -6,7 +6,7 @@
 
 kolu is a terminal app built for scale: real `xterm.js` tiles on an infinite
 2D canvas, with a dock that never loses one — for `claude`, `codex`,
-`opencode`, `grok`, `pi`, `xyne`, `omp`, or anything you run in a shell,
+`opencode`, `grok`, `pi`, `xyne`, `omp`, `agy`, or anything you run in a shell,
 especially many at once.
 
 <p align="center">
@@ -61,7 +61,18 @@ Read the full [Philosophy](https://kolu.dev/philosophy).
   agents into every new terminal, kept up to date, with nothing to install: the
   welcome card asks until agents are on, and Settings → Agents sets it any time.
 - **[Agent attention](https://kolu.dev/agent-detection)** — see which agents are
-  working, finished, or waiting for you.
+  working, finished, or waiting for you; any program that
+  [reports its status](https://kolu.dev/program-status) shows the same way.
+- **[The Conductor](https://kolu.dev/conductor)** — one chat that drives
+  every terminal on every host: it opens a **piece of work** kolu stores — a
+  branch on a machine, with its
+  title, its terminals and their roles, the timeline of what kolu observed, the
+  decisions you made and the files it kept — and is woken when an agent stops
+  or asks, never sitting in a wait, so it brings you only the decisions that
+  are yours and a new conversation picks up the work already in flight. A
+  terminal it is driving is read-only to you until you **Take over**, so you
+  never type into an agent it is briefing by accident. It keeps a
+  [memory](https://kolu.dev/conductor-memory) you approve, note by note.
 - **[Durable sessions](https://kolu.dev/sessions)** — keep shells and agents
   alive across tab closes, server restarts, and redeploys.
 - **[From another device](https://kolu.dev/remote-access) and

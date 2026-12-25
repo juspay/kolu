@@ -60,7 +60,9 @@ When in doubt, prefer pu — a clean CI-like box never touches the user's machin
 ## 1. Launch on two random free ports — always `just dev-auto`
 
 ```sh
-just dev-auto
+mkdir -p .dev-server
+nohup just dev-auto > .dev-server/dev.log 2>&1 &
+echo $! > .dev-server/dev.pid   # the ONE pid of this run — §5 stops it
 ```
 
 `dev-auto` picks **two unique free ports** (backend + frontend), exports them,
@@ -73,7 +75,12 @@ and prints the resolved URLs before forking server + client with HMR:
 
 **Never** run `just dev` with the fixed defaults, and **never** pass the production
 ports positionally (`just dev 7681 5173`). `dev-auto` is the only launch command.
-Run it in the background (it stays up serving with hot reload).
+It runs in the background and stays up serving with hot reload.
+
+**The recorded pid is the whole run.** `just dev` ties everything it starts to
+itself — the server (across every hot reload), the client, and the padi + kaval
+the server starts, with the shells they hold — so stopping that one pid ends all
+of it (§5). There is no other pid to record or find.
 
 ## 2. Remember both ports — persist, don't re-grep
 
@@ -82,10 +89,8 @@ later tool call (and chrome-devtools) reaches the right URL without re-grepping
 logs or guessing:
 
 ```sh
-# Capture from the backgrounded dev-auto output ($dev_log)
-server_url=$(grep -oE '→ server (http://[^ ]+)' "$dev_log" | awk '{print $3}')
-client_url=$(grep -oE '→ client (http://[^ ]+)' "$dev_log" | awk '{print $3}')
-mkdir -p .dev-server
+server_url=$(grep -oE '→ server (http://[^ ]+)' .dev-server/dev.log | awk '{print $3}')
+client_url=$(grep -oE '→ client (http://[^ ]+)' .dev-server/dev.log | awk '{print $3}')
 jq -n --arg s "$server_url" --arg c "$client_url" \
   '{server:$s, client:$c}' > .dev-server/ports.json   # gitignored, per-worktree
 ```
@@ -118,30 +123,29 @@ client_url=$(jq -r .client .dev-server/ports.json)
 This is the local path the evidence skill's "drive a state live" step (§A2) uses
 for a state no e2e scenario reaches.
 
-## 5. Tear down only the dev instance
-
-On cleanup, kill **only** the PIDs bound to the remembered random ports (or rooted
-in this worktree). Resolve them from the scratch file — never a broad `pkill`:
+## 5. Tear down: stop the one pid you recorded
 
 ```sh
-for url in $(jq -r '.server, .client' .dev-server/ports.json); do
-  port=${url##*:}
-  pid=$(ss -ltnp "sport = :$port" | grep -oP 'pid=\K[0-9]+' | head -1)
-  [ -n "$pid" ] && kill "$pid"
-done
-rm -f .dev-server/ports.json
+kill "$(cat .dev-server/dev.pid)"   # SIGTERM — never -9
+rm -f .dev-server/dev.pid .dev-server/ports.json
 ```
 
-- **Teardown kills ONLY the exact PIDs recorded at spawn time.** Capture `$!`
-  the instant you launch anything backgrounded (`nohup … & PID=$!; echo "$PID"
-  >> .dev-server/spawned.pids`) and kill those PIDs — plus the port-resolved
-  dev PIDs above — nothing else. Didn't capture it? Leave the process.
+That ends the whole run: the recipe passes the stop down and ends its own
+process group (server, client, the hot-reload wrappers), and the padi + kaval it
+started end with it through the run tie within a couple of seconds. Nothing else
+to look up — no listening-port lookup, no padi/kaval pid files, no `dev-clean`.
+
+- **SIGTERM, never `kill -9`.** A `kill -9` cannot be caught or passed on: it
+  ends the one `just` you recorded and nothing below it hears, so the run keeps
+  running with no handle left to stop it.
+- **Kill ONLY the exact pid recorded at launch.** Didn't record it? Leave the
+  process, and report it.
 - **NO pattern selection of processes, in ANY form.** `pkill -f`,
   `pgrep | kill`, and a hand-rolled `ps | grep | kill` are the same banned
   class — as is matching by marker, substring, socket path, or store path.
   The hand-rolled variant is not a loophole: one such marker,
   `kaval-<digest>/pty-host`, matched **every** kaval on the box and killed
-  production — every PTY died (2026-07-12). A stray the pids file missed is
+  production — every PTY died (2026-07-12). A stray the pid file missed is
   **reported** (pid + args), never hunted.
 
 **A cleanup kill that returns non-zero (e.g. exit 144 — `SIGKILL`+128, you killed
@@ -163,5 +167,5 @@ the production-kaval kill compounded.
   kolu` shows the same PID **and uptime** before and after your run (a changed
   uptime means it restarted — an OOM kill counts as touching it, even if no
   command of yours named it).
-- Teardown removes **only** the dev instance (the remembered PIDs); production
-  keeps running.
+- Teardown stopped **only** the recorded pid, and the run ended with it;
+  production keeps running.

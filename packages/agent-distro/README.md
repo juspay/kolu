@@ -42,8 +42,10 @@ npins pin as a workspace member (`nix/workspace.nix`, the `@odu/*` mechanism).
 Each piece is imported where it is used:
 
 - **this package** — the history line's reader (`update/history`), the
-  versions file and `changes()` (`update/versions`), and the `--list --json`
-  value and its words (`listing`);
+  versions file and `changes()` (`update/versions`), the `--list --json`
+  value and its words (`listing`), and the `--models` and `--launch` values,
+  their checkers and a launch's words for a model (`models`: `parseModels`,
+  `parseLaunchAnswer`, `launchWords`);
 - **padi** — the history line's writer (`historyLine`), the history log's one
   writer (`appendHistory`, `update/history-log`, which keeps it trimmed under
   upstream's lock), the state directory's `current` and `last-success`
@@ -65,6 +67,29 @@ The **TypeScript half**, as data and pure functions:
   /home/me/repo/plugin.json over AI_PROFILE=…`): `parseProfileInEffect`,
   `undefined` when none is in effect, a throw for output out of format. padi
   asks it once per terminal; kolu never re-derives it.
+- `./models` — which models a harness offers on a host, and how a launch is
+  given one, as TWO questions because they fail differently: upstream's
+  `agent-distro --models <harness>` (`modelsArgs`), read with upstream's
+  `parseModels` (`parseAgentModels`) into `AgentModelsSchema` — `listed` ids
+  (exactly what the launch takes, so one model under two providers is two
+  ids), `unlisted` (the harness has no list command) — and `agent-distro
+  --launch <harness>` (`launchArgs`), read with upstream's `parseLaunchAnswer`
+  (`parseAgentLaunch`) into `AgentLaunchSchema`: a flag or a config layer,
+  answered from the adapter alone, so a start reads it whether or not the
+  list works today. The start of a launch for a model is upstream's
+  `launchWords` (`modelLaunchWords`), and what a model id is, upstream's
+  `isModelId` (`isAgentModelId`: one word, no whitespace), which `kolu-work`
+  checks a typed model by so it never records one a launch would refuse. Each
+  harness says all of it in its own adapter upstream; kolu holds no table of
+  list commands, model flags or model names. padi runs both
+  (`agentDistro.models`, `agentDistro.launch`); a failure is the runner's
+  error, never an empty list. The package a host serves is the one kolu
+  DELIVERED, which may be older than this contract: `HOST_PACKAGE_CALLS` is
+  every flag kolu asks a host's package (`--models`, `--launch`),
+  `PACKAGE_ANSWERS_FILE` / `parsePackageAnswers` read what a package says it
+  answers (upstream's `share/agent-distro/answers`), and `missingPackageCalls`
+  names what it cannot take — read off the package, never off an older
+  picker's error.
 - `./profileFile` — a BUILT profile's `share/agent-distro/profile.json` (its
   name and description; the fields a launch reads are upstream's) and its
   parser. kolu-server reads it off each profile it builds.
@@ -86,14 +111,18 @@ The **TypeScript half**, as data and pure functions:
   and parsers: the host state (`parseAgentDistroHostState`, read by padi) and
   the delivery (`parseAgentDistroDelivery`: flake, index base, cache URL and
   key, `UpdaterScheduleSchema` — read by kolu-server, which delivers every
-  host's agents).
+  host's agents). That cache holds the whole closure of every path the index
+  names, and a host reads no other: upstream publishes through kolu's
+  `publish-closure` action, which pushes each closure whole and imports every
+  published path from the cache alone before the index moves.
 - `./manifest` — the floor manifest's schema, where it sits and its parser.
 - `./schema` — the value schemas that cross the wire for agent-distro,
   defined once: `AgentDistroSetting` (`{ enabled, profiles }` — what
   kolu-server pushes; kolu-common's preference field is this schema),
   `AgentDistroDeliveryReport` (what kolu-server tells a padi about a delivery:
   `delivering` · `landed` with the set — the package and the built profiles · `failed`
-  with its cause in kolu-server's words, each naming the stack it is about),
+  with its cause in kolu-server's words and the evidence under it (`./failure`),
+  each naming the stack it is about),
   `AgentDistroStatus` (what padi reports — and what a new terminal there gets:
   a set serves only while it is the setting's stack), `AgentProfiles` (whether
   each profile of the setting builds — kolu-server's `agentProfiles` cell),
@@ -105,6 +134,13 @@ The **TypeScript half**, as data and pure functions:
   `AI_PROFILE`, and the profile in effect, `./inEffect`). padi-client and
   kolu-common DECLARE the cells and records that carry them; padi, the server
   and the client import the values from here.
+- `./failure` — how a failure's text is written and read, the one convention
+  every failure field above crosses in: one string, its first line the cause,
+  any lines after it the evidence (what Nix or the copy printed). The writer
+  (`failureMessage`, capped at `FAILURE_DETAIL_LINES` × `FAILURE_LINE_CHARS`)
+  is kolu-server's; the reader (`failureWords`) is `./status`'s, and
+  kolu-server's delivery reads with it too (a bare cause gets the copy's
+  narration under it). No field of its own, so no schema moves.
 - `./gcRoots` — where kolu roots what it delivered on a host (the package,
   each profile by its reference), which kolu-server writes and padi prunes as
   a stack lands: every root but the package's and the kept stacks'
@@ -114,9 +150,11 @@ The **TypeScript half**, as data and pure functions:
   home (`concreteStatePath`). (The state directory's `current` and
   `last-success` are upstream's, `@juspay/agent-distro/update/state`.)
 - `./status` — how a host's status shows, and every word kolu says about it:
-  the one fenced fold from status to the host tab's mark (`agentMarkOf`) and
-  its words (`agentMarkLabel`), a failed delivery's cause and when kolu tries
-  again (`agentFailureLines`, `AGENTS_DELIVERY_AGAIN`); the stored preference —
+  the one fenced fold from status — and the host's receipt — to the host tab's
+  mark (`agentMarkOf`; a ready host whose last update failed carries
+  `updateFailed`) and its words (`agentMarkLabel`, `agentUpdateFailedLine`), a
+  failed delivery's cause and when kolu tries again (`agentFailureLines`,
+  `AGENTS_DELIVERY_AGAIN`) — one line each, the cause's first; the stored preference —
   `null` until someone chooses — and the one fold from it to the setting new
   terminals get (`agentDistroSettingOf`, `agentsChosen`), the one whole-value
   writer behind the switch and the profile list (`agentDistroChoice`) and the
@@ -131,18 +169,27 @@ The **TypeScript half**, as data and pure functions:
   harness chips (`agentChips`), the off hint (`agentsHint`) and the welcome
   step's line (`agentsStepHint`); Settings' ONE fleet line
   (`agentFleetSummary`) and what a machine's host details say about its agents
-  (`agentHostDetail`, with `AGENTS_HOST_CHECK`); whether a terminal's agents
+  (`agentHostDetail`, with `AGENTS_HOST_CHECK`) — a failure's cause there
+  whole (`AgentFailureCause`: who said it, the cause, the evidence) with what
+  it means (`agentsUpdateFailedMeans`, `agentsHistoryUnreadableMeans`); whether a terminal's agents
   went stale and what its restart does (`agentStalenessOf`,
   `agentRestartReady`, `agentRestartAction`, `agentStaleLabel`,
   `restartedLabel`); the tile pill's words (`agentChipProfile`,
   `agentChipLabel`); keeping it current (`AGENTS_CHECK_NOW`,
-  `agentCheckFailed`, `landedFacts`, `receiptSet`, `updateLanded`); and the setting's own
+  `agentCheckFailed`, `landedFacts`, `receiptSet`, `updateLanded`); why a host
+  has no harness to choose and what to do (`agentsNotReadyWords` — what a work's
+  setup and padi's model list both refuse with — and `agentsTooOldWords` for a
+  ready host whose package is older than kolu's calls); and the setting's own
   toasts (`agentToast`) — typed against `./schema`, so a field added to the
   wire is one the folds must handle.
 - `./testing` — test support only: `packageFiles` (the package's versions
   file), `builtProfileFiles` (a built profile's `profile.json`), `readFrom` (a
-  `readText` over them) and `standInListJson` (a stand-in picker's
-  `--list --json`, upstream's shape). Every test that fakes a package or a
+  `readText` over them), `failedUpdateLine` (a failed run's line in a host's
+  update log, by upstream's writer), `standInListJson` (a stand-in picker's
+  `--list --json`, upstream's shape), `standInModels` (its `--models
+  <harness>` — an answer, or a list command that fails — and its `--launch
+  <harness>`) and `STAND_IN_ANSWERS` (the answers file a stand-in as new as
+  this kolu ships). Every test that fakes a package or a
   profile — this package's, padi's, kolu-server's boot read, the e2e fixture —
   goes through it.
 - `./solid` — agent-distro's logo (`doc/logo.svg`, vendored byte-identical from

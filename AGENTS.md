@@ -15,11 +15,12 @@ repo profile; read the matching one before a task in its area.
 
 ## Design philosophy
 
-Three principles the codebase is built on. Honor them **by default** when writing code — a violation is a defect to fix now, not a style preference or a follow-up.
+Four principles the codebase is built on. Honor them **by default** when writing code — a violation is a defect to fix now, not a style preference or a follow-up.
 
 - **Fail fast — no fallbacks, no backward-compat, no override knobs.** An override / knob / graceful-degradation path is a defect, not a feature ("being able to *override* is never a feature"). Bake required values in (e.g. via Nix) and **crash loudly** if one is absent rather than silently degrading. A caught error must surface, never collapse to an empty or default state.
 - **Volatility boundaries ("electricity").** A domain-agnostic capability that hides a *hard* volatility (transport, reconnect, persistence, GPU-context loss) is its own `@kolu/*` workspace package, with the dependency arrow pointing **out** — never folded into an app / browse / terminal module, however generic the code reads (location *is* structure). Apply the three tests in `docs/atlas/src/content/atlas/electricity.mdx` before extracting; a tidy generic helper that hides only a bounded algorithm is a *leaf*, not a receptacle.
 - **Reuse the existing source of truth.** Prefer the repo's canonical mechanism or an existing code path over a parallel hand-rolled one — `.gitignore` / `@parcel/watcher` ignore globs over a hardcoded ignore list, an existing extension/MIME table over a duplicated constant, a maintained library (the rule above) over custom code. When unsure, grep for the existing path before writing a new one.
+- **Fix a defect where it lives — a workaround is not a fix.** When the cause of a problem is in another package or another repository, fix it there: in the same PR for a package in this repo, in a paired PR for another repo. Code that steps around someone else's defect is a defect of its own, and "known limit" is not a place to park it. In review, refuse a workaround and ask for the fix at its source.
 
 ## Feature discoverability (tips)
 
@@ -59,7 +60,7 @@ Invoke the **`/ci` skill** — it owns the full CI procedure for this repo: the 
 
 ### PR evidence
 
-- **Produce:** write the throwaway section at `.saatchi/evidence.ts`, then `nix run github:juspay/saatchi` — it starts the app, drives it, and lands one shot per `shot()` call in `.saatchi/shots/`.
+- **Produce:** write the throwaway section at `.saatchi/evidence.ts`, then `nix run github:juspay/saatchi` — it starts the app through the tracked adapter `.saatchi/mod.just`, drives it, and lands one shot per `shot()` call in `.saatchi/shots/`. Never rewrite the adapter for one PR: it ties the server and the padi + kaval it starts to the run, so nothing outlives the capture.
 - **Publish:** `nix run github:juspay/saatchi#publish` prints a paste-ready markdown block (videos handled); paste it on the PR.
 - The full contract — the `serve` adapter, sections, video, exit codes: [saatchi's README](https://github.com/juspay/saatchi).
 
@@ -72,6 +73,10 @@ Invoke the **`/ci` skill** — it owns the full CI procedure for this repo: the 
 
 Default to **over-checking**: enumerate the candidate docs and, for each, either edit it or state why it's untouched. "I updated the README and changelog" is not a doc-sync until the changed package's README, the framework inventory, and any user-facing marketing surface were each *considered* (and the skip, if any, justified).
 
+**Every workspace package has its own `README.md`, written with the package and landed in the same PR that adds it** — what it is for, what it exports, who depends on it, and what a maintainer must not break. The governance check (`pnpm test:governance`) fails naming any workspace package without one; there is no allowlist.
+
+**Edit the page so it stays true — do not append a paragraph or grow a table cell; history belongs in the changelog.** Every docs page is held to the writing standard in the `/docs-writing` skill (`dev/skills/docs-writing/SKILL.md`), and the build fails a page that breaks its shape limits.
+
 ### kolu.dev docs are the canonical product docs
 
 The user-facing description of kolu lives in the **kolu.dev docs** at `website/src/content/docs/` (rendered through `DocsLayout`, grouped by the `section` frontmatter). This is the canonical place a user reads about what kolu does and how to use it — **not** the root `README.md`, which is a slim map that points into these pages.
@@ -80,6 +85,7 @@ The user-facing description of kolu lives in the **kolu.dev docs** at `website/s
 - Keep the README a pointer. Don't re-grow a feature catalog there — add or adjust a bullet under "What it does" that links to the doc page instead.
 - Diagrams are hand-authored **inline SVG** reusing the `ax-d-*` / `doc-figure` classes (the site has no mermaid). Style both light and dark via the `--color-*` CSS tokens — never raw hex.
 - This is the product-docs mirror of the Reference-docs gate in the `/surface` skill (which governs the `@kolu/surface` Reference pages). Same discipline: the record must not lie.
+- Write every page to the `/docs-writing` standard: one reader per page, short paragraphs, lists and tables for parallel things, no history. `website/test/docs-lint.test.mjs` enforces its shape limits on both collections, and `just website::linkcheck` checks every internal link and anchor.
 
 ### Architecture (docs)
 

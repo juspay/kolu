@@ -75,15 +75,18 @@ export function socketPair(url = "ws://test/rpc/ws"): {
 }
 
 /** A `WatchableWire` whose status the test sets by hand, recording every
- *  `forceReconnect` the watchdog asks for. */
+ *  `trySecondConnection` the watchdog asks for (the attempt never settles) and
+ *  every `forceReconnect` — which a watchdog must never call. */
 export function fakeWire(initial: WireStatus = "connecting"): {
   wire: WatchableWire;
   set: (status: WireStatus) => void;
   reconnects: () => number;
+  secondConnections: () => number;
   watchers: () => number;
 } {
   let status = initial;
   let reconnects = 0;
+  let secondConnections = 0;
   const cbs = new Set<(s: WireStatus) => void>();
   return {
     wire: {
@@ -97,6 +100,10 @@ export function fakeWire(initial: WireStatus = "connecting"): {
       forceReconnect: () => {
         reconnects += 1;
       },
+      trySecondConnection: () => {
+        secondConnections += 1;
+        return new Promise<never>(() => {});
+      },
     },
     set: (next) => {
       if (next === status) return;
@@ -104,6 +111,7 @@ export function fakeWire(initial: WireStatus = "connecting"): {
       for (const cb of [...cbs]) cb(next);
     },
     reconnects: () => reconnects,
+    secondConnections: () => secondConnections,
     watchers: () => cbs.size,
   };
 }

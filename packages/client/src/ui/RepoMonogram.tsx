@@ -31,7 +31,7 @@ const RepoMonogram: Component<{
   title?: string;
 }> = (props) => (
   <span
-    class={`repo-monogram ${SIZE_CLASS[props.size ?? "md"]} ${props.class ?? ""}`}
+    class={["repo-monogram", SIZE_CLASS[props.size ?? "md"], props.class]}
     style={{ "--repo-color": props.color }}
     aria-hidden={props.title ? undefined : "true"}
     title={props.title}
