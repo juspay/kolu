@@ -97,6 +97,15 @@ function storeFor(queue: CommentQueue) {
   return wrapped;
 }
 
+/** Drop a queue's in-memory store once nothing will read it again — a
+ *  terminal's when the terminal is evicted. Its stored comments stay, so a
+ *  terminal that comes back under the same id (session restore) reads them
+ *  again. Without this every queue ever opened keeps a store for the life of
+ *  the page. */
+export function releaseComments(queue: CommentQueue): void {
+  storesByKey.delete(commentStorageName(queue));
+}
+
 /** API the rest of the client uses. Pass the queue at the consumer site —
  *  there's no global ambient context. */
 export function useComments(queue: CommentQueue) {

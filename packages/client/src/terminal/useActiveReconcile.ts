@@ -27,7 +27,8 @@ import { containingTileOf, type ParentEdge } from "./terminalTree";
 import type { EvictionSubPanelPorts } from "./useSubPanel";
 
 /** The side-effecting seams {@link planEviction} drives — the store, the
- *  sub-panel, the right-panel, the find-bar, and the promote/rehome RPCs.
+ *  sub-panel, the right-panel, the find-bar, the comment store, and the
+ *  promote/rehome RPCs.
  *  Bundled so the cleanup body is a pure function of (ports, id, parentId,
  *  order): unit-testable with plain spies, and wired ONCE in useTerminalCrud.
  *
@@ -69,6 +70,8 @@ export interface TerminalEvictionPorts {
   subPanel: EvictionSubPanelPorts;
   removeRightPanel: (id: TerminalId) => void;
   removeSearch: (id: TerminalId) => void;
+  /** Drop the terminal's in-memory comment store; its stored comments stay. */
+  releaseComments: (id: TerminalId) => void;
 }
 
 /** Pre-removal parent graph for a split eviction. The list-driven reconcile
@@ -126,7 +129,10 @@ export function planEviction(
     // state on the way out exactly as a departing tile does, in this ONE cleanup
     // body and before any branch below can return early. (Search state is
     // tile-only by construction: a split's leaf never opens the find bar.)
-    writes.push(() => ports.removeRightPanel(id));
+    writes.push(() => {
+      ports.removeRightPanel(id);
+      ports.releaseComments(id);
+    });
     const edge = removal.parentOf;
     const census = removal.ids;
     // Surviving containing tile: walk the full pre-removal ancestor chain and
@@ -202,6 +208,7 @@ export function planEviction(
     ports.subPanel.removePanel(id);
     ports.removeRightPanel(id);
     ports.removeSearch(id);
+    ports.releaseComments(id);
   });
 
   // THE AUTO-SWITCH IS DERIVED, NOT WRITTEN. The per-host focus fact already
