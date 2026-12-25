@@ -27,7 +27,8 @@ import { containingTileOf, type ParentEdge } from "./terminalTree";
 import type { EvictionSubPanelPorts } from "./useSubPanel";
 
 /** The side-effecting seams {@link planEviction} drives — the store, the
- *  sub-panel, the right-panel, the find-bar, and the promote/rehome RPCs.
+ *  sub-panel, the right-panel, the find-bar, the comment store, and the
+ *  promote/rehome RPCs.
  *  Bundled so the cleanup body is a pure function of (ports, id, parentId,
  *  order): unit-testable with plain spies, and wired ONCE in useTerminalCrud.
  *
