@@ -84,8 +84,9 @@ Feature: A plan is read, not glimpsed
     And I ask the conductor to put six questions about the plan
     And I open the work's file ".waterfall/plan.md"
     Then the reader should be open on ".waterfall/plan.md"
-    And the questions in the reader should be taller than the reader
-    And the plan's last line should be readable in the reader
+    And the 6 questions in the reader should be taller than the reader
+    # The plan's last words: the far end of the document from the form.
+    And the plan's words "one job each" should be readable in the reader
     And there should be no page errors
 
   Scenario: Filling the screen with the plan, and taking the conversation back

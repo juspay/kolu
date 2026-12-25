@@ -498,10 +498,11 @@ When(
 );
 
 /** THE FORM IS TALLER THAN THE READER, measured: the questions' own drawn
- *  height against the reader's. What makes the next step mean anything. */
+ *  height against the reader's, once every one of them is drawn (one
+ *  own-words box each). What makes the next step mean anything. */
 Then(
-  "the questions in the reader should be taller than the reader",
-  async function (this: KoluWorld) {
+  "the {int} questions in the reader should be taller than the reader",
+  async function (this: KoluWorld, many: number) {
     await pollFor({
       observe: () =>
         this.page.locator(READER).evaluate((reader) => {
@@ -517,29 +518,29 @@ Then(
           );
           return { boxes, tall, reader: reader.clientHeight };
         }),
-      isDone: (seen) => seen.boxes === 6 && seen.tall > seen.reader,
+      isDone: (seen) => seen.boxes === many && seen.tall > seen.reader,
       timeoutMs: POLL_TIMEOUT,
       onTimeout: (last, ms) =>
         new Error(
-          `the reader never drew a six-question form taller than itself after ${ms}ms: ${JSON.stringify(last)}`,
+          `the reader never drew ${many} questions taller than itself after ${ms}ms: ${JSON.stringify(last)}`,
         ),
     });
   },
 );
 
-/** THE PLAN IS STILL READABLE: its last line, scrolled to, is on screen
- *  inside the reader and is what a person would be pointing at there — not
- *  clipped to nothing, and not under the form. */
+/** THE PLAN IS STILL READABLE: the paragraph holding these words, scrolled
+ *  to, is on screen inside the reader and is what a person would be pointing
+ *  at there — not clipped to nothing, and not under the form. */
 Then(
-  "the plan's last line should be readable in the reader",
-  async function (this: KoluWorld) {
+  "the plan's words {string} should be readable in the reader",
+  async function (this: KoluWorld, words: string) {
     await pollFor({
       observe: () =>
-        this.page.locator(READER).evaluate((reader) => {
+        this.page.locator(READER).evaluate((reader, words) => {
           const line = [
             ...reader.querySelectorAll('[data-testid="reader-doc"] .kolu-md p'),
-          ].find((one) => (one.textContent ?? "").includes("one job each"));
-          if (line === undefined) return "the plan's last line is not drawn";
+          ].find((one) => (one.textContent ?? "").includes(words));
+          if (line === undefined) return `no paragraph holds "${words}"`;
           line.scrollIntoView({ block: "center" });
           const box = line.getBoundingClientRect();
           const edge = reader.getBoundingClientRect();
@@ -551,7 +552,7 @@ Then(
           return hit !== null && line.contains(hit)
             ? "readable"
             : `the point over the line shows ${hit?.outerHTML.slice(0, 80) ?? "nothing"}`;
-        }),
+        }, words),
       isDone: (seen) => seen === "readable",
       timeoutMs: POLL_TIMEOUT,
       onTimeout: (last, ms) =>
