@@ -111,6 +111,7 @@ import { useViewPosture } from "../useViewPosture";
 import { chipInitials } from "./chipInitials";
 import { DockShortcutHint } from "./DockShortcutHint";
 import { DOCK_CARDS_WIDTH } from "./dockCardsWidth";
+import { isFloatingDock } from "./dockPosture";
 import { useDockRowBag } from "./useDockRowBag";
 import { isActiveRow } from "./activeRow";
 import { createDockRowData, dockRowLabel } from "./dockRowData";
@@ -151,9 +152,9 @@ export type DockMode = "rail" | "cards";
 // across the canvas axis.
 
 /** Fixed width for the non-resizable dock surfaces: the rail (always) and the
- *  tiled cards float (which keeps its default width). The maximized cards
+ *  tiled cards sidebar (which keeps its default width). The maximized cards
  *  sidebar is the ONE resizable case and is sized by `effectiveDockWidth` in the
- *  component, not here — so a tiled float can never inherit a maximized resize. */
+ *  component, not here — so tiled mode can never inherit a maximized resize. */
 function dockWidth(mode: DockMode): number {
   return mode === "rail" ? RAIL_WIDTH_PX : DOCK_CARDS_WIDTH.bounds.defaultPx;
 }
@@ -217,6 +218,9 @@ const Dock: Component<{
    *  invoked by the dock's search-icon button. */
   onOpenWorkspaceSearch: () => void;
   onCreate: () => void;
+  /** Force floating overlay posture (used by the empty-canvas mount in App.tsx,
+   *  whose parent is a non-flex `relative` container with no tiles to cover). */
+  floating?: boolean;
 }> = (props) => {
   const tree = useDockOrder();
   const posture = useViewPosture();
@@ -252,6 +256,9 @@ const Dock: Component<{
   // share a gesture.
   const resize = createWidthDrag(DOCK_CARDS_WIDTH, hostEl);
 
+  const floating = (): boolean =>
+    isFloatingDock(posture.layout(), dockMode(), Boolean(props.floating));
+
   /** Rendered width: the drag's for the maximized cards sidebar, else the
    *  plain `dockWidth`. */
   const effectiveDockWidth = (): number =>
@@ -266,23 +273,23 @@ const Dock: Component<{
       class={[
         "flex flex-col select-none overflow-hidden bg-surface-1",
         {
-          // Tiled: absolute float inside the canvas; positions over
-          // tiles rather than reflowing them. `top-6` keeps a small
-          // gutter below the (now borderless) chrome so the dock reads as
-          // a canvas tool without floating conspicuously low. Opaque
-          // background (see base class) so canvas tiles don't bleed
-          // through the seams between rows or behind the rounded corners.
+          // Floating overlay (tiled rail or empty-canvas mount): positions over
+          // the canvas rather than reflowing it. `top-6` keeps a small gutter
+          // below the (now borderless) chrome so the dock reads as a canvas
+          // tool without floating conspicuously low. Opaque background (see
+          // base class) so canvas tiles don't bleed through the seams between
+          // rows or behind the rounded corners.
           "absolute z-30 top-6 left-4 rounded-2xl shadow-2xl shadow-black/40":
-            posture.layout() === "tiled",
-          "max-h-[calc(100vh-14rem)]": posture.layout() === "tiled",
-          // Maximized: real left-panel flex sibling of the canvas. The
-          // canvas takes the remaining space via `flex-1` next to us
-          // (see TerminalCanvas). Full canvas height comes from the
-          // parent flex container (`stretch` is the default
-          // `align-items`); a right-edge separator reads as a hard
-          // panel boundary rather than a floating card.
-          "relative shrink-0 h-full border-r border-edge":
-            posture.layout() === "maximized",
+            floating(),
+          "max-h-[calc(100vh-14rem)]": floating(),
+          // Sidebar (maximized, or expanded cards dock in tiled mode): real
+          // left-panel flex sibling of the canvas so the expanded dock never
+          // covers tile text at column 0. The canvas takes the remaining space
+          // via `flex-1` next to us (see TerminalCanvas). Full canvas height
+          // comes from the parent flex container (`stretch` is the default
+          // `align-items`); a right-edge separator reads as a hard panel
+          // boundary rather than a floating card.
+          "relative shrink-0 h-full border-r border-edge": !floating(),
         },
       ]}
       style={{ width: `${effectiveDockWidth()}px` }}

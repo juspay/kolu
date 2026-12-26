@@ -607,7 +607,7 @@ const App: Component = () => {
                *  at zero terminals — `EmptyState`'s own `onCreate` button is
                *  their tappable path to the first terminal instead. */}
               <Show when={isDesktop()}>
-                <Dock {...dockPalette} />
+                <Dock {...dockPalette} floating />
               </Show>
               <EmptyState
                 install={pwaInstall}

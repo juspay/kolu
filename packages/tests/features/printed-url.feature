@@ -78,6 +78,18 @@ Feature: Printed URL joins the scanner (PRT4)
     And no browser dialog should have appeared
     And there should be no page errors
 
+  Scenario: A hyperlink at column 0 is clickable at 1280px with the cards dock expanded
+    # Regression for #2467: at 1280x720 the expanded cards dock must reserve
+    # canvas space rather than overlaying the tile's left edge, so a link
+    # printed at column 0 can be clicked without collapsing the dock to rail.
+    When I shrink the viewport to 1280 pixels wide
+    Then the dock should be in "cards" mode
+    When I print a hyperlink to "http://osc8.kolu-e2e.test/narrow" reading "narrow link"
+    And I click the hyperlink text "narrow link"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/narrow"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
   Scenario: A hyperlink to a loopback address raises the join card
     When I print a hyperlink to "http://localhost:8134/app" reading "open the app"
     And I click the hyperlink text "open the app"
