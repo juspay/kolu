@@ -36,6 +36,7 @@ import { DEFAULT_TILE_H, DEFAULT_TILE_W } from "./tilePlacement";
 import { createHeldSeen, tileIsSeen } from "./tileSeen";
 import { reducedMotion } from "./viewport/reducedMotion";
 import { tileTransformCSS } from "./viewport/coordinates";
+import { devicePixelRatio } from "./viewport/devicePixelRatio";
 
 export type { TileTheme };
 
@@ -321,6 +322,7 @@ const CanvasTile: Component<{
         props.zoom(),
         draggable.transform().x,
         draggable.transform().y,
+        devicePixelRatio(),
       ),
     };
   };
