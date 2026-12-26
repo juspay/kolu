@@ -59,6 +59,7 @@ import {
   foldFailureRuns,
   foldNoticeRuns,
   foldToolRuns,
+  keepItems,
   type TranscriptItem,
 } from "./transcript";
 import {
@@ -71,7 +72,6 @@ import {
 } from "./transcriptScroll";
 import type { FileHolders } from "./namedFiles";
 import { chatScope, shownDocument } from "./chatScope";
-import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
@@ -190,9 +190,17 @@ const ConductorTranscript: Component<{
   /** What is DRAWN: a run of identical notices is one row carrying its count
    *  (`foldNoticeRuns`), never eight copies of one fact; the settled tool
    *  calls of a run are one closed "Details" (`foldToolRuns`); and the same
-   *  failure in a row is one line with its count (`foldFailureRuns`). */
-  const items = createMemo(() =>
-    foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
+   *  failure in a row is one line with its count (`foldFailureRuns`).
+   *
+   *  The folds build every item again on every frame, so what they answer is
+   *  run through `keepItems`: an item the frame left saying what it said is
+   *  the object it was, and the keyed list below tells only the items that
+   *  changed. */
+  const items = createMemo((previous: readonly TranscriptItem[] | undefined) =>
+    keepItems(
+      previous ?? [],
+      foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
+    ),
   );
   /** The works themselves, as the re-place trigger below reads them: rows
    *  arriving for a work are a reason to put the scroller back where it was. */
@@ -448,20 +456,6 @@ const ConductorTranscript: Component<{
               const drawn = createMemo(() =>
                 inScope((rowsOf(item())[0] as ConductorRow).id),
               );
-              /** THE ARMS OF THIS ITEM, each gated on what it SAYS. The
-               *  folds run again over the whole conversation on every chunk
-               *  and mint a fresh item — and a fresh list inside it — around
-               *  the same rows, so an ungated `<Match>` would re-run its
-               *  whole arm per chunk, for every row on screen. */
-              const fold = createMemo(() => foldRowsOf(item()), {
-                equals: sameMembers,
-              });
-              const failures = createMemo(() => failuresOf(item()), {
-                equals: sameFailures,
-              });
-              const entry = createMemo(() => entryOf(item()), {
-                equals: sameFields,
-              });
               return (
                 <>
                   {/* HIDDEN, NEVER UNMOUNTED. `display: contents` leaves the
@@ -472,11 +466,18 @@ const ConductorTranscript: Component<{
                     built again when the turns come back. */}
                   <div class={{ contents: drawn(), hidden: !drawn() }}>
                     <TurnHead rows={rowsOf(item())} />
+                    {/* THE ARMS OF THIS ITEM. `items` answers the object an
+                      item was for as long as it says the same thing
+                      (`keepItems`), and that is the gate: an arm is asked
+                      only for an item that changed. Each `when` narrows the
+                      item where the `<Switch>` reads it, and the `<Switch>`
+                      keeps the answer in a memo of its own, so a memo around
+                      the narrowing would be a second node for one value. */}
                     <Switch>
-                      <Match when={fold()}>
+                      <Match when={foldRowsOf(item())}>
                         {(rows) => <TranscriptFold rows={rows()} />}
                       </Match>
-                      <Match when={failures()}>
+                      <Match when={failuresOf(item())}>
                         {(run) => (
                           <TranscriptFailures
                             tool={run().tool}
@@ -485,7 +486,7 @@ const ConductorTranscript: Component<{
                           />
                         )}
                       </Match>
-                      <Match when={entry()}>
+                      <Match when={entryOf(item())}>
                         {(one) => (
                           <TranscriptRow
                             row={one().row}
@@ -525,18 +526,6 @@ const failuresOf = (item: TranscriptItem) =>
   item.kind === "failures" ? item : undefined;
 const entryOf = (item: TranscriptItem) =>
   item.kind === "entry" ? item.entry : undefined;
-/** Two readings of one failure run, by what its line says and which rows it
- *  holds — the run itself is rebuilt by the fold on every chunk. */
-const sameFailures = (
-  a: Extract<TranscriptItem, { kind: "failures" }> | undefined,
-  b: Extract<TranscriptItem, { kind: "failures" }> | undefined,
-): boolean =>
-  a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.tool === b.tool &&
-    a.reason === b.reason &&
-    sameMembers(a.rows, b.rows));
 /** The rows an item draws, in order — what its turn's head is read from. */
 const rowsOf = (item: TranscriptItem): ReadonlyArray<ConductorRow> =>
   item.kind === "entry" ? [item.entry.row] : item.rows;

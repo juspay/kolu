@@ -222,3 +222,47 @@ Feature: Command Palette
     When I type "Set theme" in the palette
     Then palette item "Set theme" should show section tag "cmd"
     And there should be no page errors
+
+  Scenario: A shut palette keeps its list's size and scroll position
+    # The palette's content stays in the page while it is shut. A list that
+    # learns its position only from scroll events is right about a shut list
+    # only if that list keeps its box: without one it reads scrollTop 0 and
+    # a zero size, and no scroll event says so.
+    #
+    # The list is shut at its far end (Shift+Tab wraps the highlight to the
+    # last row), so that reopening, which puts the highlight back on its
+    # default row, has to scroll: a scroll made on reopen must be heard too.
+    When I open the command palette
+    Then the command palette should be visible
+    When I watch the palette list's scroll position and size
+    And I press Shift+Tab
+    Then the last palette item should be selected
+    And the palette list watcher should have heard where the list scrolled to
+    When I press Escape
+    Then the command palette should not be visible
+    And the shut palette list should keep its size and scroll position
+    When I open the command palette
+    Then the command palette should be visible
+    And reopening should have scrolled the palette list, and its watcher heard where to
+    And the palette list should never have reported a height of 0
+    And there should be no page errors
+
+  Scenario: A shut palette cannot be focused, clicked or read out
+    # A shut palette keeps its box, so its size is not what keeps it out of
+    # reach. It must take no focus and no click, and a screen reader must
+    # not be offered it. The open palette is the control for the last: the
+    # same question finds one dialog there.
+    When I open the command palette
+    Then the command palette should be visible
+    And the accessibility tree should hold 1 dialog
+    When I watch the palette list's scroll position and size
+    And I move the palette highlight down until the list scrolls
+    And I press Escape
+    Then the command palette should not be visible
+    And focusing the shut palette's search input should leave focus outside the palette
+    When I click where the middle of the palette list was
+    Then the click should have landed under the palette, not in it
+    And the command palette should not be visible
+    And focus should be inside a terminal
+    And the accessibility tree should hold 0 dialogs
+    And there should be no page errors

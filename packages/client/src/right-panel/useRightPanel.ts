@@ -83,6 +83,7 @@ import {
   type CodeViewState,
   codeHistoryVerbs,
   createCodeHistories,
+  createSelectedFiles,
   NO_WRITE,
   type SelectedFiles,
   selectionWith,
@@ -228,6 +229,20 @@ const focusedPaneCodeModeMemo = createSharedRoot(() => {
 });
 const focusedPaneCodeMode: Accessor<CodeTabView> = () =>
   focusedPaneCodeModeMemo()();
+
+/** THE FOCUSED PANE'S PICKED FILE IN EACH MODE, one memo per mode
+ *  ({@link createSelectedFiles}), owned for the app's lifetime beside the
+ *  mode above and for the same reason: each memo reads the pane id once and
+ *  that pane's state once, so an asker of one mode's pick holds one
+ *  subscription to it. */
+const focusedPaneSelectedFiles = createSharedRoot(() => {
+  const store = useTerminalStore();
+  return createSelectedFiles(
+    "rightPanel.paneSelectedFile",
+    (mode) =>
+      stateOf(store.focusedTerminalId()).selectedFileByMode?.[mode] ?? null,
+  );
+});
 
 /** A record's values in plain objects of this module's own — never a store's,
  *  at any depth.
@@ -586,7 +601,7 @@ export function useRightPanel() {
     setCodeMode: (mode) => mutatePane({ codeMode: mode }),
     /** Per-mode file selection, keyed by `(focusedPane, mode)` so each pane
      *  remembers its own pick in each of local/branch/browse. */
-    selectedFile: (mode) => paneState().selectedFileByMode?.[mode] ?? null,
+    selectedFile: (mode) => focusedPaneSelectedFiles()(mode),
     // ONE LEAF PER WRITE. `selectionWith` decides — "unchanged", or the map
     // the record should end up with — and the mutator arm below writes the
     // single mode's key. Assigning the rebuilt map over the one the store

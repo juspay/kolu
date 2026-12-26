@@ -197,6 +197,7 @@ function mount(initial: {
             subPanel,
             removeRightPanel: () => {},
             removeSearch: () => {},
+            releaseComments: () => {},
           },
           id,
           parentId,

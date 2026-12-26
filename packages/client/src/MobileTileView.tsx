@@ -21,6 +21,7 @@
  *  The dock `Drawer`'s plain button drives its `open` setter directly. */
 
 import Drawer from "@corvu-next/drawer";
+import { RetainedHost } from "@kolu/solid-retained";
 import type { TerminalId } from "kolu-common/surface";
 import { type Component, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -139,18 +140,18 @@ const MobileTileView: Component<{
           <For each={props.orderedIds}>
             {(id) => {
               const visible = () => tileStore.isActiveTile(id);
+              // Every terminal of the host has a body here, and only the
+              // active tile's is shown (`RetainedHost`): a tile switch keeps
+              // the layout and the scrollback of the tile it leaves.
               return (
-                <div
+                <RetainedHost
+                  shown={visible()}
                   data-mobile-tile={id}
                   data-active={visible() ? "" : undefined}
                   class="absolute inset-0 flex flex-col"
-                  style={{
-                    "content-visibility": visible() ? "visible" : "hidden",
-                  }}
-                  inert={!visible()}
                 >
                   {props.renderBody(id, { seen: visible, viewShown })}
-                </div>
+                </RetainedHost>
               );
             }}
           </For>

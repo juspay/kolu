@@ -57,6 +57,10 @@ import {
   validatePrimitiveNameHits,
 } from "./primitiveNames";
 import {
+  collectRetainedHidingHits,
+  validateRetainedHidingHits,
+} from "./retainedHiding";
+import {
   collectRunEdges,
   RUN_EDGE_ALLOWLIST,
   validateRunEdges,
@@ -249,6 +253,14 @@ validateDeferredApplyHits(collectDeferredApplyHits(repoRoot));
 // never looks again: nothing observed, nothing attached, nothing thrown. The
 // target is a signal, a store read or an `Accessor`.
 validateElementTargetHits(collectElementTargetHits(repoRoot));
+
+// The retained-hiding law. A view kept while hidden is drawn in
+// `RetainedHost` (`@kolu/solid-retained`), the only writer of
+// `content-visibility`. A copy written by hand may hide without `inert`, or
+// with the `aria-hidden` the browser refuses over the focused element; it
+// type-checks, lints clean and looks right on screen, so only a scan of the
+// source stops it.
+validateRetainedHidingHits(collectRetainedHidingHits(repoRoot));
 
 // The `Schema.optional` tolerance allowlist (B3) — the third scan of the same
 // family. `optionalKey` is the migration's law; the four fields that break it

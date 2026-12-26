@@ -14886,6 +14886,102 @@
       "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
     },
     {
+      "revisionId": "revision-edc815cc07f5beb25e1a",
+      "scenarioKey": "scenario-a38e163e2ea674838889",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette keeps its list's size and scroll position",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "9d3bd788414ed5b1445ec21fe15c9f8b8c6d9a00321334e8ec51e75cc41a28d6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "c9b661a2da50c636359051794177816e2d3f218d"
+    },
+    {
+      "revisionId": "revision-b6494edfb04140cef902",
+      "scenarioKey": "scenario-7154e2b1e058551b369f",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette cannot be focused, clicked or read out",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "8348d54741e52431c644a8440d3eba4f2026add1f1cc340c914f9c7ee284243f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "337efba3eae724d2fb7d827c9e5e0d097c48380c"
+    },
+    {
+      "revisionId": "revision-c296f229395da262d769",
+      "scenarioKey": "scenario-a38e163e2ea674838889",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette keeps its list's size and scroll position",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "c198fc873a1bd195bfbd1f514ed4bdf140445f3ee9459e31166207d41db020df",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a5c1318b7f5524fb1dd7ff86f5374cc423de21fe"
+    },
+    {
+      "revisionId": "revision-1a92559bb365a8f114cb",
+      "scenarioKey": "scenario-6123d6b747a985d03ee5",
+      "feature": "features/recompute.feature",
+      "scenario": "Focus between two panes of one repository",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "1747943da5e5c0ab1faf0a6577b174ab3904e6a6cd45fcabcce8feb1bbbdfeea",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "5148892327811ef69e39d4c68deaa09c60152119"
+    },
+    {
+      "revisionId": "revision-18246fb5f48c39dd94a3",
+      "scenarioKey": "scenario-8f83aabb195e1cd91f03",
+      "feature": "features/recompute.feature",
+      "scenario": "Palette",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "060d1c5434b1acb2dc7fbf49d1e71c1e030bada27be7ea30172d56dd9ed000a4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "5148892327811ef69e39d4c68deaa09c60152119"
+    },
+    {
+      "revisionId": "revision-d4daa7a0ea50e6841927",
+      "scenarioKey": "scenario-0d156270473aec0e4bbe",
+      "feature": "features/code-tab.feature",
+      "scenario": "Fetching the missing base branch clears the Branch view's error",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "5b741aa438d88ad66ddf91a6ab6cee9ce11d63b49a1af8da9c07379f9d23d638",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "350c913c10478f704c0ebdad0fdc65e8d62abdb4"
+    },
+    {
+      "revisionId": "revision-19ac1505b94bd3c791f7",
+      "scenarioKey": "scenario-0d156270473aec0e4bbe",
+      "feature": "features/code-tab.feature",
+      "scenario": "Fetching the missing base branch clears the Branch view's error",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "d885336820b76aabb944bf7aab8702a5fe6afcccd185f9bed4c44c167fcb808d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3b80b60a48ce33cd2027448899998bddbb7a8cd3"
+    },
+    {
+      "revisionId": "revision-7800c9fc79bf3612d361",
+      "scenarioKey": "scenario-743979aa4c61f4cb4260",
+      "feature": "features/conductor-reader.feature",
+      "scenario": "A form taller than the reader still leaves the plan readable",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "572dc7d86fd32e44be12730a819dfb071a8ca19496b1ea6f703fcc08516044d2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "fb215aafddaa67051c64f2ab95741f6d8dbdbfdc"
+    },
+    {
       "revisionId": "revision-0ba2b40fdf4f8f542455",
       "scenarioKey": "scenario-1432634cf7e8d38a6d5a",
       "feature": "features/printed-url.feature",
@@ -14895,7 +14991,7 @@
       "bodyHash": "f65f3666be91d884c64dcfd6182fd4e53743fdf143dd00fb297f7fc6be222637",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "ced4f00c92b7a72ee953023c99ea53b8fe8be2b4"
+      "firstSeenSha": "b0627ce2a21f8488d25d9a955389b9b7232f9f51"
     }
   ]
 }

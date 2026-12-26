@@ -39,6 +39,11 @@ export { watchGitHead } from "./head-watcher.ts";
 export { watchGitIndex } from "./index-watcher.ts";
 // Reflog watcher (refcounted shared singleton, axis 2)
 export { watchGitReflog } from "./reflog-watcher.ts";
+// Remote-tracking refs watcher (refcounted shared singleton, axis 6)
+export {
+  listRemoteRefsWatcherRows,
+  watchGitRemoteRefs,
+} from "./remote-refs-watcher.ts";
 // Composed primitives for the live Code-view streaming endpoints.
 export { subscribeFileChange, subscribeRepoChange } from "./repo-change.ts";
 // Repository resolution

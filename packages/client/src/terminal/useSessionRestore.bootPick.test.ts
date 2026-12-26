@@ -573,6 +573,7 @@ function evictionPorts(
     },
     removeRightPanel: () => {},
     removeSearch: () => {},
+    releaseComments: () => {},
   };
 }
 

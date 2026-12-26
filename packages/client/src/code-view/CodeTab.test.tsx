@@ -6,12 +6,12 @@
  *  need one too, and each says so in a line rather than drawing nothing. */
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
-import type { Subscription } from "@kolu/surface/solid";
-import { createSignal, flush } from "solid-js";
+import { type Accessor, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
 import type { BrowseFileContent, CodeQueries } from "./codeQueries";
+import type { QueryReading } from "./createPolledQuery";
 import { type CodeSubject, noTerminalToFetch } from "./codeSubject";
 import { codeOwner } from "./codeTabOpenController";
 import type { CodeViewState } from "./codeViewState";
@@ -87,12 +87,10 @@ import CodeTab from "./CodeTab";
 const ROOT = "/srv/code/kestrel/.worktrees/export";
 
 /** A settled read holding `value`. */
-const settled = <T,>(value: T | undefined): Subscription<T> =>
-  Object.assign(() => value, {
-    pending: () => false,
-    error: () => undefined,
-    complete: () => false,
-  });
+const settled = <T,>(value: T | undefined): Accessor<QueryReading<T>> => {
+  const reading = { value, pending: false, error: undefined, complete: false };
+  return () => reading;
+};
 
 const status = {
   mode: "local",

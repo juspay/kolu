@@ -19,10 +19,10 @@
  *  of every list would be a defect there. The seam the package already offers
  *  (sanitized HTML in the host's DOM) is enough; nothing needs to move.
  *
- *  WHY A DOM PASS AND NOT JSX. The prose arrives as one sanitized HTML string
- *  through the package's `innerHTML`: there is no Solid component per list to
- *  hang a button off. So this is a pass over the rendered DOM, re-run by its
- *  caller after every rewrite of that DOM. It is idempotent — called again it
+ *  WHY A DOM PASS AND NOT JSX. The prose arrives as sanitized HTML the
+ *  package turns into DOM nodes itself: there is no Solid component per list
+ *  to hang a button off. So this is a pass over the rendered DOM, re-run by
+ *  its caller after every write to that DOM. It is idempotent — called again it
  *  re-derives the same state and, when nothing changed, writes nothing — and
  *  it REUSES the control element it already made, so opening the list with
  *  the keyboard does not throw away the focus that pressed it.
@@ -52,8 +52,8 @@ const CONTROL_ATTR = "data-kolu-prose-more";
 
 /** Which lists are open, by `${rowId}#${index of the top-level list}`.
  *  Module-level, exactly as `ConductorLook`'s `opened` is: the answer has to
- *  outlive the element that drew it. A streaming chunk rewrites the row's
- *  whole prose, a swapped row object rebuilds the component, and a fold
+ *  outlive the element that drew it. A streaming chunk rewrites the list it
+ *  lands in, a swapped row object rebuilds the component, and a fold
  *  swallowing the row rebuilds it again — through all of which an opened list
  *  must stay opened. Keyed per list, so opening one leaves its neighbour
  *  closed. */
@@ -72,10 +72,11 @@ export function proseListFoldOpen(rowId: string): ReadonlySet<string> {
 /** Fold every over-long top-level list in `host`'s rendered prose, with
  *  {@link proseListFoldOpen}'s answer for which of them are open.
  *
- *  Call this from a reactive effect that re-runs after every rewrite of the
+ *  Call this from a reactive effect that re-runs after every write to the
  *  prose's DOM (`<Markdown onRendered>` — a new chunk OR a diagram landing in
- *  unchanged text): a rewrite discards the fold, and may bring lists the last
- *  run never saw. */
+ *  unchanged text): a list that was written again has no fold, and may be one
+ *  the last run never saw. A list that was not written keeps its nodes and
+ *  its fold, and this pass leaves it as it stands. */
 export function applyProseListFold(
   host: HTMLElement,
   rowId: string,
@@ -84,7 +85,7 @@ export function applyProseListFold(
   topLevelLists(host).forEach((list, index) => {
     const items = directItems(list);
     // Five or fewer: untouched, and nothing to clean up — the only thing that
-    // can shorten a list is a fresh render of the whole prose, which takes
+    // can shorten a list is the package writing that list again, which takes
     // this module's control element with it.
     if (items.length <= PROSE_LIST_FOLD_OVER) return;
 
@@ -155,9 +156,9 @@ function directItems(list: HTMLElement): HTMLElement[] {
  *  step), with its marker dropped so it reads as a control rather than a
  *  sixth item. */
 function controlButton(list: HTMLElement): HTMLButtonElement {
-  // Always the list's last child — this module appends it, and a re-render of
-  // the prose replaces the list wholesale rather than editing it, so there is
-  // never a stale one further up.
+  // Always the list's last child — this module appends it, and the package
+  // replaces a list that changed wholesale rather than editing it, so there
+  // is never a stale one further up.
   const last = list.lastElementChild;
   const existing = last?.hasAttribute(CONTROL_ATTR)
     ? last.firstElementChild

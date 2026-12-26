@@ -9,9 +9,9 @@ Feature: What the screen recomputes for everyday acts
   Left out of the default run; KOLU_E2E_RECOMPUTE=1 admits it. Run one scenario
   at a time, on one worker.
 
-  A ninth act, a Conductor reply streaming in, is the scenario "The transcript
-  follows the conversation, and lets go when you read" in conductor.feature,
-  run with the same flag.
+  One more act, a Conductor reply streaming in, is the scenario "The
+  transcript follows the conversation, and lets go when you read" in
+  conductor.feature, run with the same flag.
 
   Background:
     Given the terminal is ready
@@ -73,6 +73,12 @@ Feature: What the screen recomputes for everyday acts
     And I type "m" into the palette one key at a time
     And I press Escape
     Then the command palette should not be visible
+    # A second open in the same page, which is what a person does all day. The
+    # first open also pays for what a page builds once.
+    When I open the command palette
+    Then the command palette should be visible
+    When I press Escape
+    Then the command palette should not be visible
 
   Scenario: An agent changing state
     When a Claude Code session is mocked with state "thinking"
@@ -88,3 +94,21 @@ Feature: What the screen recomputes for everyday acts
     Then the tile chrome should show an agent indicator with state "waiting"
     When the Claude Code session state changes to "thinking"
     Then the tile chrome should show an agent indicator with state "thinking"
+
+  Scenario: Focus between two panes of one repository
+    # Two of the twelve terminals sit in one git repository and the Code tab is
+    # on All. Building that is recorded against the steps that build it; the
+    # act is focus moving to the other pane and back.
+    Given I run "rm -rf /tmp/kolu-recompute-repo && git init /tmp/kolu-recompute-repo && cd /tmp/kolu-recompute-repo"
+    And I run "mkdir -p src && printf 'aaa\n' > a.txt && printf 'x\n' > src/b.ts && git add . && git commit -m init"
+    And I click dock row 11
+    And I run "cd /tmp/kolu-recompute-repo"
+    And I press the toggle inspector shortcut
+    And the right panel should be visible
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    And the file browser should show a file "a.txt"
+    And nothing happens for 2 seconds
+    When I click dock row 12
+    And I click dock row 11
+    Then the file browser should show a file "a.txt"

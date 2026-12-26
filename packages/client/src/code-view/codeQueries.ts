@@ -14,36 +14,37 @@
  *  set per host and hands its view a window over the shown host's
  *  (`hostCodeTab.ts`); another caller builds one under its own owner.
  *
- *  NOTHING READS WHILE NOBODY LOOKS: a set is idle unless `active` says so,
- *  and the caller's `active` includes the set's own {@link createCodeLeases}
- *  — each mounted view leases its visibility on the set it was handed, so a
- *  view shown somewhere else never wakes a set it does not read. A view also
- *  leases the PICK it is showing, which is what pauses the file-content read
- *  the moment the tree stops showing that file. */
+ *  NOTHING READS WHILE NOBODY LOOKS: a set is idle unless its own
+ *  {@link createCodeLeases} say a view is shown. Each mounted view leases its
+ *  visibility on the set it was handed, so a view shown somewhere else never
+ *  wakes a set it does not read. A view also leases the PICK it is showing,
+ *  which is what pauses the file-content read the moment the tree stops
+ *  showing that file. */
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
-import type { Subscription } from "@kolu/surface/solid";
 import { Effect } from "effect";
-import type { HostKey } from "kolu-common/hostKey";
+import { type HostKey, hostKeysEqual } from "kolu-common/hostKey";
 import { isBinaryPreviewable } from "kolu-common/preview";
-import type {
-  GitDiffMode,
-  GitDiffOutput,
-  GitStatusOutput,
-} from "kolu-git/schemas";
-import { type Accessor, createSignal, onSettled } from "solid-js";
+import type { GitDiffOutput, GitStatusOutput } from "kolu-git/schemas";
+import { type Accessor, createMemo, createSignal, onSettled } from "solid-js";
 import { toast } from "solid-sonner";
 import {
   FILE_GONE,
   isDeclared,
   WORKTREE_BASE_BRANCH_MISSING,
 } from "../rpc/declaredErrors";
+import { sameFields } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 import { padiMap, padiRpcOf } from "../wire";
 import { diskInventory, mergeBrowseInventory } from "./browseInventory";
 import type { CodeLister } from "./codeLister";
 import type { CodeSubject } from "./codeSubject";
 import type { CodeViewState } from "./codeViewState";
-import { createPolledQuery, type PolledQueryConfig } from "./createPolledQuery";
+import {
+  createPolledQuery,
+  type PolledQueryConfig,
+  type QueryReading,
+} from "./createPolledQuery";
 import { showIgnoredFiles } from "./showIgnoredFiles";
 
 /** The client-side text|binary partition, off the wire. `padiSurface`'s
@@ -79,7 +80,10 @@ export interface CodeListingLanding {
   answer: ScopedCodePaths;
 }
 
-type CodeQuery<T> = Subscription<T>;
+/** One read of the set: what it answers now, as one value
+ *  (`createPolledQuery.ts`). A reader asks once and takes the fields it
+ *  needs. */
+type CodeQuery<T> = Accessor<QueryReading<T>>;
 
 /** The reads a Code view is handed. */
 export interface CodeQueries {
@@ -112,22 +116,58 @@ export interface CodeQueries {
   ) => () => void;
 }
 
+/** A set's reads alone: what {@link buildCodeQueries} builds, before the
+ *  lease and the listings' landings the set is handed out with. */
+export type CodeReads = Omit<CodeQueries, "lease" | "listings">;
+
+/** What a set's leases answer: whether any mounted view is shown, and which
+ *  browse pick a shown view is showing. */
+export interface CodeLeases {
+  /** Is any leasing view shown? */
+  readonly shown: Accessor<boolean>;
+  /** Is a SHOWN view showing this pick? True only while `shown` is. */
+  readonly showsPick: (pick: string | null) => boolean;
+}
+
 /** The visibility leases of ONE query set: each mounted view adds its own
  *  `shown` and its own shown pick, and the set reads while any of them is
  *  shown. The pick rides along so a query whose subject is a FILE can ask
  *  whether anyone is looking at that file — a read out of the view, never a
- *  write back into it. */
-export function createCodeLeases(): {
+ *  write back into it.
+ *
+ *  EACH QUESTION IS ONE VALUE: every query's gate asks the leases, and a gate
+ *  that walked them would hold each lease's sources for itself.
+ *
+ *  AND THEY ARE TWO VALUES, NOT ONE. A view works its pick out from the
+ *  listings of this very set (`codeTabShownSelection`), so the picks depend
+ *  on those queries. `shown` is what a listing's gate asks, and it reads no
+ *  pick: were it one value with the picks, a listing would wait on the pick
+ *  that waits on the listing. */
+export function createCodeLeases(): CodeLeases & {
   readonly lease: (
     shown: Accessor<boolean>,
     shownPick: Accessor<string | null>,
   ) => void;
-  readonly shown: Accessor<boolean>;
-  readonly showsPick: (pick: string | null) => boolean;
 } {
   const [leases, setLeases] = createSignal<
     readonly { shown: Accessor<boolean>; shownPick: Accessor<string | null> }[]
   >([]);
+  const anyShown = createMemo(() => leases().some((lease) => lease.shown()), {
+    name: "codeLeases.shown",
+  });
+  /** The picks the shown views are showing. */
+  const shownPicks = createMemo(
+    (): readonly string[] => {
+      const picks: string[] = [];
+      for (const lease of leases()) {
+        if (!lease.shown()) continue;
+        const pick = lease.shownPick();
+        if (pick !== null) picks.push(pick);
+      }
+      return picks;
+    },
+    { name: "codeLeases.shownPicks", equals: sameMembers },
+  );
   return {
     // Called from a view's COMPONENT BODY, where writing a signal is
     // REACTIVE_WRITE_IN_OWNED_SCOPE. So the lease is added once the mounting
@@ -145,10 +185,8 @@ export function createCodeLeases(): {
           setLeases((previous) => previous.filter((v) => v !== lease));
       });
     },
-    shown: () => leases().some((lease) => lease.shown()),
-    showsPick: (pick) =>
-      pick !== null &&
-      leases().some((lease) => lease.shown() && lease.shownPick() === pick),
+    shown: anyShown,
+    showsPick: (pick) => pick !== null && shownPicks().includes(pick),
   };
 }
 
@@ -179,20 +217,33 @@ export function createCodeListings(): {
 
 /** Build one Code view's queries. `subject` names the host every read goes
  *  to and the root it reads; `state` names the mode and the selected file;
- *  `active` is when the set may read at all; `showsPick` answers whether a
- *  mounted, shown view is SHOWING a given browse pick — the leases' own
- *  {@link createCodeLeases.showsPick}, which gates the file-content read;
+ *  `leases` are the set's own ({@link createCodeLeases}): a query reads while
+ *  a view is shown, and the file-content query while a shown view is SHOWING
+ *  its pick; `hostShown` is the Right panel's "this set's host is the shown
+ *  one", for the caller whose sets are one per host;
  *  `onListing` is run by each browse listing on its own landing, the
- *  {@link createCodeListings} fan-out this set's views subscribe to. */
+ *  {@link createCodeListings} fan-out this set's views subscribe to.
+ *
+ *  A GATE ASKS THE LEASES ONCE. The file-content gate asks `showsPick`, which
+ *  is true only while a view is shown, so it does not also ask `shown`. */
 export function buildCodeQueries(input: {
   subject: Accessor<CodeSubject>;
   state: Pick<CodeViewState, "codeMode" | "selectedFile">;
-  active: Accessor<boolean>;
-  showsPick: (pick: string | null) => boolean;
+  leases: CodeLeases;
+  hostShown?: Accessor<boolean>;
   onListing: (landing: CodeListingLanding) => void;
-}): Omit<CodeQueries, "lease" | "listings"> {
-  const { subject, state, showsPick, onListing } = input;
-  const host = (): HostKey => subject().host;
+}): CodeReads {
+  const { subject, state, leases, onListing } = input;
+  /** The caller's gate beside the leases: a set with no host of its own to
+   *  wait for is always on its host. */
+  const hostShown = input.hostShown ?? (() => true);
+  // The host is one value: every query's key reads it beside its own input,
+  // which reads the subject too. A plain function here would be the subject
+  // read at two places in one key.
+  const host = createMemo((): HostKey => subject().host, {
+    name: "codeQueries.host",
+    equals: hostKeysEqual,
+  });
   const rpc = () => padiRpcOf(host());
   const streams = () => padiMap.entry(host()).streams;
 
@@ -209,9 +260,6 @@ export function buildCodeQueries(input: {
     return git.kind === "repo" && git.lister === by ? git.root : null;
   };
   const codeView = (): CodeTabView => state.codeMode();
-  const codeDiffMode = (): GitDiffMode | undefined =>
-    codeView() === "browse" ? undefined : (codeView() as GitDiffMode);
-  const codeSelectedPath = (): string | null => state.selectedFile(codeView());
 
   // The ownership authorities, injected once — `live` is the map's transport
   // liveness, `pulseHost` is the subject's host (a bare host change on the same
@@ -219,7 +267,7 @@ export function buildCodeQueries(input: {
   const authorities = {
     live: () => padiMap.live(),
     pulseHost: host,
-    active: input.active,
+    active: () => hostShown() && leases.shown(),
   } as const;
 
   // The three git status reads + the browse file list share the repo-change
@@ -230,7 +278,7 @@ export function buildCodeQueries(input: {
       PolledQueryConfig<Input, { repoPath: string }, unknown, Result>,
       "live" | "pulseHost" | "active" | "pulseProc" | "pulseInput"
     > & { enabled?: () => boolean },
-  ): Subscription<Result> & { readonly complete: Accessor<boolean> } {
+  ): CodeQuery<Result> {
     return createPolledQuery({
       ...config,
       ...authorities,
@@ -268,14 +316,15 @@ export function buildCodeQueries(input: {
     },
   });
 
-  // Reuse the retained status reads; mode changes do not create a second query.
-  const selectedStatus = () =>
-    codeDiffMode() === "branch" ? branchStatus : localStatus;
-  const activeStatus = Object.assign(() => selectedStatus()(), {
-    pending: () => selectedStatus().pending(),
-    error: () => selectedStatus().error(),
-    complete: () => selectedStatus().complete(),
-  });
+  // Reuse the retained status reads; mode changes do not create a second
+  // query. ONE MEMO: the mode once, and the chosen query's reading once.
+  // Gated on the reading's fields, so a switch between two reads that both
+  // have nothing to report yet is no change.
+  const activeStatus = createMemo(
+    (): QueryReading<GitStatusOutput> =>
+      (codeView() === "branch" ? branchStatus : localStatus)(),
+    { name: "codeQueries.activeStatus", equals: sameFields },
+  );
 
   // "The browse tree is live" — spelled once, so the two listings that feed it
   // cannot drift into querying for different views (a new view mode added to one
@@ -370,12 +419,12 @@ export function buildCodeQueries(input: {
   const diff = repoQuery({
     input: () => {
       const p = rootListedBy("git");
-      const s = codeSelectedPath();
-      const m = codeDiffMode();
-      if (!p || !s || !m) return null;
-      const file = activeStatus()?.files.find((f) => f.path === s);
+      const mode = codeView();
+      const s = state.selectedFile(mode);
+      if (!p || !s || mode === "browse") return null;
+      const file = activeStatus().value?.files.find((f) => f.path === s);
       if (!file) return null;
-      return { repoPath: p, filePath: s, mode: m, oldPath: file.oldPath };
+      return { repoPath: p, filePath: s, mode, oldPath: file.oldPath };
     },
     query: (i) => rpc().git.getDiff(i),
     onError: (err) => toast.error(`Git diff stream: ${err.message}`),
@@ -414,9 +463,9 @@ export function buildCodeQueries(input: {
   >({
     ...authorities,
     active: () =>
-      authorities.active() &&
+      hostShown() &&
       codeView() === "browse" &&
-      showsPick(state.selectedFile("browse")),
+      leases.showsPick(state.selectedFile("browse")),
     input: () => {
       const p = shownRepoPath();
       const s = state.selectedFile("browse");

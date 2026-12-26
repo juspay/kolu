@@ -431,6 +431,82 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     dispose();
   });
 
+  // THE PANE'S PICK IN ONE MODE IS ONE SOURCE TO WHOEVER READS IT, as its mode
+  // is. Worked out in the reader's scope, every ask walked the focused pane's
+  // id, its local entry, maybe its record, the selection map and the mode's
+  // leaf there — and the first write this browser makes for a pane creates
+  // its whole entry, which woke a reader of any mode for a pick in another.
+  it("costs a reader of one mode's pick one subscription however often it asks, and tells it nothing of another mode's", () => {
+    const tile = "pick-tile" as TerminalId;
+    const split = "pick-split" as TerminalId;
+    h.activeId = tile;
+    const rp = useRightPanel();
+    let seen: string | null | undefined;
+    const dispose = createRoot((letGo) => {
+      const probe = createMemo(
+        () => {
+          rp.code.selectedFile("browse");
+          rp.code.selectedFile("browse");
+          return rp.code.selectedFile("browse");
+        },
+        { name: "panePickProbe" },
+      );
+      createEffect(probe, (pick) => {
+        seen = pick;
+      });
+      // Another reader of the same pick, subscribing after the probe did.
+      createEffect(
+        () => rp.code.selectedFile("browse"),
+        () => {},
+      );
+      return letGo;
+    });
+    try {
+      flush();
+      expect(widthOf.get("panePickProbe")).toBe(1);
+      expect(seen).toBeNull();
+
+      // A LOCAL PICK IS WRITTEN, twice: the first write this browser makes
+      // for the pane (its entry is created), then one more to the same leaf.
+      const before = rerunsOf.get("panePickProbe") ?? 0;
+      rp.code.planSelectedFile("local", "a.ts")();
+      flush();
+      rp.code.planSelectedFile("local", "b.ts")();
+      flush();
+      expect((rerunsOf.get("panePickProbe") ?? 0) - before).toBe(0);
+      expect(seen).toBeNull();
+
+      // ITS OWN MODE'S PICK is written, and it follows.
+      rp.code.planSelectedFile("browse", "kept.ts")();
+      flush();
+      expect(seen).toBe("kept.ts");
+      expect(widthOf.get("panePickProbe")).toBe(1);
+
+      // FOCUS MOVES to a pane with no pick, and back.
+      h.focusedId = split;
+      expect(seen).toBeNull();
+      h.focusedId = undefined;
+      expect(seen).toBe("kept.ts");
+      expect(widthOf.get("panePickProbe")).toBe(1);
+
+      // A PANE THIS BROWSER HAS NOT WRITTEN still follows its record.
+      h.focusedId = split;
+      h.metadata = {
+        rightPanel: {
+          collapsed: false,
+          activeTab: "code",
+          codeMode: "browse",
+          selectedFileByMode: { browse: "record.ts" },
+        },
+      };
+      expect(seen).toBe("record.ts");
+      expect(widthOf.get("panePickProbe")).toBe(1);
+      expect(takeSolidDiagnostics()).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
   // THE TERMINAL'S RECORD IS THE FALLBACK, AND IS READ ONLY AS ONE. Once this
   // browser has written a pane's state, that entry answers and the record is
   // not consulted. A reader of such a pane must therefore not subscribe to

@@ -27,6 +27,7 @@ import { restartedLabel } from "@kolu/agent-distro/status";
 import { agentLive } from "@kolu/terminal-vocab/agentProjection";
 import { createRestartGuard, type RestartGuard } from "../agents/restartGuard";
 import { shownPendingLayouts } from "../canvas/pendingLayouts";
+import { releaseComments } from "../comments/useComments";
 import { personInput } from "../conductor/personInput";
 import { createSharedRoot } from "../createSharedRoot";
 import { exportScrollbackAsPdf } from "../exportScrollbackAsPdf";
@@ -187,6 +188,7 @@ export const useTerminalCrud = createSharedRoot(() => {
     subPanel,
     removeRightPanel: rightPanel.removePanel,
     removeSearch: terminalSearch.removeTerminal,
+    releaseComments: (id) => releaseComments({ kind: "terminal", id }),
   };
 
   /** Intact parent graph at the moment of eviction — live for the imperative

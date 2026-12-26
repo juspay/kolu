@@ -83,6 +83,9 @@
  *   ask about the plan — a REAL `work_ask` about the last work opened whose
  *                      question NAMES A FILE (`.waterfall/plan.md`): what
  *                      makes every face of it offer to open the reader
+ *   ask six questions about the plan
+ *                    — the same, as ONE form of six questions, each naming
+ *                      the plan: a form taller than the reader it is drawn in
  *   note <text>      — a REAL `work_note` on the last work opened
  *   watch <id>       — a plain watch: a REAL `work_open` of `watch` alone
  *                      (a watch takes no setup, nothing asked), then
@@ -580,6 +583,31 @@ const PLAN_OPTIONS = [
   },
 ];
 
+/** The six questions of `ask six questions about the plan`: a header, the
+ *  question, and its options. */
+const SIX_PLAN_QUESTIONS: ReadonlyArray<
+  readonly [string, string, readonly string[]]
+> = [
+  ["Page split", "Split each page in two?", ["split", "keep one page"]],
+  [
+    "Lint first",
+    "Port the lint before the rewrite?",
+    ["lint first", "rewrite first", "together"],
+  ],
+  ["Table style", "Keep the tables?", ["keep tables", "turn into lists"]],
+  [
+    "Examples",
+    "Add a worked example per page?",
+    ["one each", "none", "only the cache page"],
+  ],
+  ["Old links", "Redirect the old anchors?", ["redirect", "drop them"]],
+  [
+    "Review",
+    "Who reads the rewrite first?",
+    ["the planner", "a person", "nobody"],
+  ],
+];
+
 /** Prose, as one chunk — what a scenario waiting on an answer reads. */
 const say = (text: string): void => {
   update({
@@ -1013,6 +1041,32 @@ const turn = async (
           },
         },
       ],
+    });
+    say(`asked: ${answer}`);
+    endTurn(id);
+    return;
+  }
+  if (text === "ask six questions about the plan") {
+    if (lastWork === null) {
+      say("no work is open");
+      endTurn(id);
+      return;
+    }
+    // SIX QUESTIONS, ONE FORM, ALL ABOUT THE PLAN — two or three options
+    // each, and every one with its own-words box: taller, drawn, than the
+    // reader the plan opens in.
+    const answer = await callTool("work_ask", {
+      work: lastWork,
+      questions: SIX_PLAN_QUESTIONS.map(([header, question, options]) => ({
+        header,
+        question,
+        options: options.map((label) => ({
+          label,
+          description: `The plan goes ahead with ${label}.`,
+        })),
+        file: ".waterfall/plan.md",
+        whenAway: { hold: "only-you" },
+      })),
     });
     say(`asked: ${answer}`);
     endTurn(id);

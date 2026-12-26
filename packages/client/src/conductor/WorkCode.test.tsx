@@ -106,7 +106,7 @@ vi.mock("../code-view/CodeTab", async () => {
       subject: unknown;
       queries: {
         lease: (shown: () => boolean, shownPick: () => string | null) => void;
-        localStatus: { pending: () => boolean };
+        localStatus: () => { pending: boolean };
       };
       door: CodeDoor;
       arrangement: string;
@@ -121,7 +121,7 @@ vi.mock("../code-view/CodeTab", async () => {
       );
       return (
         <div data-testid="code-tab">
-          {String(props.queries.localStatus.pending())}
+          {String(props.queries.localStatus().pending)}
         </div>
       );
     },

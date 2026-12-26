@@ -25,7 +25,13 @@ import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import { DEFAULT_WORK_CODE_VIEW, type WorkCodeView } from "kolu-common/works";
 import type { WorkId } from "kolu-work";
-import { type Accessor, createEffect, createStore, untrack } from "solid-js";
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createStore,
+  untrack,
+} from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
 import { type CodeLister, codeModeFor } from "../code-view/codeLister";
@@ -34,6 +40,7 @@ import {
   type SelectedFiles,
   codeHistoryVerbs,
   createCodeHistories,
+  createSelectedFiles,
   NO_WRITE,
   selectionWith,
 } from "../code-view/codeViewState";
@@ -197,13 +204,26 @@ const plainView = (work: WorkId): WorkCodeView => plainCopy(viewOf(work));
  *  (a handler, or the controller's effect COMPUTE), and what comes back is
  *  the write alone. Two writes in one frame still compose: each write lands
  *  on the store's own draft, which carries the earlier write of that frame,
- *  and the report is read from that draft. */
+ *  and the report is read from that draft.
+ *
+ *  THE TWO READS ARE MEMOS, built here under the caller's owner (the view
+ *  that shows the work): the mode is one, and each mode's picked file is one
+ *  (`createSelectedFiles`), so an asker holds one subscription per ask rather
+ *  than walking this browser's views and the served view in its own scope. */
 export function workCodeState(
   work: WorkId,
   lister: Accessor<CodeLister | null>,
 ): CodeViewState {
+  const codeMode = createMemo(
+    () => codeModeFor(lister(), viewOf(work).codeMode),
+    { name: "workCode.codeMode" },
+  );
+  const selectedFile = createSelectedFiles(
+    "workCode.selectedFile",
+    (mode) => viewOf(work).selectedFileByMode?.[mode] ?? null,
+  );
   return {
-    codeMode: () => codeModeFor(lister(), viewOf(work).codeMode),
+    codeMode,
     setCodeMode: (mode) => {
       const standing = plainView(work);
       if (standing.codeMode === mode) return;
@@ -211,7 +231,7 @@ export function workCodeState(
         s.codeMode = mode;
       });
     },
-    selectedFile: (mode) => viewOf(work).selectedFileByMode?.[mode] ?? null,
+    selectedFile,
     // SAMPLED: a plan is a point-in-time decision, and the caller taking it
     // is often the computation whose callback writes this very record —
     // tracking the read there would make that effect a reader of its own

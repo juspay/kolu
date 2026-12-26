@@ -378,8 +378,9 @@ flag and no environment switch.
   `poll` or `refresh`, and `dispatchingForgeAdapter` runs it in a scope carrying
   that cause, so the `gh pr view` row counts its causes.
 - **Nothing is zero for unknown.** Every number that cannot be measured is a
-  `{kind: "unmeasured", reason}`; a working-tree row's directory count is one,
-  because parcel reports none and counting would walk the tree again.
+  `{kind: "unmeasured", reason}`; the directory count of a working-tree row
+  and of a remote-refs row is one, because parcel reports none and counting
+  would walk the tree again.
 - **`buildPadiSurfaceDeps` requires the handle.** `daemonMain` starts it with the
   surfaces and disposes it with them; there is no optional stand-in.
 

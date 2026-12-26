@@ -4,7 +4,7 @@ import {
   RECOMPUTE_TALLY_GLOBAL,
   type RecomputeTally,
   type TallyRow,
-  recomputeTallyEnabled,
+  recomputeTallyMode,
   recomputeTallySource,
   tallyWords,
 } from "./recomputeTally.ts";
@@ -12,10 +12,10 @@ import {
 /** The page-side fold, run the way the init script runs it: evaluated as page
  *  source with its own `window`, then called with a stand-in for `OBSERVE`
  *  whose `records.subscribe` keeps the listeners so a test can feed them. */
-function install() {
+function install(mode: "counts" | "detail" = "counts") {
   const listeners = new Map<string, (event: unknown) => void>();
   const window: Record<string, { take(): RecomputeTally } | undefined> = {};
-  new Function("window", `return (${recomputeTallySource()});`)(window)({
+  new Function("window", `return (${recomputeTallySource(mode)});`)(window)({
     records: {
       subscribe: (kind: string, listener: (event: unknown) => void) =>
         void listeners.set(kind, listener),
@@ -46,6 +46,14 @@ function install() {
       }),
     flush: (event: { durationMs: number; created: number }) =>
       emit("flush", event),
+    create: (event: {
+      nodeKind: "memo" | "effect";
+      nodeName: string;
+      selfMs: number;
+    }) => emit("create", event),
+    effect: (event: { nodeName: string; durationMs: number }) =>
+      emit("effect", event),
+    listensFor: (kind: string): boolean => listeners.has(kind),
     take: (): RecomputeTally => {
       const tally = window[RECOMPUTE_TALLY_GLOBAL];
       if (tally === undefined) throw new Error("the fold installed no global");
@@ -109,6 +117,7 @@ test("the fold counts runs, distinct nodes, plain unchanged runs and causes", ()
     flushes: 3,
     flushMs: 6,
     worstFlushMs: 4,
+    flushDurations: [1.5, 4, 0.5],
     created: 3,
     reruns: 5,
     unchanged: 2,
@@ -160,6 +169,7 @@ test("a take answers what happened since the take before it", () => {
     flushes: 0,
     flushMs: 0,
     worstFlushMs: 0,
+    flushDurations: [],
     created: 0,
     reruns: 0,
     unchanged: 0,
@@ -226,6 +236,7 @@ test("the printed block is a header of totals and the fifteen busiest rows", () 
       flushes: 9,
       flushMs: 12.34,
       worstFlushMs: 5.06,
+      flushDurations: [5.06, 7.28],
       created: 3,
       reruns: 200,
       unchanged: 36,
@@ -264,9 +275,54 @@ function withFlag(value: string | undefined, body: () => void): void {
 }
 
 test("the tally is off unless the run asks for it, and a bad value fails", () => {
-  withFlag(undefined, () => assert.equal(recomputeTallyEnabled(), false));
-  withFlag("1", () => assert.equal(recomputeTallyEnabled(), true));
+  withFlag(undefined, () => assert.equal(recomputeTallyMode(), "off"));
+  withFlag("1", () => assert.equal(recomputeTallyMode(), "counts"));
+  withFlag("detail", () => assert.equal(recomputeTallyMode(), "detail"));
   withFlag("true", () =>
-    assert.throws(() => recomputeTallyEnabled(), /must be "1"/),
+    assert.throws(() => recomputeTallyMode(), /must be "1"/),
   );
+});
+
+test("detail also folds what was built and what the effects' callbacks cost", () => {
+  const page = install("detail");
+  page.create({ nodeKind: "memo", nodeName: "rowPlace", selfMs: 0.25 });
+  page.create({ nodeKind: "memo", nodeName: "rowPlace", selfMs: 0.5 });
+  page.create({ nodeKind: "effect", nodeName: "rowMeasure", selfMs: 0.125 });
+  // The callback of the effect built above, and one of a later re-run.
+  page.effect({ nodeName: "rowMeasure", durationMs: 2 });
+  page.effect({ nodeName: "rowMeasure", durationMs: 1.5 });
+  page.flush({ durationMs: 5, created: 3 });
+
+  const first = page.take();
+  assert.deepEqual(first.built, [
+    {
+      kind: "memo",
+      name: "rowPlace",
+      created: 2,
+      createdMs: 0.75,
+      effectRuns: 0,
+      effectMs: 0,
+    },
+    {
+      kind: "effect",
+      name: "rowMeasure",
+      created: 1,
+      createdMs: 0.125,
+      effectRuns: 2,
+      effectMs: 3.5,
+    },
+  ]);
+  // Nothing re-ran, so the re-run rows are empty: a built scope is not one.
+  assert.deepEqual(first.rows, []);
+  assert.deepEqual(page.take().built, []);
+});
+
+test("counts listens for no creation and answers no built rows", () => {
+  const page = install();
+  // The engine times a creation only while something listens for one, so a
+  // run that only counts must not subscribe.
+  assert.equal(page.listensFor("create"), false);
+  assert.equal(page.listensFor("effect"), false);
+  page.flush({ durationMs: 1, created: 4 });
+  assert.equal("built" in page.take(), false);
 });

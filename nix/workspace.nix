@@ -170,6 +170,7 @@ let
     "@kolu/solid-pierre" = ../packages/solid-pierre;
     "@kolu/solid-markdown" = ../packages/solid-markdown;
     "@kolu/solid-pwa-install" = ../packages/solid-pwa-install;
+    "@kolu/solid-retained" = ../packages/solid-retained;
     "@kolu/solid-fileview" = ../packages/solid-fileview;
     "@kolu/solid-browser" = ../packages/solid-browser;
     "@kolu/solid-statepip" = ../packages/solid-statepip;
@@ -426,7 +427,7 @@ let
     pnpm = pkgs.pnpm-build;
     # Platform-independent. `just ci::pnpm-hash-fresh` forces this fetcher to
     # re-execute so a changed lockfile cannot ride a stale binary-cache result.
-    hash = "sha256-6iC3z58ob1DSPlB2VGOJeSsGxZmZLxTbWJmAnJf0U2c=";
+    hash = "sha256-z/T43A8wlJKwtMPyZyZAwHR2vdU9CGbMiKvt/Yze+ho=";
     fetcherVersion = 3;
   };
 in

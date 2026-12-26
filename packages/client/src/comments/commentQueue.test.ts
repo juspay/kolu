@@ -9,7 +9,11 @@ import { setImmediate as settle } from "node:timers/promises";
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { CommentQueue } from "./types";
-import { commentStorageName, useComments } from "./useComments";
+import {
+  commentStorageName,
+  releaseComments,
+  useComments,
+} from "./useComments";
 
 const note = (body: string) => ({
   path: ".waterfall/plan.md",
@@ -50,5 +54,19 @@ describe("comment queues", () => {
     const stored = localStorage.getItem("kolu:comments-by-terminal:t-stored");
     expect(stored).not.toBeNull();
     expect(JSON.parse(stored ?? "{}").comments[0].body).toBe("kept");
+  });
+
+  it("drops a released queue's store from memory and keeps its comments", async () => {
+    const terminal: CommentQueue = { kind: "terminal", id: "t-released" };
+    const before = useComments(terminal);
+    before.add(note("survives release"));
+    await settle();
+    releaseComments(terminal);
+    const after = useComments(terminal);
+    // A fresh store, not the one held before the release.
+    expect(after.comments).not.toBe(before.comments);
+    // It hydrates from storage on the next flush.
+    flush();
+    expect(after.comments().map((c) => c.body)).toEqual(["survives release"]);
   });
 });

@@ -6,7 +6,7 @@
  * | --- | --- | --- |
  * | children | the child meter at Node's spawn seam | `kolu-io` `child-meter.ts` |
  * | stalls | `monitorEventLoopDelay` | `./stalls.ts` |
- * | watchers | the dir+filename and working-tree registries | `kolu-io`, `kolu-git` |
+ * | watchers | the dir+filename, working-tree and remote-refs registries | `kolu-io`, `kolu-git` |
  * | kernelWatches | `/proc/self/fdinfo` inotify lines | `./kernelWatches.ts` |
  * | memory | `process.memoryUsage()` | here |
  * | calls | one wrapper over the procedure table | `./calls.ts` |
@@ -20,7 +20,11 @@ import type {
   PadiWatcherRow,
 } from "@kolu/padi-client/surface";
 import { listDirWatcherRows, measured, readChildren } from "kolu-io";
-import { listWorkingTreeWatcherRows } from "kolu-git";
+import {
+  listRemoteRefsWatcherRows,
+  listWorkingTreeWatcherRows,
+  type WorkingTreeWatcherRow,
+} from "kolu-git";
 import type { Logger } from "pino";
 import { type CallsTable, createCallsTable, timeProcedures } from "./calls.ts";
 import { readKernelWatches } from "./kernelWatches.ts";
@@ -33,10 +37,15 @@ export interface PadiDiagnosticsHandle {
   dispose(): void;
 }
 
-function watcherRows(): PadiWatcherRow[] {
-  const trees: PadiWatcherRow[] = listWorkingTreeWatcherRows().map((row) => ({
+/** A recursive subscription's row: a working tree, or a repository's `refs`.
+ *  The two differ in what they call their root. */
+function subtreeRow(
+  root: string,
+  row: Omit<WorkingTreeWatcherRow, "kind" | "repoRoot"> & { kind: string },
+): PadiWatcherRow {
+  return {
     kind: row.kind,
-    root: row.repoRoot,
+    root,
     askers: [...row.askers],
     state: row.state,
     directories: row.directories,
@@ -47,7 +56,16 @@ function watcherRows(): PadiWatcherRow[] {
       ignoredPaths: row.ignoredPaths,
       lastRebuildReason: row.lastRebuildReason,
     },
-  }));
+  };
+}
+
+function watcherRows(): PadiWatcherRow[] {
+  const trees = listWorkingTreeWatcherRows().map((row) =>
+    subtreeRow(row.repoRoot, row),
+  );
+  const refs = listRemoteRefsWatcherRows().map((row) =>
+    subtreeRow(row.refsDir, row),
+  );
   const files: PadiWatcherRow[] = listDirWatcherRows().map((row) => ({
     kind: row.kind,
     root: row.dir,
@@ -60,7 +78,9 @@ function watcherRows(): PadiWatcherRow[] {
   }));
   const installMs = (row: PadiWatcherRow): number =>
     row.lastInstallMs.kind === "measured" ? row.lastInstallMs.value : -1;
-  return [...trees, ...files].sort((a, b) => installMs(b) - installMs(a));
+  return [...trees, ...refs, ...files].sort(
+    (a, b) => installMs(b) - installMs(a),
+  );
 }
 
 export function startPadiDiagnostics(log: Logger): PadiDiagnosticsHandle {

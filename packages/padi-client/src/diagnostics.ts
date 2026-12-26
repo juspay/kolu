@@ -101,7 +101,8 @@ export const PadiWatcherStateSchema = Schema.Union([
 export const PadiWatcherRowSchema = Schema.Struct({
   /** The watcher's own label: `git: working-tree`, `git: head`, … */
   kind: Schema.String,
-  /** The directory watched — recursively for `git: working-tree`. */
+  /** The directory watched — recursively for `git: working-tree` and
+   *  `git: remote-refs`. */
   root: Schema.String,
   /** Who asked: `terminal <id>`, `stream pullRequest (branch <b>)`,
    *  `stream pullRequest (#<n>)`, … */
@@ -114,7 +115,7 @@ export const PadiWatcherRowSchema = Schema.Struct({
   detail: Schema.Union([
     /** One `fs.watch` on `root`, filtered to one file in it. */
     Schema.Struct({ kind: Schema.Literal("file"), file: Schema.String }),
-    /** A recursive working-tree subscription. */
+    /** A recursive subscription: a working tree, or a repository's `refs`. */
     Schema.Struct({
       kind: Schema.Literal("tree"),
       ignoredPaths: measuredSchema(Schema.Number),
