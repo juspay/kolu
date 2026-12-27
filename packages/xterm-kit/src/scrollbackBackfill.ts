@@ -34,9 +34,37 @@ import { Terminal as XTerm } from "@xterm/xterm";
 /* this shape in both `@xterm/xterm` and `@xterm/headless`.            */
 /* ------------------------------------------------------------------ */
 
+/** A cell's extended attributes. `urlId` is its hyperlink (OSC 8) number, 0
+ *  for none — a number that means something only inside the terminal whose
+ *  link service minted it. */
+interface ExtendedAttrsInternal {
+  urlId: number;
+  clone(): ExtendedAttrsInternal;
+}
+
+interface CellInternal {
+  extended: ExtendedAttrsInternal;
+}
+
 interface BufferLineInternal {
   isWrapped: boolean;
+  length: number;
   translateToString(trimRight?: boolean, start?: number, end?: number): string;
+  getCell(x: number, cell?: CellInternal): CellInternal | undefined;
+  setCell(x: number, cell: CellInternal): void;
+}
+
+interface OscLinkData {
+  id?: string;
+  uri: string;
+}
+
+/** A terminal's hyperlink table: link number → address and `id`. A number
+ *  lives as long as a buffer line it is registered on. */
+interface OscLinkServiceInternal {
+  getLinkData(linkId: number): OscLinkData | undefined;
+  registerLink(data: OscLinkData): number;
+  addLineToLink(linkId: number, y: number): void;
 }
 
 interface CircularListInternal {
@@ -63,6 +91,7 @@ interface CoreInternal {
   buffer: BufferInternal; // the ACTIVE buffer (scratch reads this)
   buffers: { normal: BufferInternal };
   _bufferService: { _onScroll: { fire(ydisp: number): void } };
+  _oscLinkService: OscLinkServiceInternal;
 }
 
 /** Any terminal we can write into and steal lines from — the live `@xterm/xterm`
@@ -79,9 +108,16 @@ export interface ScratchTerminal {
  *  caller must not swallow (see the file header). */
 function coreOf(term: { cols: number }): CoreInternal {
   const core = (term as unknown as { _core?: CoreInternal })._core;
-  if (!core?.buffers?.normal?.lines || !core._bufferService?._onScroll?.fire) {
+  const links = core?._oscLinkService;
+  if (
+    !core?.buffers?.normal?.lines ||
+    !core._bufferService?._onScroll?.fire ||
+    typeof links?.getLinkData !== "function" ||
+    typeof links.registerLink !== "function" ||
+    typeof links.addLineToLink !== "function"
+  ) {
     throw new Error(
-      "xterm internals contract broken: scrollback-backfill cannot reach _core.buffers.normal.lines / _bufferService._onScroll.fire",
+      "xterm internals contract broken: scrollback-backfill cannot reach _core.buffers.normal.lines / _bufferService._onScroll.fire / _oscLinkService",
     );
   }
   return core;
@@ -152,6 +188,14 @@ export function defaultScratch(cols: number, rows: number): ScratchTerminal {
   }) as unknown as ScratchTerminal;
 }
 
+/** Rows stolen from a scratch replay, and the scratch's hyperlink table for
+ *  every link number those rows carry: the numbers are the scratch's, and mean
+ *  nothing in the live terminal until {@link relinkRows} translates them. */
+interface ReplayedRows {
+  lines: BufferLineInternal[];
+  links: Map<number, OscLinkData>;
+}
+
 /** Replay `rawChunk` through a scratch terminal (real parser) and return its
  *  rows, stolen. Async because xterm's `write` is async — the buffer only
  *  reflects the bytes once the write callback fires.
@@ -167,13 +211,82 @@ async function replayToLines(
   rows: number,
   servedRows: number,
   makeScratch: (cols: number, rows: number) => ScratchTerminal,
-): Promise<BufferLineInternal[]> {
+): Promise<ReplayedRows> {
   const scratch = makeScratch(cols, Math.max(rows, servedRows));
   try {
     await new Promise<void>((resolve) => scratch.write(rawChunk, resolve));
-    return stealContentLines(scratch, servedRows);
+    const lines = stealContentLines(scratch, servedRows);
+    return { lines, links: linkTableOf(scratch, lines) };
   } finally {
     scratch.dispose();
+  }
+}
+
+/** The scratch's link data for every link number on `lines`, read before the
+ *  scratch (and its link table) is disposed. A number the table has no data
+ *  for is left out: its cells are not a link. */
+function linkTableOf(
+  scratch: ScratchTerminal,
+  lines: BufferLineInternal[],
+): Map<number, OscLinkData> {
+  const service = coreOf(scratch)._oscLinkService;
+  const links = new Map<number, OscLinkData>();
+  let cell: CellInternal | undefined;
+  for (const line of lines) {
+    for (let x = 0; x < line.length; x++) {
+      cell = line.getCell(x, cell);
+      const linkId = cell?.extended.urlId ?? 0;
+      if (linkId === 0 || links.has(linkId)) continue;
+      const data = service.getLinkData(linkId);
+      if (data) links.set(linkId, { id: data.id, uri: data.uri });
+    }
+  }
+  return links;
+}
+
+/** Give the `m` rows just spliced in at the top of the live buffer the live
+ *  terminal's link numbers. Each scratch link is registered in the live link
+ *  table once — one with the same `id` and address joins the live link of that
+ *  `id`, as xterm itself would — and every spliced row a link appears on is
+ *  added to it, so the link's data lives as long as any of those rows. Live
+ *  links are untouched. A cell whose scratch number had no data loses it. */
+function relinkRows(
+  core: CoreInternal,
+  m: number,
+  links: Map<number, OscLinkData>,
+): void {
+  const service = core._oscLinkService;
+  const lines = core.buffers.normal.lines;
+  const liveIds = new Map<number, number>();
+  // Cells share extended-attribute objects; keep one translated copy per object.
+  const translated = new Map<ExtendedAttrsInternal, ExtendedAttrsInternal>();
+  let cell: CellInternal | undefined;
+  for (let y = 0; y < m; y++) {
+    const line = lines.get(y);
+    if (!line)
+      throw new Error(`scrollback-backfill: spliced line ${y} missing`);
+    const rowIds = new Set<number>();
+    for (let x = 0; x < line.length; x++) {
+      cell = line.getCell(x, cell);
+      if (!cell || cell.extended.urlId === 0) continue;
+      const scratchId = cell.extended.urlId;
+      const data = links.get(scratchId);
+      let liveId = 0;
+      if (data) {
+        liveId = liveIds.get(scratchId) ?? service.registerLink(data);
+        liveIds.set(scratchId, liveId);
+        rowIds.add(liveId);
+      }
+      let extended = translated.get(cell.extended);
+      if (!extended) {
+        extended = cell.extended.clone();
+        extended.urlId = liveId;
+        translated.set(cell.extended, extended);
+      }
+      cell.extended = extended;
+      line.setCell(x, cell);
+    }
+    for (const liveId of rowIds) service.addLineToLink(liveId, y);
   }
 }
 
@@ -249,7 +362,7 @@ export async function prependScrollback(
   // empty insert, so the controller can't advance its cursor past this band.
   if (isAltBufferActive(term)) return { kind: "skipped" };
 
-  const lines = await replayToLines(
+  const { lines, links } = await replayToLines(
     rawChunk,
     term.cols,
     term.rows,
@@ -289,6 +402,11 @@ export async function prependScrollback(
   buf.ybase += m;
   buf.ydisp += m;
   buf.savedY += m;
+
+  // The spliced rows still carry the scratch's link numbers; give them the live
+  // terminal's, or a click on an old link opens whatever live link shares its
+  // number.
+  relinkRows(core, m, links);
 
   // Tell the renderer the display offset changed: `_onScroll.fire` cascades the
   // selection refresh + viewport sync, and a `refresh` of the visible rows

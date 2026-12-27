@@ -12,6 +12,7 @@
 
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
+import { pinLinkInternals } from "./linkInternals.testutil";
 
 const require = createRequire(import.meta.url);
 const { Terminal } =
@@ -154,5 +155,16 @@ describe("xterm-headless mirror contract", () => {
     const painted = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
     await write(painted, ser.serialize());
     expect(linkCells(painted, 0, "the docs".length)).toEqual(before);
+  });
+
+  // The scratch a history chunk replays through can be a headless terminal;
+  // the backfill seam translates its link numbers through these internals.
+  it("the hyperlink internals the backfill seam translates through", async () => {
+    const term = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
+    try {
+      await pinLinkInternals(term);
+    } finally {
+      term.dispose();
+    }
   });
 });

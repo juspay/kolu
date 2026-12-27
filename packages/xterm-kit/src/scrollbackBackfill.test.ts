@@ -24,6 +24,7 @@ import {
   type ScratchTerminal,
   SNAPSHOT_SEED_SEAM_OSC,
 } from "./scrollbackBackfill";
+import { pinLinkInternals } from "./linkInternals.testutil";
 
 /** The prepend seam the controller tests inject: a fixed `inserted` result. */
 const inserted = (rows: number): PrependResult => ({ kind: "inserted", rows });
@@ -383,6 +384,134 @@ describe("prependScrollback", () => {
     expect(b.lines.get(7)?.translateToString(true)).toBe(""); // the dropped one
     // No compression: the seam still abuts the live content, the full span down.
     expect(b.lines.get(8)?.translateToString(true)).toBe("new-000");
+  });
+
+  describe("hyperlinks keep their own address across the splice", () => {
+    const link = (uri: string, text: string, params = "") =>
+      `\x1b]8;${params};${uri}\x1b\\${text}\x1b]8;;\x1b\\`;
+
+    /** A history chunk the production way: a mirror's `serialize({range})`. */
+    async function chunkOf(
+      data: string,
+    ): Promise<{ chunk: string; rows: number }> {
+      const mirror = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      const ser = new SerializeAddon();
+      (mirror as unknown as { loadAddon(a: SerializeAddon): void }).loadAddon(
+        ser,
+      );
+      await write(mirror, data);
+      const end = normalBuf(mirror).ybase + mirror.buffer.normal.cursorY - 1;
+      const chunk = ser.serialize({
+        range: { start: 0, end },
+        excludeModes: true,
+        excludeAltBuffer: true,
+      });
+      return { chunk, rows: end + 1 };
+    }
+
+    /** The link address under the first cell of `text` in the live buffer. */
+    function linkOf(term: XTerm, text: string): string | undefined {
+      const b = normalBuf(term);
+      for (let y = 0; y < b.lines.length; y++) {
+        const x = b.lines.get(y)?.translateToString(true).indexOf(text) ?? -1;
+        if (x < 0) continue;
+        return linkAtCell(term, y, x);
+      }
+      throw new Error(`"${text}" is not in the buffer`);
+    }
+
+    function linkNumberOf(term: XTerm, y: number, x: number): number {
+      const cell = term.buffer.normal.getLine(y)?.getCell(x) as unknown as {
+        extended: { urlId: number };
+      };
+      return cell.extended.urlId;
+    }
+
+    function linkAtCell(term: XTerm, y: number, x: number): string | undefined {
+      const id = linkNumberOf(term, y, x);
+      const service = (
+        term as unknown as {
+          _core: {
+            _oscLinkService: {
+              getLinkData(id: number): { uri: string } | undefined;
+            };
+          };
+        }
+      )._core._oscLinkService;
+      return id === 0 ? undefined : service.getLinkData(id)?.uri;
+    }
+
+    it("an older link opens its own address, not the live link with its number", async () => {
+      // Both terminals mint their first link as number 1.
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, `${link("https://live.example", "live-link")}\r\n`);
+      const { chunk, rows } = await chunkOf(
+        `${link("https://old.example", "old-link")}\r\nolder\r\n`,
+      );
+      expect(chunk).toContain("https://old.example");
+
+      await prependScrollback(live, chunk, rows, { makeScratch });
+
+      expect(linkOf(live, "old-link")).toBe("https://old.example");
+      expect(linkOf(live, "live-link")).toBe("https://live.example");
+    });
+
+    it("two chunks each keep their own links", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, `${link("https://live.example", "live-link")}\r\n`);
+      const second = await chunkOf(
+        `${link("https://second.example", "second")}\r\n`,
+      );
+      const first = await chunkOf(
+        `${link("https://first.example", "first")}\r\n`,
+      );
+
+      await prependScrollback(live, second.chunk, second.rows, { makeScratch });
+      await prependScrollback(live, first.chunk, first.rows, { makeScratch });
+
+      expect(linkOf(live, "first")).toBe("https://first.example");
+      expect(linkOf(live, "second")).toBe("https://second.example");
+      expect(linkOf(live, "live-link")).toBe("https://live.example");
+    });
+
+    it("a link shared by id joins the live link of that id", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      // Another live link first, so the shared one is NOT the live number 1
+      // the scratch gives its only link.
+      await write(
+        live,
+        `${link("https://other.example", "other")}\r\n${link("https://same.example", "live-part", "id=shared")}\r\n`,
+      );
+      const { chunk, rows } = await chunkOf(
+        `${link("https://same.example", "old-part", "id=shared")}\r\n`,
+      );
+
+      await prependScrollback(live, chunk, rows, { makeScratch });
+
+      const b = normalBuf(live);
+      const oldRow = 0;
+      const liveRow = rows + 1;
+      expect(b.lines.get(liveRow)?.translateToString(true)).toBe("live-part");
+      expect(linkNumberOf(live, oldRow, 0)).toBe(
+        linkNumberOf(live, liveRow, 0),
+      );
+      expect(linkOf(live, "old-part")).toBe("https://same.example");
+    });
+
+    it("an older link outlives the live row its number was registered on", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, "live\r\n");
+      const { chunk, rows } = await chunkOf(
+        `${link("https://old.example", "old-link")}\r\n`,
+      );
+      await prependScrollback(live, chunk, rows, { makeScratch });
+
+      // Delete every line of the screen, the cursor's row among them: a link
+      // whose data hung only on the cursor row would lose it here.
+      await write(live, `\x1b[H\x1b[${ROWS}M`);
+
+      expect(linkOf(live, "old-link")).toBe("https://old.example");
+    });
   });
 });
 
@@ -1248,6 +1377,16 @@ describe("CONTRACT PIN — @xterm/xterm internal shape", () => {
     ).splice(0, 0, line);
     expect(lines.length).toBe(before + 1);
     expect(insertEvent).toEqual({ index: 0, amount: 1 });
+  });
+
+  it("the hyperlink internals the seam translates through exist and behave", async () => {
+    // An UNOPENED @xterm/xterm, as the live terminal and the default scratch.
+    const t = new XTerm({ cols: COLS, rows: ROWS, allowProposedApi: true });
+    try {
+      await pinLinkInternals(t);
+    } finally {
+      t.dispose();
+    }
   });
 
   it("the SHIPPED defaultScratch parses an unopened write() into rows and fires the callback", async () => {
