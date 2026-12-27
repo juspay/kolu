@@ -86,6 +86,20 @@ the mirror bottom, never shifting a line the client already holds, so a served
 chunk can neither duplicate nor skip a row regardless of in-flight output. The
 eviction origin the cursor rides on is tracked off the mirror's `onTrim`.
 
+**Hyperlinks ride every snapshot; a history chunk only on request.** The mirror
+is serialized by `@xterm/addon-serialize` pinned (root `package.json`
+`pnpm.overrides`) to a patched build that writes OSC 8 hyperlinks, carried by
+commit from the pinned fork of xterm.js until upstream takes it. Every serialize
+goes through `serializeMirror`, which makes each call site state its link limit:
+the attach snapshot and the full state always use `SNAPSHOT_HYPERLINK_LIMIT`
+(4,096 characters of link sequences per buffer row, past which the rest of that
+row is plain text), because the terminal that shows them parses them in place.
+A `getHistory` chunk carries links only when the caller sends `hyperlinks: true`
+(limit 0 otherwise): a chunk is parsed in the reader's scratch terminal and its
+rows are moved, which is right only for a reader that translates link numbers
+(`@kolu/xterm-kit/backfill`). The key rides the contract with no bump; see the
+note in `ptyHostSurface.ts`.
+
 **Cheap under a reconnect storm.** A client that drops and reconnects
 re-`attach()`es every terminal at once, interrupting the in-flight attaches and
 re-issuing them. Two defenses keep that burst from serializing the mirror N times
