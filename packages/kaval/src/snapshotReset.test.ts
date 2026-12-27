@@ -47,13 +47,18 @@ function scrollRegion(t: HeadlessTerminal): { top: number; bottom: number } {
   };
 }
 
-/** Everything a program can switch on that the reset owns, written by the
- *  program the mirror ran. */
+/** Every mode the pinned serializer's `_serializeModes` writes, switched on by
+ *  the program the mirror ran — the whole vocabulary, so this file is the
+ *  reset's audit and not a sample of it. Mouse tracking is one mode of four;
+ *  each is its own case below. */
 const SWITCHED_ON =
   "\x1b[?1h" + // application cursor keys
-  "\x1b[?1000h\x1b[?1006h" + // mouse reporting
-  "\x1b[?1004h" + // focus reporting
+  "\x1b[?66h" + // application keypad
   "\x1b[?2004h" + // bracketed paste
+  "\x1b[4h" + // insert mode
+  "\x1b[?6h" + // origin mode
+  "\x1b[?45h" + // reverse wraparound
+  "\x1b[?1004h" + // focus reporting
   "\x1b[?7l" + // autowrap off
   "\x1b[?25l" + // cursor hidden
   "\x1b[1;31m"; // a pen colour
@@ -85,8 +90,6 @@ describe("SNAPSHOT_TTY_RESET undoes what a snapshot switched on", () => {
 
     await write(screen, SNAPSHOT_TTY_RESET);
 
-    expect(screen.modes).toEqual(terminal().modes);
-    expect(scrollRegion(screen)).toEqual({ top: 0, bottom: ROWS - 1 });
     // The reset does not move the cursor the shell's prompt is at.
     expect({
       x: screen.buffer.active.cursorX,
@@ -96,15 +99,15 @@ describe("SNAPSHOT_TTY_RESET undoes what a snapshot switched on", () => {
 
   it("an alternate-screen snapshot", async () => {
     const screen = await paintedSnapshotOf(
-      `\x1b[?1049h${SWITCHED_ON}\x1b[2;6rfull screen app`,
+      `\x1b[?1049h${SWITCHED_ON}\x1b[?1000h\x1b[2;6rfull screen app`,
     );
     expect(screen.buffer.active.type).toBe("alternate");
+    expectSwitchedOn(screen, "vt200");
 
     await write(screen, SNAPSHOT_TTY_RESET);
 
     expect(screen.buffer.active.type).toBe("normal");
-    expect(screen.modes).toEqual(terminal().modes);
-    expect(scrollRegion(screen)).toEqual({ top: 0, bottom: ROWS - 1 });
+    await expectShellModes(screen);
   });
 
   it("a snapshot whose program left a hyperlink open", async () => {
