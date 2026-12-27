@@ -38,38 +38,51 @@ const rowsOf = (
   transcript: Transcript<FixtureRow>,
 ): ReadonlyArray<FixtureRow> => transcript.rows().map(published);
 
-/** One call, armed with its input, then settled with `status` and its answer. */
+/** Both halves, as the fold shows them: what was asked, then what came back. */
+const BOTH = `${ASKED}\n\n${ANSWER}`;
+
+/** One call, armed with its arguments, then settled with `status` and its
+ *  answer alone — the two frames every adapter sends, neither repeating the
+ *  other's half. */
+const settling = (
+  status: "completed" | "failed",
+  progress: string | undefined,
+): Transcript<FixtureRow> => {
+  const transcript = conversation();
+  transcript.tool("c1", { title: "Bash", status: "in_progress", asked: ASKED });
+  transcript.tool("c1", { status, answered: ANSWER, progress });
+  return transcript;
+};
 const settle = (
   status: "completed" | "failed",
   progress: string | undefined,
-): ReadonlyArray<FixtureRow> => {
-  const transcript = conversation();
-  transcript.tool("c1", {
-    title: "Bash",
-    status: "in_progress",
-    detail: ASKED,
-    asked: ASKED,
-  });
-  transcript.tool("c1", {
-    status,
-    detail: ANSWER,
-    progress,
-  });
-  return rowsOf(transcript);
-};
+): ReadonlyArray<FixtureRow> => rowsOf(settling(status, progress));
 
 describe("the folded JSON of a call", () => {
   it("is what was asked once the call FAILED with a reason", () => {
     expect(detailOf(settle("failed", "```\nexit 1\n```"))).toBe(ASKED);
   });
 
-  it("keeps the answer for a failure that said nothing else", () => {
+  it("is both halves for a failure that said nothing else", () => {
     // Its answer is then the only place the error is.
-    expect(detailOf(settle("failed", undefined))).toBe(ANSWER);
+    expect(detailOf(settle("failed", undefined))).toBe(BOTH);
   });
 
-  it("is the newest report for a call that did not fail", () => {
-    expect(detailOf(settle("completed", "done"))).toBe(ANSWER);
+  it("keeps what was asked when the answer arrives on a frame of its own", () => {
+    expect(detailOf(settle("completed", "done"))).toBe(BOTH);
+  });
+
+  it("keeps both through a frame that says only a status", () => {
+    const transcript = settling("completed", "done");
+    transcript.tool("c1", { status: "completed", progress: "done again" });
+    expect(detailOf(rowsOf(transcript))).toBe(BOTH);
+  });
+
+  it("takes arguments stated again in place of the earlier ones", () => {
+    const transcript = settling("completed", "done");
+    const again = JSON.stringify({ command: "true" }, null, 2);
+    transcript.tool("c1", { asked: again });
+    expect(detailOf(rowsOf(transcript))).toBe(`${again}\n\n${ANSWER}`);
   });
 });
 

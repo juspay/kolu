@@ -26,6 +26,7 @@ const tool = (
   status: undefined,
   detail: undefined,
   asked: undefined,
+  answered: undefined,
   progress: undefined,
   rawInput: undefined,
   answer: undefined,

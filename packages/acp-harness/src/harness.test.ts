@@ -1038,6 +1038,16 @@ describe("one conversation with a real agent", () => {
     });
   });
 
+  test("a call's fold keeps what it was asked when its answer arrives alone", async () => {
+    const running = await open("agent.ts");
+    await running.harness.prompt(typed("twoHalves", []), false);
+    await settled(running, "the turn never ended");
+    const call = running.rows().find((row) => row.kind === "tool");
+    expect(call?.kind === "tool" ? call.detail : null).toBe(
+      `${JSON.stringify({ command: "ls" }, null, 2)}\n\n${JSON.stringify("a\nb", null, 2)}`,
+    );
+  });
+
   test("a turn the agent refuses marks the row refused and leaves the conversation alive", async () => {
     const running = await open("agent.ts");
     const { rowId } = await running.harness.prompt(typed("fail", []), false);

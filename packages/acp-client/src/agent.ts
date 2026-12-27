@@ -1577,6 +1577,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 status: undefined,
                 detail: undefined,
                 asked: undefined,
+                answered: undefined,
                 progress: undefined,
                 rawInput: undefined,
                 answer: undefined,
@@ -1706,14 +1707,14 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
               activity?.status(id, update.status ?? undefined) ??
               update.status ??
               undefined,
-            detail: detailOf(
-              update.rawInput,
-              ours === null ? update.rawOutput : undefined,
-            ),
-            // ... and the arguments ALONE, for the fold under a call that
-            // failed: its content said why, and repeating the answer under it
-            // says the same thing twice.
-            asked: detailOf(update.rawInput, undefined),
+            // THE TWO HALVES APART, each as this frame states it: the
+            // arguments ride the announcement and the answer a later frame that
+            // repeats none of them, so the fold of the two is made where both
+            // are kept (`@kolu/acp-harness`'s `Transcript.tool`). A call whose
+            // reply the product draws itself carries no answer here.
+            detail: undefined,
+            asked: detailOf(update.rawInput),
+            answered: ours === null ? detailOf(update.rawOutput) : undefined,
             // THE MATERIAL A CONSUMER'S OWN READING IS MADE OF, both halves,
             // across the two frames that carry them: the input this frame was
             // armed with, and what came back — through the leg, because an MCP
@@ -4689,17 +4690,13 @@ const locationsOf = (
   });
 };
 
-/** A tool call's arguments and result, as one folded block. JSON rather than
- *  prose: it is detail somebody opens deliberately, and the shape is the
- *  agent's own. */
-const detailOf = (input: unknown, output: unknown): string | undefined => {
-  const parts: Array<string> = [];
-  if (input !== undefined && input !== null)
-    parts.push(JSON.stringify(input, null, 2));
-  if (output !== undefined && output !== null)
-    parts.push(JSON.stringify(output, null, 2));
-  return parts.length === 0 ? undefined : parts.join("\n\n");
-};
+/** One half of a tool call — its arguments or its result — as a folded block.
+ *  JSON rather than prose: it is detail somebody opens deliberately, and the
+ *  shape is the agent's own. */
+const detailOf = (value: unknown): string | undefined =>
+  value === undefined || value === null
+    ? undefined
+    : JSON.stringify(value, null, 2);
 
 /**
  * NEWEST FIRST, and an entry the agent gave no timestamp sorts LAST.

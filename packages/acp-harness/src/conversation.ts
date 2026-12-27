@@ -1706,6 +1706,7 @@ export const startHarness = async <Row extends AnyRow>(
         status: event.status,
         detail: event.detail,
         asked: event.asked,
+        answered: event.answered,
         progress: event.progress,
         diffs: event.diffs,
         locations: event.locations,

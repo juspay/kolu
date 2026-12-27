@@ -352,6 +352,10 @@ export interface ToolMove<Row extends AnyRow> {
   /** The call's ARGUMENTS alone, as folded JSON — what a FAILED call's
    *  disclosure shows, so its error is said once, by its reason. */
   readonly asked?: string | undefined;
+  /** ... and its ANSWER alone, folded the same way. Each half is replaced only
+   *  by a frame that states it, and the row's `detail` is the two together
+   *  ({@link Transcript.tool}). */
+  readonly answered?: string | undefined;
   readonly extra?:
     | Partial<Extract<RowContent<Row>, { kind: "tool" }>>
     | undefined;
@@ -469,9 +473,13 @@ export class Transcript<Row extends AnyRow> {
   #named = new Set<string>();
   /** Each call's arguments as last reported, by key — kept beside the rows
    *  rather than on them: the adapter sends the input on the arming frame and
-   *  the answer on the settling one, and a failed call's disclosure needs the
-   *  first after the second has replaced it. */
+   *  the answer on the settling one, and the fold under the row needs the
+   *  first after the second has arrived. */
   #asked = new Map<string, string>();
+  /** ... and each call's answer as last reported, beside it for the same
+   *  reason the other way round: the settling frame states the answer and
+   *  none of the arguments. */
+  #answered = new Map<string, string>();
   /** Which row said something DIED, by the key of the row it happened to — so
    *  the sentence that arrives a beat after an ending REFINES that notice rather
    *  than minting a second one. BY THE ROW rather than by the task's own id,
@@ -577,6 +585,7 @@ export class Transcript<Row extends AnyRow> {
     this.#rows.clear();
     this.#named.clear();
     this.#asked.clear();
+    this.#answered.clear();
     this.#ended.clear();
     this.#stranded.clear();
     this.#outlives.clear();
@@ -697,6 +706,7 @@ export class Transcript<Row extends AnyRow> {
   forget(key: string): void {
     this.#named.delete(key);
     this.#asked.delete(key);
+    this.#answered.delete(key);
     this.#ended.delete(key);
     this.#stranded.delete(key);
     this.#outlives.delete(key);
@@ -1195,6 +1205,8 @@ export class Transcript<Row extends AnyRow> {
       move.title === undefined &&
       move.status === undefined &&
       move.detail === undefined &&
+      move.asked === undefined &&
+      move.answered === undefined &&
       move.progress === undefined &&
       move.spawned === undefined &&
       move.extra === undefined &&
@@ -1224,16 +1236,25 @@ export class Transcript<Row extends AnyRow> {
       this.#ended.delete(key);
     }
     if (move.asked !== undefined) this.#asked.set(key, move.asked);
+    if (move.answered !== undefined) this.#answered.set(key, move.answered);
     if (move.outlivesTurn === true) this.#outlives.add(key);
     const progress = move.progress ?? held?.progress;
-    // A FAILED CALL SAYS WHY ONCE. Its content (`progress`) is the reason the
-    // card shows; the JSON under it is then what was ASKED, and never the answer
-    // again. A failure that said nothing in its content keeps its answer here,
-    // because that is the only place the error is.
+    // WHAT THE CALL WAS ASKED AND WHAT IT ANSWERED, each half as the last
+    // frame that stated it said it: a frame that states one says nothing about
+    // the other, so a frame refines the fold rather than retracting half of it.
+    // A FAILED CALL SAYS WHY ONCE: its content (`progress`) is the reason the
+    // card shows, so the JSON under it is then what was ASKED and never the
+    // answer again. A failure that said nothing in its content keeps its
+    // answer, because that is the only place the error is. A row that has
+    // stated neither half folds what the frame calls its body.
+    const asked = this.#asked.get(key);
+    const answered = this.#answered.get(key);
     const detail =
-      status === "failed" && progress !== undefined && this.#asked.has(key)
-        ? this.#asked.get(key)
-        : (move.detail ?? held?.detail);
+      status === "failed" && progress !== undefined && asked !== undefined
+        ? asked
+        : asked !== undefined || answered !== undefined
+          ? [asked, answered].filter((half) => half !== undefined).join("\n\n")
+          : (move.detail ?? held?.detail);
     const named = this.#named.has(key);
     const renamed =
       held === undefined ? undefined : this.#retitle?.(held, move);

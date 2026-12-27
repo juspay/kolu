@@ -150,6 +150,14 @@ export type AgentEvent =
        *  once, in its content, and what is then worth folding under it is what
        *  was asked rather than the answer again. */
       readonly asked: string | undefined;
+      /** ... and the call's ANSWER ALONE, folded the same way — `undefined`
+       *  when this frame carries none, and for a call whose reply the product
+       *  draws itself. Its own field for `asked`'s reason, the other way round:
+       *  the answer arrives on a later frame than the arguments and repeats
+       *  none of them, so a fold of the two has to be made where both are
+       *  kept. `detail` is then for a body that is neither (a child agent's
+       *  task words). Optional because the door is vendored. */
+      readonly answered?: string | undefined;
       /** What the call has to SAY while it runs, out of the protocol's content
        *  blocks. Its own field rather than more `detail` because the two answer
        *  different questions — what was asked for, and what is happening. */

@@ -48,6 +48,8 @@
  *                  terminal corner
  *   quietCommand — a command that streamed nothing, completed with its whole
  *                  output and its exit on the terminal corners and no content
+ *   twoHalves    — a call whose arguments ride its announcement and whose
+ *                  answer rides its completion alone, neither repeated
  *   lateReports  — the prompt answered, then three chunks with no turn and no
  *                  word of activity: two under one message id, one under
  *                  another
@@ -1483,6 +1485,23 @@ function turn(message: Message): void {
         },
       });
     }
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "twoHalves") {
+    update(session, {
+      sessionUpdate: "tool_call",
+      toolCallId: "call-6",
+      title: "list the files",
+      status: "in_progress",
+      rawInput: { command: "ls" },
+    });
+    update(session, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-6",
+      status: "completed",
+      rawOutput: "a\nb",
+    });
     finish(message.id, "end_turn");
     return;
   }
