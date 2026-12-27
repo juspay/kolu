@@ -242,11 +242,14 @@ export interface TerminalHandle {
   /** Older-scrollback read for the client's in-place backfill: serialize up to
    *  `max` mirror rows immediately ABOVE absolute line `before` (the client's
    *  cursor — the attach `topLine`, then each reply's `topLine`). Absolute
-   *  addressing keeps the backfill seam race-free against live output. */
+   *  addressing keeps the backfill seam race-free against live output.
+   *  `hyperlinks` asks for the chunk's hyperlinks (OSC 8); padi forwards it
+   *  untouched, absent stays absent. */
   getHistory(
     before: number | undefined,
     max: number,
     epoch?: number,
+    hyperlinks?: true,
   ): Promise<TerminalHistoryChunk>;
 }
 

@@ -152,8 +152,8 @@ Two kinds of link open the same way:
 - Only `http` and `https` addresses are links. A hyperlink to a `file:` or `javascript:` address, or anything else, is plain text.
 - A long address that wraps across lines survives a resize and opens whole.
 
-<Aside type="caution" title="A hyperlink lasts until the tile is redrawn">
-  When kolu redraws a tile from its saved screen (the tile is hidden and shown again, or the page reloads), the hyperlink's words stay but they stop being a link until the program prints it again. An address printed in full stays a link.
+<Aside type="caution" title="What a hyperlink does not survive">
+  A line packed with many long links keeps only its first ones, about 4,096 characters of addresses, and the rest are plain words. A scrollback PDF export shows a hyperlink's words, not a link.
 </Aside>
 
 ## Output and resizing

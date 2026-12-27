@@ -543,21 +543,13 @@ const Terminal: Component<{
       // is deliberately outside Effect), so this is a run edge — through the
       // package's one named bridge, which rejects with the SQUASHED failure so
       // the `_tag` narrowing in `isTerminalGone` below stays honest.
-      fetch: (before, max, epoch) =>
+      // The kit's request is the wire's input as it is: it already asks for the
+      // chunk's hyperlinks (the kit translates their link numbers as it
+      // splices) and already omits an unknown `epoch` rather than spelling it
+      // `undefined`, which the `optionalKey` field would reject.
+      fetch: (request) =>
         runActionPromise(
-          activePadiRpc.screen.history({
-            id: terminalId,
-            before,
-            max,
-            // SPREAD, never `epoch` outright (#17): the field is
-            // `Schema.optionalKey` on the wire, so an ABSENT key is accepted and
-            // a present-but-`undefined` one is REJECTED — where zod's
-            // `.optional()` took either. A snapshot that carried no
-            // `reflowEpoch` seeds this `undefined`, which is the ordinary
-            // first-attach case, so spelling it out would throw at the first
-            // backfill fetch.
-            ...(epoch !== undefined && { epoch }),
-          }),
+          activePadiRpc.screen.history({ id: terminalId, ...request }),
         ),
       // The killed-terminal teardown, recognised HERE because the error class is
       // kolu's, not the kit's: padi declares `TerminalNotFound` on

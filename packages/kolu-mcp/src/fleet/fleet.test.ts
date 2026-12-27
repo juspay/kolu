@@ -3133,6 +3133,24 @@ describe("one expose map, two projections", () => {
     }
   });
 
+  it("both faces take the same screen_history input, but for how a terminal is named", () => {
+    const { stdio, fleet } = resolved();
+    const input = (one: ReturnType<typeof resolveExpose>) => {
+      const tool = one.tools.find((t) => t.name === "screen_history");
+      expect(tool, "screen_history is minted").toBeDefined();
+      const { properties, required } = tool!.inputSchema as {
+        properties: Record<string, unknown>;
+        required?: string[];
+      };
+      const { id: _named, ...rest } = properties;
+      return { keys: Object.keys(properties).sort(), rest, required };
+    };
+    const onStdio = input(stdio);
+    expect(input(fleet)).toEqual(onStdio);
+    // `hyperlinks` included: a reader of the bytes may ask on either face.
+    expect(onStdio.keys).toContain("hyperlinks");
+  });
+
   it("the RESOURCE lists differ exactly as the module doc argues", () => {
     const { stdio, fleet } = resolved();
     expect(stdio.resources.map((r) => r.key).sort()).toEqual([

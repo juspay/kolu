@@ -58,6 +58,7 @@ import {
   type MirrorAnchor,
   snapToWrapHead,
 } from "@kolu/xterm-kit";
+import type { ISerializeOptions } from "@xterm/addon-serialize";
 import { Effect, type Scope, Stream } from "effect";
 import { readGrid, type SnapshotGrid } from "terminal-snapshot";
 import * as pty from "node-pty";
@@ -105,6 +106,13 @@ export const DEFAULT_MIRROR_SCROLLBACK = 10_000;
  *  experience, and #2362's Step 0 counters (`deltaChars` / `skipAheads` per
  *  attachment) are what will answer it with numbers rather than a guess. */
 export const SNAPSHOT_SCROLLBACK = 1_000;
+/** The most characters of hyperlink (OSC 8) sequences one buffer row may write
+ *  into a snapshot or history chunk. A link's address rides along with every
+ *  run of its cells, so a program printing many long links could otherwise grow
+ *  a snapshot far past its text; past this, the rest of that row is written as
+ *  plain text. The attach snapshot and the full state always use it; a history
+ *  chunk only when its reader asks for links (see {@link MirrorSerializer}). */
+export const SNAPSHOT_HYPERLINK_LIMIT = 4_096;
 /** How many exited-PTY exit codes to retain after teardown, so a late
  *  `exit(id)` succeeds with the real code rather than a fabricated
  *  one. Bounded so the map can't grow without limit. */
@@ -674,12 +682,18 @@ export interface PtyHost {
    *  it scrolls up. An omitted `before` starts from the top of the current screen
    *  region (the self-seeding entry point a plain pager uses). See
    *  {@link PtyHistoryChunk}. Returns an empty, exhausted chunk for a gone PTY or
-   *  when nothing older remains. */
+   *  when nothing older remains.
+   *
+   *  The chunk carries hyperlinks (OSC 8) only when `hyperlinks` is `true`: a
+   *  reader parses a chunk in a scratch terminal and moves its rows, which is
+   *  right for a link only if the reader translates link numbers. Absent, the
+   *  chunk is written with no links. */
   getHistory(
     id: PtyId,
     before: number | undefined,
     max: number,
     epoch?: number,
+    hyperlinks?: true,
   ): PtyHistoryChunk;
   /** A per-PTY {@link PtyHandle} facade. Throws if the PTY doesn't exist. */
   handle(id: PtyId): PtyHandle;
@@ -738,11 +752,20 @@ interface ResizeWindow {
   waiters: Set<() => void>;
 }
 
+/** The mirror's serializer, as kaval may call it: every serialize states its
+ *  hyperlink limit, so a call that forgets to choose is a type error. The
+ *  attach snapshot and the full state pass {@link SNAPSHOT_HYPERLINK_LIMIT},
+ *  because the terminal that shows them parses them in place; a history chunk
+ *  passes it only when its reader asked for links, and 0 otherwise. */
+interface MirrorSerializer {
+  serialize(options: ISerializeOptions & { hyperlinkLimit: number }): string;
+}
+
 interface Entry {
   id: PtyId;
   proc: pty.IPty;
   headless: InstanceType<typeof Terminal>;
-  serialize: InstanceType<typeof SerializeAddon>;
+  serialize: MirrorSerializer;
   /** Memoized attach snapshot for the current publish-epoch — so a burst of
    *  attaches to one PTY between two mirror mutations (a reconnect storm against
    *  an idle terminal) shares a single serialize instead of one per attach.
@@ -1606,7 +1629,9 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
   // `invalidateSnapshot` is the only place the memo is dropped, called from
   // EVERY mutator of the serialized state (the data-publish path and resize()).
   function snapshotOf(entry: Entry): string {
-    entry.snapshotCache ??= entry.serialize.serialize();
+    entry.snapshotCache ??= entry.serialize.serialize({
+      hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
+    });
     return entry.snapshotCache;
   }
   /** Local (buffer-relative) row the bounded attach snapshot starts at: the
@@ -1645,7 +1670,10 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         0,
         normal.length - entry.headless.rows - start,
       );
-      const snapshot = entry.serialize.serialize({ scrollback });
+      const snapshot = entry.serialize.serialize({
+        scrollback,
+        hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
+      });
       // The cost of a fresh snapshot, remembered — this is what the data
       // fan-out's byte budget is derived from (`dataBudgetChars`). Recorded
       // here because this is the one place a bounded snapshot is produced, so
@@ -2044,6 +2072,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     before: number | undefined,
     max: number,
     epoch?: number,
+    hyperlinks?: true,
   ): PtyHistoryChunk {
     // `max` is a positive row count — a non-positive request is a caller bug
     // (the wire schema rejects it too), so the primitive fails LOUD rather than
@@ -2094,11 +2123,14 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     const start = snapToWrapHead(buffer, Math.max(0, localEnd - max + 1));
     // Range serialize on the NORMAL buffer (its scrollback survives an alt-buffer
     // switch); no modes, no alt-buffer tail — this is raw older content the
-    // client replays through a scratch terminal, not a screen restore.
+    // client replays through a scratch terminal, not a screen restore. Links
+    // only when the reader asked: one that does not translate link numbers
+    // would hand the scratch's numbers to its live terminal.
     const chunk = entry.serialize.serialize({
       range: { start, end: localEnd },
       excludeModes: true,
       excludeAltBuffer: true,
+      hyperlinkLimit: hyperlinks ? SNAPSHOT_HYPERLINK_LIMIT : 0,
     });
     return {
       kind: "chunk",

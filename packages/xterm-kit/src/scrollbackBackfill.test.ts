@@ -18,13 +18,26 @@ import {
   defaultScratch,
   HISTORY_CHUNK_ROWS,
   type HistoryChunk,
+  type HistoryRequest,
   isAltBufferActive,
   type PrependResult,
   prependScrollback,
   type ScratchTerminal,
   SNAPSHOT_SEED_SEAM_OSC,
 } from "./scrollbackBackfill";
+import { cellLink, linkUri, pinLinkInternals } from "./linkInternals.testutil";
 
+/** The request the controller hands its `fetch` for the page above `before`:
+ *  always asking for the chunk's hyperlinks, and with no `epoch` key when the
+ *  snapshot carried none. */
+function requested(before: number, epoch?: number): HistoryRequest {
+  return {
+    before,
+    max: HISTORY_CHUNK_ROWS,
+    ...(epoch !== undefined && { epoch }),
+    hyperlinks: true,
+  };
+}
 /** The prepend seam the controller tests inject: a fixed `inserted` result. */
 const inserted = (rows: number): PrependResult => ({ kind: "inserted", rows });
 
@@ -384,6 +397,159 @@ describe("prependScrollback", () => {
     // No compression: the seam still abuts the live content, the full span down.
     expect(b.lines.get(8)?.translateToString(true)).toBe("new-000");
   });
+
+  describe("hyperlinks keep their own address across the splice", () => {
+    const link = (uri: string, text: string, params = "") =>
+      `\x1b]8;${params};${uri}\x1b\\${text}\x1b]8;;\x1b\\`;
+
+    /** A history chunk the production way: a mirror's `serialize({range})`. */
+    async function chunkOf(
+      data: string,
+    ): Promise<{ chunk: string; rows: number }> {
+      const mirror = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      const ser = new SerializeAddon();
+      (mirror as unknown as { loadAddon(a: SerializeAddon): void }).loadAddon(
+        ser,
+      );
+      await write(mirror, data);
+      const end = normalBuf(mirror).ybase + mirror.buffer.normal.cursorY - 1;
+      const chunk = ser.serialize({
+        range: { start: 0, end },
+        excludeModes: true,
+        excludeAltBuffer: true,
+      });
+      return { chunk, rows: end + 1 };
+    }
+
+    /** The link address under the first cell of `text` in the live buffer. */
+    function linkOf(term: XTerm, text: string): string | undefined {
+      const b = normalBuf(term);
+      for (let y = 0; y < b.lines.length; y++) {
+        const x = b.lines.get(y)?.translateToString(true).indexOf(text) ?? -1;
+        if (x < 0) continue;
+        return cellLink(term, y, x).uri;
+      }
+      throw new Error(`"${text}" is not in the buffer`);
+    }
+
+    const linkNumberOf = (term: XTerm, y: number, x: number): number =>
+      cellLink(term, y, x).linkId;
+
+    it("an older link opens its own address, not the live link with its number", async () => {
+      // Both terminals mint their first link as number 1.
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, `${link("https://live.example", "live-link")}\r\n`);
+      const { chunk, rows } = await chunkOf(
+        `${link("https://old.example", "old-link")}\r\nolder\r\n`,
+      );
+      expect(chunk).toContain("https://old.example");
+
+      await prependScrollback(live, chunk, rows, { makeScratch });
+
+      expect(linkOf(live, "old-link")).toBe("https://old.example");
+      expect(linkOf(live, "live-link")).toBe("https://live.example");
+    });
+
+    it("two chunks each keep their own links", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, `${link("https://live.example", "live-link")}\r\n`);
+      const second = await chunkOf(
+        `${link("https://second.example", "second")}\r\n`,
+      );
+      const first = await chunkOf(
+        `${link("https://first.example", "first")}\r\n`,
+      );
+
+      await prependScrollback(live, second.chunk, second.rows, { makeScratch });
+      await prependScrollback(live, first.chunk, first.rows, { makeScratch });
+
+      expect(linkOf(live, "first")).toBe("https://first.example");
+      expect(linkOf(live, "second")).toBe("https://second.example");
+      expect(linkOf(live, "live-link")).toBe("https://live.example");
+    });
+
+    it("a link shared by id joins the live link of that id", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      // Another live link first, so the shared one is NOT the live number 1
+      // the scratch gives its only link.
+      await write(
+        live,
+        `${link("https://other.example", "other")}\r\n${link("https://same.example", "live-part", "id=shared")}\r\n`,
+      );
+      const { chunk, rows } = await chunkOf(
+        `${link("https://same.example", "old-part", "id=shared")}\r\n`,
+      );
+
+      await prependScrollback(live, chunk, rows, { makeScratch });
+
+      const b = normalBuf(live);
+      const oldRow = 0;
+      const liveRow = rows + 1;
+      expect(b.lines.get(liveRow)?.translateToString(true)).toBe("live-part");
+      expect(linkNumberOf(live, oldRow, 0)).toBe(
+        linkNumberOf(live, liveRow, 0),
+      );
+      expect(linkOf(live, "old-part")).toBe("https://same.example");
+    });
+
+    it("an older link outlives the live row its number was registered on", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, "live\r\n");
+      const { chunk, rows } = await chunkOf(
+        `${link("https://old.example", "old-link")}\r\n`,
+      );
+      await prependScrollback(live, chunk, rows, { makeScratch });
+
+      // Delete every line of the screen, the cursor's row among them: a link
+      // whose data hung only on the cursor row would lose it here.
+      await write(live, `\x1b[H\x1b[${ROWS}M`);
+
+      expect(linkOf(live, "old-link")).toBe("https://old.example");
+    });
+
+    it("a full-screen program starting during the replay: skipped, live link table untouched", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, `${link("https://live.example", "live-link")}\r\n`);
+      const liveLink = cellLink(live, 0, 0).linkId;
+      const { chunk, rows } = await chunkOf(
+        `${link("https://old.example", "old-link")}\r\n`,
+      );
+
+      // The scratch holds its write callback back until the live terminal
+      // has entered the alternate screen, as a program starting up would.
+      const held = Promise.withResolvers<void>();
+      const replayDone = Promise.withResolvers<void>();
+      const slowScratch = (cols: number, r: number): ScratchTerminal => {
+        // The real scratch, so the steal can still reach its internals; only
+        // its write callback is held.
+        const scratch = headlessScratch(cols, r) as {
+          write(data: string, callback?: () => void): void;
+        } & ScratchTerminal;
+        const parse = scratch.write.bind(scratch);
+        scratch.write = (data, callback) =>
+          parse(data, () => {
+            replayDone.resolve();
+            void held.promise.then(() => callback?.());
+          });
+        return scratch;
+      };
+      const result = prependScrollback(live, chunk, rows, {
+        makeScratch: slowScratch,
+      });
+      await replayDone.promise;
+      await write(live, "\x1b[?1049h");
+      held.resolve();
+
+      expect(await result).toEqual({ kind: "skipped" });
+      // Nothing was registered: the next number is still free, and the live
+      // link is the one it was.
+      expect(linkUri(live, liveLink + 1)).toBeUndefined();
+      expect(linkUri(live, liveLink)).toBe("https://live.example");
+      expect(normalBuf(live).lines.get(0)?.translateToString(true)).toBe(
+        "live-link",
+      );
+    });
+  });
 });
 
 /** A fake xterm surface for the controller: lets a test fire onScroll/onResize
@@ -531,7 +697,13 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     seedController(f, c, 100);
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenCalledWith(100, expect.any(Number), undefined);
+    // The request asks for the chunk's hyperlinks — this kit translates their
+    // link numbers — and carries no `epoch` key when the snapshot had none.
+    expect(fetch).toHaveBeenCalledWith({
+      before: 100,
+      max: HISTORY_CHUNK_ROWS,
+      hyperlinks: true,
+    });
     expect(prepend).toHaveBeenCalledTimes(1);
     // The prepend's shouldCommit guard was valid at splice time.
     const shouldCommit = prepend.mock.calls[0]?.[2];
@@ -637,7 +809,12 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
     // The stamped epoch rode the fetch...
-    expect(fetch).toHaveBeenCalledWith(100, expect.any(Number), 7);
+    expect(fetch).toHaveBeenCalledWith({
+      before: 100,
+      max: HISTORY_CHUNK_ROWS,
+      epoch: 7,
+      hyperlinks: true,
+    });
     // ...and a stale reply never splices.
     expect(prepend).not.toHaveBeenCalled();
     // Backfill is now PAUSED: a re-scroll fires no further fetch until re-seed.
@@ -650,7 +827,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
   it("swallows a gone-terminal declared rejection (no toast), retryable after", async () => {
     const f = fakeTerm();
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockRejectedValueOnce(new TerminalNotFound({ id: "t-1" }))
       .mockResolvedValueOnce(chunk);
     const prepend = vi.fn(async () => inserted(1));
@@ -681,7 +858,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     const f = fakeTerm();
     const boom = new Error("connection reset");
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockRejectedValueOnce(boom)
       .mockResolvedValueOnce(chunk);
     const prepend = vi.fn(async () => inserted(1));
@@ -715,7 +892,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     const f = fakeTerm();
     const other = new PreviewTooLarge({ bytes: 1_000_000 });
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockRejectedValueOnce(other);
     const onError = vi.fn();
     const c = createBackfillController(f.term, {
@@ -758,7 +935,11 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     seedController(f, c, 100);
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenCalledWith(100, expect.any(Number), undefined);
+    expect(fetch).toHaveBeenCalledWith({
+      before: 100,
+      max: HISTORY_CHUNK_ROWS,
+      hyperlinks: true,
+    });
     // A full-screen TUI (vim/less) enters the alt buffer WHILE the fetch is in
     // flight — the loop-top alt guard already passed, so this lands mid-await.
     f.setAltActive(true);
@@ -770,7 +951,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.setAltActive(false);
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(100, expect.any(Number), undefined);
+    expect(fetch).toHaveBeenLastCalledWith(requested(100));
     c.dispose();
   });
 
@@ -818,7 +999,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     commit();
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
     c.dispose();
   });
 
@@ -945,7 +1126,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     commit();
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
 
     // A subsequent FOREIGN live-delta RIS (no seam ahead of it) still invalidates,
     // so F1 remains intact after the re-attach.
@@ -988,7 +1169,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
     // Seeded from the snapshot despite the earlier foreign RIS — not left halted.
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
     c.dispose();
   });
 
@@ -1031,7 +1212,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     commit2(); // the newest valid snapshot — seeds
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(20, expect.any(Number), 3);
+    expect(fetch).toHaveBeenLastCalledWith(requested(20, 3));
     c.dispose();
   });
 
@@ -1061,7 +1242,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
     // The pending seed was not stolen — the snapshot seeded normally.
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
     c.dispose();
   });
 
@@ -1131,7 +1312,12 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
       second.commit();
       f.fireScroll();
       await new Promise((r) => setTimeout(r, 0));
-      expect(fetch).toHaveBeenCalledWith(40, expect.any(Number), 2);
+      expect(fetch).toHaveBeenCalledWith({
+        before: 40,
+        max: HISTORY_CHUNK_ROWS,
+        epoch: 2,
+        hyperlinks: true,
+      });
       c.dispose();
     } finally {
       // Restore the exact original shape: if `randomUUID` was an own property,
@@ -1154,7 +1340,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     // still a CONSUMED page, distinct from a `skipped` one, which would NOT
     // advance the cursor.)
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockResolvedValueOnce({
         kind: "chunk",
         chunk: "",
@@ -1183,13 +1369,8 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     await new Promise((r) => setTimeout(r, 0));
     // One scroll paged THROUGH the blank chunk to the content chunk.
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      100,
-      HISTORY_CHUNK_ROWS,
-      undefined,
-    );
-    expect(fetch).toHaveBeenNthCalledWith(2, 50, HISTORY_CHUNK_ROWS, undefined);
+    expect(fetch).toHaveBeenNthCalledWith(1, requested(100));
+    expect(fetch).toHaveBeenNthCalledWith(2, requested(50));
     c.dispose();
   });
 });
@@ -1248,6 +1429,16 @@ describe("CONTRACT PIN — @xterm/xterm internal shape", () => {
     ).splice(0, 0, line);
     expect(lines.length).toBe(before + 1);
     expect(insertEvent).toEqual({ index: 0, amount: 1 });
+  });
+
+  it("the hyperlink internals the seam translates through exist and behave", async () => {
+    // An UNOPENED @xterm/xterm, as the live terminal and the default scratch.
+    const t = new XTerm({ cols: COLS, rows: ROWS, allowProposedApi: true });
+    try {
+      await pinLinkInternals(t);
+    } finally {
+      t.dispose();
+    }
   });
 
   it("the SHIPPED defaultScratch parses an unopened write() into rows and fires the callback", async () => {
@@ -1341,7 +1532,7 @@ describe("backfill reset vs pending-seed FIFO", () => {
     commit();
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(40, expect.any(Number), 3);
+    expect(fetch).toHaveBeenLastCalledWith(requested(40, 3));
     c.dispose();
   });
 });

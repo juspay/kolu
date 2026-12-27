@@ -51,6 +51,7 @@ import {
 import { Effect, Fiber, Stream } from "effect";
 import { createRoot } from "solid-js";
 import { afterEach, expect, it } from "vitest";
+import { linksOfText, painted } from "./linkCells.testutil.ts";
 import {
   createPtyHost,
   MIN_DATA_BUDGET_CHARS,
@@ -214,6 +215,20 @@ const FLOOD_SOURCE = `${PAINTER_SOURCE}
 process.on("SIGWINCH", () => {
   out.write("F".repeat(${MIN_DATA_BUDGET_CHARS * 2}) + "\\r\\n");
   out.write("\\u001b[" + rows() + ";1HIDLE " + out.columns + "x" + rows() + "\\r\\n");
+});
+`;
+
+/** A program that opens a hyperlink, prints into it, and only closes it after
+ *  being told to go on — so a pane can attach while the link is open, and the
+ *  rest of the link arrives as live output after the snapshot. */
+const LINK_URI = "https://example.com/open";
+const OPEN_LINK_SOURCE = `"use strict";
+const out = process.stdout;
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
+out.write("\\u001b]8;;${LINK_URI}\\u001b\\\\before ");
+process.stdin.resume();
+process.stdin.once("data", () => {
+  out.write("after\\u001b]8;;\\u001b\\\\ plain\\r\\nLINK-DONE\\r\\n");
 });
 `;
 
@@ -588,6 +603,43 @@ describeDaemon("a pane's screen is the mirror's screen", () => {
         await agree(host, id, pane, DIVERGENCE_MS),
         "the two screens AGREED — this control must diverge, or the cases above prove nothing",
       ).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a snapshot taken inside an open link: live output after it lands in the same link",
+    async () => {
+      const { host, id } = spawnPainter(OPEN_LINK_SOURCE);
+      expect(
+        await until(() => mirrorScreen(host, id).includes("before"), 8000),
+        "the program never printed into its link",
+      ).toBe(true);
+      // The pane attaches NOW, while the program's link is still open: its
+      // snapshot has to leave the pane's pen inside that link.
+      const pane = openPane(host, id);
+      expect(await until(() => pane.screen().includes("before"), 8000)).toBe(
+        true,
+      );
+
+      host.write(id, "x");
+      expect(
+        await until(() => mirrorScreen(host, id).includes("LINK-DONE"), 8000),
+      ).toBe(true);
+      expect(await agree(host, id, pane), diff(host, id, pane)).toBe(true);
+
+      // The mirror's cells, as kaval hands them out, against the pane's.
+      const mirror = await painted(host.getScreenState(id), {
+        cols: 100,
+        rows: 30,
+      });
+      const text = "before after plain";
+      expect(linksOfText(pane.term, text)).toEqual(linksOfText(mirror, text));
+      expect(linksOfText(pane.term, text)).toEqual([
+        ...Array.from("before after", () => LINK_URI),
+        ...Array.from(" plain", () => undefined),
+      ]);
+      mirror.dispose();
     },
     TEST_TIMEOUT_MS,
   );

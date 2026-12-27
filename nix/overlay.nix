@@ -40,4 +40,10 @@ final: _prev:
   corvu-next = final.callPackage ./packages/corvu-next.nix {
     src = (import ../npins).corvu-next;
   };
+  # xterm.js's screen-saving addon with OSC 8 hyperlinks, BUILT from its npins
+  # pin (a commit of a fork of xterm.js). See ./packages/xterm-addon-serialize.nix;
+  # nix/workspace.nix grafts it as a workspace member.
+  xterm-addon-serialize = final.callPackage ./packages/xterm-addon-serialize.nix {
+    src = (import ../npins).xterm-addon-serialize;
+  };
 }

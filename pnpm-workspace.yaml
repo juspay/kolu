@@ -34,6 +34,11 @@ packages:
   - corvu-next/focus-trap
   - corvu-next/prevent-scroll
   - corvu-next/transition-size
+  # xterm.js's screen-saving addon, patched to write OSC 8 hyperlinks —
+  # GENERATED, never committed (`.gitignore`), grafted from a BUILD of the npins
+  # `xterm-addon-serialize` pin (`builtPins` in `nix/workspace.nix`). A path,
+  # not a glob, for the same reason as odu's.
+  - xterm/addon-serialize
 
 # Effect 4 (stable). Every @effect/* package must resolve to the SAME version as
 # `effect` itself, so these are exact pins (no `^`) for kolu-private members.
@@ -94,6 +99,19 @@ packageExtensions:
   "@odu/run-client":
     dependencies:
       "@kolu/surface": "workspace:*"
+  # The grafted xterm.js addon's typings import `@xterm/xterm` and declare
+  # their API as `declare module "@xterm/addon-serialize"`, so they need both
+  # names to resolve from inside the addon. A registry install gives both: the
+  # release step adds the `@xterm/xterm` peer to the published manifest, and
+  # every package sits under its own name in `node_modules`. The graft keeps
+  # the source manifest at `xterm/addon-serialize`, so kolu states both edges
+  # here; the self edge links the package under its own name, as an install
+  # would.
+  "@xterm/addon-serialize":
+    dependencies:
+      "@xterm/addon-serialize": "workspace:*"
+    peerDependencies:
+      "@xterm/xterm": "^6.0.0"
   "@pierre/trees":
     peerDependenciesMeta:
       react:

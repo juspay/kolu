@@ -755,7 +755,8 @@
     "@kolu/xterm-kit": {
       "dir": "packages/xterm-kit",
       "workspace": [
-        "@kolu/url-shape"
+        "@kolu/url-shape",
+        "@xterm/addon-serialize"
       ],
       "external": {
         "@solid-primitives/event-listener": "^3.0.0",
@@ -764,7 +765,6 @@
         "@solidjs/web": "^2.0.6",
         "@xterm/addon-image": "^0.9.0",
         "@xterm/addon-search": "^0.16.0",
-        "@xterm/addon-serialize": "^0.14.0",
         "@xterm/addon-unicode11": "^0.9.0",
         "@xterm/addon-web-links": "^0.12.0",
         "@xterm/addon-webgl": "^0.19.0",
@@ -822,6 +822,21 @@
         "effect": "4.1.5"
       }
     },
+    "@xterm/addon-serialize": {
+      "dir": "xterm/addon-serialize",
+      "pin": {
+        "built": true,
+        "name": "xterm-addon-serialize",
+        "revision": "2db756c5b6b3edb4fe64a791bec4a8db960934ad",
+        "subdir": "addons/addon-serialize"
+      },
+      "workspace": [
+        "@xterm/addon-serialize"
+      ],
+      "external": {
+        "@xterm/xterm": "^6.0.0"
+      }
+    },
     "anyagent": {
       "dir": "packages/integrations/anyagent",
       "vendored": true,
@@ -858,12 +873,12 @@
         "@kolu/surface-daemon-supervisor",
         "@kolu/terminal-protocol",
         "@kolu/xterm-kit",
+        "@xterm/addon-serialize",
         "osfacts-client",
         "terminal-snapshot"
       ],
       "external": {
         "@effect/platform-node": "catalog:",
-        "@xterm/addon-serialize": "^0.14.0",
         "@xterm/headless": "^6.0.0",
         "effect": "catalog:",
         "node-pty": "github:juspay/node-pty#feat/foreground-pid-dist"
@@ -1002,6 +1017,7 @@
         "@kolu/xterm-kit",
         "@odu/run-client",
         "@odu/service-client",
+        "@xterm/addon-serialize",
         "kolu-agents",
         "memorable-names",
         "nonempty",
@@ -1024,7 +1040,6 @@
         "@solidjs/web": "^2.0.6",
         "@xterm/addon-clipboard": "^0.2.0",
         "@xterm/addon-search": "^0.16.0",
-        "@xterm/addon-serialize": "^0.14.0",
         "@xterm/xterm": "^6.0.0",
         "effect": "catalog:",
         "fix-webm-duration": "^1.0.6",

@@ -83,21 +83,28 @@ let
     "@corvu-next/focus-trap" = "corvu-next";
     "@corvu-next/prevent-scroll" = "corvu-next";
     "@corvu-next/transition-size" = "corvu-next";
+    # xterm.js's screen-saving addon, patched to write OSC 8 hyperlinks — the
+    # serializer kaval's mirror and the client's redraws run through. GRAFTED
+    # from the pin's BUILD as well (`builtPins` below).
+    "@xterm/addon-serialize" = "xterm-addon-serialize";
   };
   pinnedNames = builtins.attrNames pinnedPins;
 
   # The pins whose members' BYTES are grafted from a BUILD of the pin rather
   # than from its source tree: pin name → the derivation whose output holds
-  # them, laid out like the source (`$out/packages/<dir>`), so a member's
-  # `subdir` names the same place in both.
+  # them, laid out like the source (`$out/packages/<dir>`,
+  # `$out/addons/<dir>`), so a member's `subdir` names the same place in both.
   #
   # corvu-next's packages are consumed through `dist/`: they point their
   # `exports` there and import through a per-package `@src/*` alias nothing
-  # outside the package can resolve. See nix/packages/corvu-next.nix. Exported,
-  # so `just install` grafts the SAME build this file does rather than a second
-  # one of its own.
+  # outside the package can resolve. See nix/packages/corvu-next.nix. The
+  # xterm.js addon is consumed through its bundles in `lib/`, for the same
+  # reason: its source imports xterm.js's own internals through path aliases.
+  # See nix/packages/xterm-addon-serialize.nix. Exported, so `just install`
+  # grafts the SAME build this file does rather than a second one of its own.
   builtPins = {
     corvu-next = pkgs.corvu-next;
+    xterm-addon-serialize = pkgs.xterm-addon-serialize;
   };
 
   # A MEMBER'S DIRECTORY IS READ AT EVAL TIME, SO IT IS ALWAYS THE PIN'S
@@ -120,7 +127,8 @@ let
   #
   # The source answers both eval-time questions exactly as the build would:
   # the built manifest IS the source manifest minus `devDependencies` and
-  # `scripts` (nix/packages/corvu-next.nix), and the walk reads `name` and
+  # `scripts` (nix/packages/corvu-next.nix and
+  # nix/packages/xterm-addon-serialize.nix), and the walk reads `name` and
   # `dependencies`. The build is still what the GRAFT copies — `graftRoot`
   # below — so what pnpm installs and what kolu compiles are unchanged.
   pinSource = pin: "${sources.${pin}}";
@@ -244,6 +252,9 @@ let
     "@corvu-next/focus-trap" = pinSource "corvu-next" + "/packages/solid-focus-trap";
     "@corvu-next/prevent-scroll" = pinSource "corvu-next" + "/packages/solid-prevent-scroll";
     "@corvu-next/transition-size" = pinSource "corvu-next" + "/packages/solid-transition-size";
+    # And from the `xterm-addon-serialize` pin: the addon's directory in the
+    # fork's SOURCE; the graft swaps in the build, as for corvu-next.
+    "@xterm/addon-serialize" = pinSource "xterm-addon-serialize" + "/addons/addon-serialize";
     "kolu-server" = ../packages/server;
     "kolu-client" = ../packages/client;
     "kolu-transcript-core" = ../packages/transcript-core;
@@ -323,7 +334,7 @@ let
   # The PIN-GRAFTED members, materialized from their npins pins — NEVER
   # committed.
   #
-  # THREE FAMILIES, one mechanism. `osfacts-client` is the standing case: the tool
+  # SEVERAL FAMILIES, one mechanism. `osfacts-client` is the standing case: the tool
   # left the tree at OSF5 (juspay/osfacts) and its TypeScript client went with
   # it, but five kolu packages import it by name and a pnpm workspace member
   # must be a path inside the repo. The `@odu/*` trio is the same fact one
@@ -333,6 +344,9 @@ let
   # is a third-party library whose Solid 2.0.x support lives in a commit no
   # registry release carries; it is grafted from a BUILD of that commit
   # (`builtPins`), because its packages are consumed through `dist/`.
+  # `@xterm/addon-serialize` is the same case again: xterm.js's screen-saving
+  # addon with an OSC 8 hyperlink patch no release carries, built from a pinned
+  # commit of a fork of xterm.js and consumed through its bundles in `lib/`.
   #
   # The two ways to close that without a second copy of the source both failed
   # on their own terms: a registry/tarball dependency needs a publish step
@@ -427,7 +441,7 @@ let
     pnpm = pkgs.pnpm-build;
     # Platform-independent. `just ci::pnpm-hash-fresh` forces this fetcher to
     # re-execute so a changed lockfile cannot ride a stale binary-cache result.
-    hash = "sha256-z/T43A8wlJKwtMPyZyZAwHR2vdU9CGbMiKvt/Yze+ho=";
+    hash = "sha256-r4GdqiHz8dGSEkHN/6rkCAc7uGnA7ek+FYA+21uiOlQ=";
     fetcherVersion = 3;
   };
 in

@@ -78,6 +78,56 @@ Feature: Printed URL joins the scanner (PRT4)
     And no browser dialog should have appeared
     And there should be no page errors
 
+  Scenario: A hyperlink in a split tab is still a link after switching tabs
+    # Selecting another tab of a split panel hides this one at once; selecting
+    # it again repaints the pane from the daemon's copy of its screen. The link
+    # must come back as a link: the same cells, label and one-click open.
+    When I create a sub-terminal via command palette
+    And I print a hyperlink to "http://osc8.kolu-e2e.test/split" reading "the docs" in the sub-terminal
+    And I note the cells of the hyperlink text "the docs"
+    And I create another sub-terminal via command palette
+    Then the sub-panel tab bar should have 2 tabs
+    When I click sub-panel tab 1
+    Then the cells of the hyperlink text "the docs" should read as noted
+    When I hover the hyperlink text "the docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/split"
+    When I click the hyperlink text "the docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/split"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
+  Scenario: A hyperlink is still a link after the page reloads
+    # A reload paints every pane from the daemon's copy of its screen.
+    When I print a hyperlink to "http://osc8.kolu-e2e.test/reload" reading "the docs"
+    And I note the cells of the hyperlink text "the docs"
+    And I reload the page and wait for ready
+    Then the cells of the hyperlink text "the docs" should read as noted
+    When I hover the hyperlink text "the docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/reload"
+    When I click the hyperlink text "the docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/reload"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
+  Scenario: A hyperlink in scrolled-back lines opens its own address after a reload
+    # A reload paints only the recent screenful (1,000 lines); older lines come
+    # back from the daemon as you scroll up, are parsed in a scratch terminal
+    # and moved into the page's. The second link takes the reloaded page's
+    # first link number, the number the scratch gives the older link too: the
+    # older link must still open its own address. It also fails if either
+    # server hop drops the page's request for links in history.
+    When I print a hyperlink to "http://osc8.kolu-e2e.test/older" reading "older docs"
+    And I run "seq 1 1500"
+    And I print a hyperlink to "http://osc8.kolu-e2e.test/newer" reading "newer docs"
+    And I reload the page and wait for ready
+    And I scroll the terminal back until the hyperlink text "older docs" is on screen
+    And I hover the hyperlink text "older docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/older"
+    When I click the hyperlink text "older docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/older"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
   Scenario: A hyperlink to a loopback address raises the join card
     When I print a hyperlink to "http://localhost:8134/app" reading "open the app"
     And I click the hyperlink text "open the app"

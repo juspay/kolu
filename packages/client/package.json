@@ -59,7 +59,7 @@
     "@solidjs/web": "^2.0.6",
     "@xterm/addon-clipboard": "^0.2.0",
     "@xterm/addon-search": "^0.16.0",
-    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/addon-serialize": "workspace:*",
     "@xterm/xterm": "^6.0.0",
     "effect": "catalog:",
     "fix-webm-duration": "^1.0.6",

@@ -17,6 +17,7 @@ import {
   type PtyHost,
 } from "./ptyHost.ts";
 import { silentLogger as silentLog } from "@kolu/log/loggerStubs.testutil";
+import { linksOfText, painted } from "./linkCells.testutil.ts";
 import { runScopedSync } from "./streamFrame.testlib.ts";
 
 /** Narrow a `getHistory` reply to its `chunk` arm, or fail — the common shape
@@ -381,6 +382,95 @@ describeDaemon(
       while (snapped > 0 && mirror.buffer.normal.getLine(snapped)?.isWrapped)
         snapped--;
       expect(await topOf(snapped)).toMatch(/^L\d{2}/);
+    });
+  },
+);
+
+describeDaemon(
+  "history chunks carry hyperlinks only when the reader asks",
+  () => {
+    // A chunk is parsed in the reader's scratch terminal and its rows are moved
+    // into the live buffer; only a reader that translates link numbers may ask
+    // for links. Every other reader — an older page, the TUI, a CLI pager — sends
+    // no key and must get no links.
+    const COLS = 100;
+    const ROWS = 24;
+    const URI = "https://example.com";
+    const TEXT = "the docs";
+    let host: PtyHost | undefined;
+    afterEach(() => {
+      host?.dispose();
+      host = undefined;
+    });
+
+    /** The report's link on the mirror's first row, then enough lines that the
+     *  row is history. */
+    async function linkInHistory(): Promise<{ host: PtyHost; id: string }> {
+      const live = createPtyHost({ log: silentLog });
+      host = live;
+      const { id } = live.spawn({
+        shell: "/bin/sh",
+        args: [
+          "-c",
+          `printf '\\033]8;;${URI}\\033\\\\${TEXT}\\033]8;;\\033\\\\\\n'; i=0; while [ $i -lt 60 ]; do echo line$i; i=$((i+1)); done; sleep 30`,
+        ],
+        env: { PATH: process.env.PATH ?? "" },
+        cwd: process.cwd(),
+        cols: COLS,
+        rows: ROWS,
+      });
+      await waitFor(() => live.getScreenText(id).includes("line59"));
+      return { host: live, id };
+    }
+
+    it("without the key: no link sequence and no borrowed underline on the words", async () => {
+      const { host, id } = await linkInHistory();
+      const chunk = asChunk(host.getHistory(id, 3, 10));
+      expect(chunk.topLine).toBe(0);
+      expect(chunk.chunk).toContain(TEXT);
+      expect(chunk.chunk).not.toContain("\x1b]8;");
+      // A linked cell answers `isUnderline()` for its link alone; written as SGR
+      // that would come back as an underline of its own.
+      expect(chunk.chunk).not.toMatch(/\x1b\[[0-9;:]*m/);
+      const term = await painted(chunk.chunk, { cols: COLS, rows: ROWS });
+      expect(linksOfText(term, TEXT)).toEqual(
+        Array.from(TEXT, () => undefined),
+      );
+      const cell = term.buffer.active.getLine(0)?.getCell(0);
+      expect(cell?.isUnderline()).toBe(0);
+    });
+
+    it("with the key: the report's link", async () => {
+      const { host, id } = await linkInHistory();
+      const chunk = asChunk(host.getHistory(id, 3, 10, undefined, true));
+      const term = await painted(chunk.chunk, { cols: COLS, rows: ROWS });
+      expect(linksOfText(term, TEXT)).toEqual(Array.from(TEXT, () => URI));
+    });
+
+    it("a checkerboard of links, without the key, writes no link at all", async () => {
+      const live = createPtyHost({ log: silentLog });
+      host = live;
+      // Every other cell of 20 rows is a link, then enough lines to make them
+      // history.
+      const cell = `\\033]8;;${URI}/cell\\033\\\\L\\033]8;;\\033\\\\u`;
+      const { id } = live.spawn({
+        shell: "/bin/sh",
+        args: [
+          "-c",
+          `r=0; while [ $r -lt 20 ]; do c=0; while [ $c -lt 10 ]; do printf '${cell}'; c=$((c+1)); done; printf '\\n'; r=$((r+1)); done; i=0; while [ $i -lt 40 ]; do echo line$i; i=$((i+1)); done; sleep 30`,
+        ],
+        env: { PATH: process.env.PATH ?? "" },
+        cwd: process.cwd(),
+        cols: COLS,
+        rows: ROWS,
+      });
+      await waitFor(() => live.getScreenText(id).includes("line39"));
+      const chunk = asChunk(live.getHistory(id, 20, 20));
+      expect(chunk.chunk).toContain("Lu".repeat(10));
+      expect(chunk.chunk).not.toContain("\x1b]8;");
+      // The same rows, asked for, do carry them — the board is really linked.
+      const asked = asChunk(live.getHistory(id, 20, 20, undefined, true));
+      expect(asked.chunk).toContain("\x1b]8;");
     });
   },
 );
