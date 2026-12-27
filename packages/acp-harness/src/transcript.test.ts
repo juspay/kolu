@@ -514,6 +514,39 @@ describe("a call that outlives its turn", () => {
     expect(notices(transcript)).toEqual([]);
   });
 
+  it("leaves a task still out and a nested card inside it to their own word when it ends", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    transcript.tool("task-inside", {
+      title: "Monitor",
+      status: "in_progress",
+      parent: toolKey(CARD),
+      armed: {
+        task: "t1",
+        description: "watch the build",
+        ended: null,
+        report: null,
+      },
+    });
+    transcript.tool("acp-agent:grandchild", {
+      title: "Explorer",
+      status: "in_progress",
+      parent: toolKey(CARD),
+      spawned: { kind: "Explorer", said: "look deeper" },
+      outlivesTurn: true,
+    });
+    transcript.tool(CARD, { status: "completed" });
+
+    expect(strandedOf(tool(transcript, "task-inside"))).toBeUndefined();
+    expect(
+      strandedOf(tool(transcript, "acp-agent:grandchild")),
+    ).toBeUndefined();
+    expect(transcript.watching().map((one) => one.kind)).toEqual([
+      "task",
+      "agent",
+    ]);
+  });
+
   it("is left behind like everything else when the agent dies", () => {
     const transcript = conversation();
     sendOut(transcript);
@@ -585,6 +618,28 @@ describe("a paragraph the agent says outside a turn", () => {
     transcript.tool("c1", { title: "Bash", status: "completed" });
     transcript.say("after the call", { loose: true });
     expect(said(transcript)).toEqual(["a late report", "after the call"]);
+  });
+
+  it("is not cut by our own turn settling: the same message goes on in the same row, and a tool frame still ends it", () => {
+    // A late chunk can be read before our own turn's answer is handled; the
+    // turn's end is not this paragraph's to end.
+    const transcript = conversation();
+    transcript.say("a late ", { loose: true, message: "m1" });
+    transcript.settle();
+    transcript.say("report", { loose: true, message: "m1" });
+    expect(said(transcript)).toEqual(["a late report"]);
+
+    transcript.tool("c1", { title: "Bash", status: "completed" });
+    transcript.say("more", { loose: true, message: "m1" });
+    expect(said(transcript)).toEqual(["a late report", "more"]);
+  });
+
+  it("takes the first message id a chunk gives an unnamed paragraph, and splits at the next", () => {
+    const transcript = conversation();
+    transcript.say("unnamed ");
+    transcript.say("then named", { message: "m1" });
+    transcript.say("another", { message: "m2" });
+    expect(said(transcript)).toEqual(["unnamed then named", "another"]);
   });
 
   it("splits where the agent's message id changes, and only there", () => {
