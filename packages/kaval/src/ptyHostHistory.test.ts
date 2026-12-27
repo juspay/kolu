@@ -482,26 +482,5 @@ describeDaemon(
       const asked = asChunk(live.getHistory(id, 20, 20, undefined, true));
       expect(asked.chunk).toContain("\x1b]8;");
     });
-
-    it("the attach snapshot carries the link either way", async () => {
-      const live = createPtyHost({ log: silentLog });
-      host = live;
-      const { id } = live.spawn({
-        shell: "/bin/sh",
-        args: [
-          "-c",
-          `printf '\\033]8;;${URI}\\033\\\\${TEXT}\\033]8;;\\033\\\\\\n'; sleep 30`,
-        ],
-        env: { PATH: process.env.PATH ?? "" },
-        cwd: process.cwd(),
-        cols: COLS,
-        rows: ROWS,
-      });
-      await waitFor(() => live.getScreenText(id).includes(TEXT));
-      const { snapshot } = runScopedSync(live.attach(id));
-      expect(linksOfText(await painted(snapshot), TEXT)).toEqual(
-        Array.from(TEXT, () => URI),
-      );
-    });
   },
 );

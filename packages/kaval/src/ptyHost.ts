@@ -111,7 +111,7 @@ export const SNAPSHOT_SCROLLBACK = 1_000;
  *  run of its cells, so a program printing many long links could otherwise grow
  *  a snapshot far past its text; past this, the rest of that row is written as
  *  plain text. The attach snapshot and the full state always use it; a history
- *  chunk only when its reader asks for links (see {@link serializeMirror}). */
+ *  chunk only when its reader asks for links (see {@link MirrorSerializer}). */
 export const SNAPSHOT_HYPERLINK_LIMIT = 4_096;
 /** How many exited-PTY exit codes to retain after teardown, so a late
  *  `exit(id)` succeeds with the real code rather than a fabricated
@@ -752,11 +752,20 @@ interface ResizeWindow {
   waiters: Set<() => void>;
 }
 
+/** The mirror's serializer, as kaval may call it: every serialize states its
+ *  hyperlink limit, so a call that forgets to choose is a type error. The
+ *  attach snapshot and the full state pass {@link SNAPSHOT_HYPERLINK_LIMIT},
+ *  because the terminal that shows them parses them in place; a history chunk
+ *  passes it only when its reader asked for links, and 0 otherwise. */
+interface MirrorSerializer {
+  serialize(options: ISerializeOptions & { hyperlinkLimit: number }): string;
+}
+
 interface Entry {
   id: PtyId;
   proc: pty.IPty;
   headless: InstanceType<typeof Terminal>;
-  serialize: InstanceType<typeof SerializeAddon>;
+  serialize: MirrorSerializer;
   /** Memoized attach snapshot for the current publish-epoch — so a burst of
    *  attaches to one PTY between two mirror mutations (a reconnect storm against
    *  an idle terminal) shares a single serialize instead of one per attach.
@@ -1613,24 +1622,14 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     return { id, pid: proc.pid };
   }
 
-  /** Every serialize of the mirror goes through here, and each call site states
-   *  its hyperlink limit — {@link SNAPSHOT_HYPERLINK_LIMIT} for a snapshot the
-   *  reader's own terminal parses, 0 (no links) for a history chunk whose reader
-   *  did not ask for them — so no call can forget to choose. */
-  function serializeMirror(
-    entry: Entry,
-    options: ISerializeOptions & { hyperlinkLimit: number },
-  ): string {
-    return entry.serialize.serialize(options);
-  }
   // The serialized mirror snapshot for the current publish-epoch is a single
   // domain concept with one production site and one invalidation seam, so its
   // memo can't desync across the consumers that read it or the mutators that
-  // dirty it. `snapshotOf` is the only place the full snapshot is produced;
+  // dirty it. `snapshotOf` is the only place the mirror is serialized;
   // `invalidateSnapshot` is the only place the memo is dropped, called from
   // EVERY mutator of the serialized state (the data-publish path and resize()).
   function snapshotOf(entry: Entry): string {
-    entry.snapshotCache ??= serializeMirror(entry, {
+    entry.snapshotCache ??= entry.serialize.serialize({
       hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
     });
     return entry.snapshotCache;
@@ -1671,7 +1670,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         0,
         normal.length - entry.headless.rows - start,
       );
-      const snapshot = serializeMirror(entry, {
+      const snapshot = entry.serialize.serialize({
         scrollback,
         hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
       });
@@ -2127,7 +2126,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     // client replays through a scratch terminal, not a screen restore. Links
     // only when the reader asked: one that does not translate link numbers
     // would hand the scratch's numbers to its live terminal.
-    const chunk = serializeMirror(entry, {
+    const chunk = entry.serialize.serialize({
       range: { start, end: localEnd },
       excludeModes: true,
       excludeAltBuffer: true,
