@@ -18,6 +18,7 @@ import {
   defaultScratch,
   HISTORY_CHUNK_ROWS,
   type HistoryChunk,
+  type HistoryRequest,
   isAltBufferActive,
   type PrependResult,
   prependScrollback,
@@ -26,6 +27,17 @@ import {
 } from "./scrollbackBackfill";
 import { pinLinkInternals } from "./linkInternals.testutil";
 
+/** The request the controller hands its `fetch` for the page above `before`:
+ *  always asking for the chunk's hyperlinks, and with no `epoch` key when the
+ *  snapshot carried none. */
+function requested(before: number, epoch?: number): HistoryRequest {
+  return {
+    before,
+    max: HISTORY_CHUNK_ROWS,
+    ...(epoch !== undefined && { epoch }),
+    hyperlinks: true,
+  };
+}
 /** The prepend seam the controller tests inject: a fixed `inserted` result. */
 const inserted = (rows: number): PrependResult => ({ kind: "inserted", rows });
 
@@ -660,7 +672,13 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     seedController(f, c, 100);
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenCalledWith(100, expect.any(Number), undefined);
+    // The request asks for the chunk's hyperlinks — this kit translates their
+    // link numbers — and carries no `epoch` key when the snapshot had none.
+    expect(fetch).toHaveBeenCalledWith({
+      before: 100,
+      max: HISTORY_CHUNK_ROWS,
+      hyperlinks: true,
+    });
     expect(prepend).toHaveBeenCalledTimes(1);
     // The prepend's shouldCommit guard was valid at splice time.
     const shouldCommit = prepend.mock.calls[0]?.[2];
@@ -766,7 +784,12 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
     // The stamped epoch rode the fetch...
-    expect(fetch).toHaveBeenCalledWith(100, expect.any(Number), 7);
+    expect(fetch).toHaveBeenCalledWith({
+      before: 100,
+      max: HISTORY_CHUNK_ROWS,
+      epoch: 7,
+      hyperlinks: true,
+    });
     // ...and a stale reply never splices.
     expect(prepend).not.toHaveBeenCalled();
     // Backfill is now PAUSED: a re-scroll fires no further fetch until re-seed.
@@ -779,7 +802,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
   it("swallows a gone-terminal declared rejection (no toast), retryable after", async () => {
     const f = fakeTerm();
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockRejectedValueOnce(new TerminalNotFound({ id: "t-1" }))
       .mockResolvedValueOnce(chunk);
     const prepend = vi.fn(async () => inserted(1));
@@ -810,7 +833,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     const f = fakeTerm();
     const boom = new Error("connection reset");
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockRejectedValueOnce(boom)
       .mockResolvedValueOnce(chunk);
     const prepend = vi.fn(async () => inserted(1));
@@ -844,7 +867,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     const f = fakeTerm();
     const other = new PreviewTooLarge({ bytes: 1_000_000 });
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockRejectedValueOnce(other);
     const onError = vi.fn();
     const c = createBackfillController(f.term, {
@@ -887,7 +910,11 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     seedController(f, c, 100);
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenCalledWith(100, expect.any(Number), undefined);
+    expect(fetch).toHaveBeenCalledWith({
+      before: 100,
+      max: HISTORY_CHUNK_ROWS,
+      hyperlinks: true,
+    });
     // A full-screen TUI (vim/less) enters the alt buffer WHILE the fetch is in
     // flight — the loop-top alt guard already passed, so this lands mid-await.
     f.setAltActive(true);
@@ -899,7 +926,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.setAltActive(false);
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(100, expect.any(Number), undefined);
+    expect(fetch).toHaveBeenLastCalledWith(requested(100));
     c.dispose();
   });
 
@@ -947,7 +974,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     commit();
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
     c.dispose();
   });
 
@@ -1074,7 +1101,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     commit();
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
 
     // A subsequent FOREIGN live-delta RIS (no seam ahead of it) still invalidates,
     // so F1 remains intact after the re-attach.
@@ -1117,7 +1144,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
     // Seeded from the snapshot despite the earlier foreign RIS — not left halted.
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
     c.dispose();
   });
 
@@ -1160,7 +1187,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     commit2(); // the newest valid snapshot — seeds
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(20, expect.any(Number), 3);
+    expect(fetch).toHaveBeenLastCalledWith(requested(20, 3));
     c.dispose();
   });
 
@@ -1190,7 +1217,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
     // The pending seed was not stolen — the snapshot seeded normally.
-    expect(fetch).toHaveBeenLastCalledWith(30, expect.any(Number), 2);
+    expect(fetch).toHaveBeenLastCalledWith(requested(30, 2));
     c.dispose();
   });
 
@@ -1260,7 +1287,12 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
       second.commit();
       f.fireScroll();
       await new Promise((r) => setTimeout(r, 0));
-      expect(fetch).toHaveBeenCalledWith(40, expect.any(Number), 2);
+      expect(fetch).toHaveBeenCalledWith({
+        before: 40,
+        max: HISTORY_CHUNK_ROWS,
+        epoch: 2,
+        hyperlinks: true,
+      });
       c.dispose();
     } finally {
       // Restore the exact original shape: if `randomUUID` was an own property,
@@ -1283,7 +1315,7 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     // still a CONSUMED page, distinct from a `skipped` one, which would NOT
     // advance the cursor.)
     const fetch = vi
-      .fn<(before: number, max: number) => Promise<HistoryChunk>>()
+      .fn<(request: HistoryRequest) => Promise<HistoryChunk>>()
       .mockResolvedValueOnce({
         kind: "chunk",
         chunk: "",
@@ -1312,13 +1344,8 @@ describe("createBackfillController — near-top trigger + lifecycle races", () =
     await new Promise((r) => setTimeout(r, 0));
     // One scroll paged THROUGH the blank chunk to the content chunk.
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      100,
-      HISTORY_CHUNK_ROWS,
-      undefined,
-    );
-    expect(fetch).toHaveBeenNthCalledWith(2, 50, HISTORY_CHUNK_ROWS, undefined);
+    expect(fetch).toHaveBeenNthCalledWith(1, requested(100));
+    expect(fetch).toHaveBeenNthCalledWith(2, requested(50));
     c.dispose();
   });
 });
@@ -1480,7 +1507,7 @@ describe("backfill reset vs pending-seed FIFO", () => {
     commit();
     f.fireScroll();
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetch).toHaveBeenLastCalledWith(40, expect.any(Number), 3);
+    expect(fetch).toHaveBeenLastCalledWith(requested(40, 3));
     c.dispose();
   });
 });

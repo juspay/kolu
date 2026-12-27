@@ -1,8 +1,10 @@
-/** Hyperlinks (OSC 8) survive every way kaval hands a terminal's screen to a
- *  client: the bounded attach snapshot, the full state and a history chunk.
+/** Hyperlinks (OSC 8) survive the two ways kaval hands a terminal's screen to
+ *  the terminal that shows it: the bounded attach snapshot and the full state.
  *  Each is painted into a fresh terminal, the way a pane paints it, and the
  *  painted cells must carry the link the program printed. And a program that
  *  prints a wall of long links cannot grow a snapshot past the per-row cap.
+ *  (A history chunk carries links only when its reader asks: see
+ *  `ptyHostHistory.test.ts`.)
  *
  *  Real PTYs inside this process, so the daemon gate. */
 
@@ -17,7 +19,6 @@ import { afterEach, expect, it } from "vitest";
 import { linksOfText } from "./linkCells.testutil.ts";
 import {
   createPtyHost,
-  type PtyHistoryChunk,
   type PtyHost,
   type PtyId,
   SNAPSHOT_HYPERLINK_LIMIT,
@@ -66,14 +67,6 @@ async function painted(data: string): Promise<HeadlessTerminal> {
   return term;
 }
 
-function asChunk(
-  r: PtyHistoryChunk,
-): Extract<PtyHistoryChunk, { kind: "chunk" }> {
-  if (r.kind !== "chunk")
-    throw new Error(`expected a chunk reply, got ${r.kind}`);
-  return r;
-}
-
 describeDaemon("hyperlinks survive kaval's snapshots", () => {
   let host: PtyHost | undefined;
   let scriptDir: string | undefined;
@@ -115,18 +108,6 @@ describeDaemon("hyperlinks survive kaval's snapshots", () => {
     const { host, id } = await reportLinePrinted();
     const state = host.getScreenState(id);
     expect(linksOfText(await painted(state), TEXT)).toEqual(linked);
-  });
-
-  it("a history chunk carries the report's link", async () => {
-    // The link on the first row, then enough lines that a pager reads it as
-    // history rather than screen.
-    const { host, id } = spawnShell(
-      `printf '${REPORT_LINE}'; i=0; while [ $i -lt 100 ]; do echo line$i; i=$((i+1)); done`,
-    );
-    await waitFor(() => host.getScreenText(id).includes("line99"));
-    const chunk = asChunk(host.getHistory(id, 3, 10));
-    expect(chunk.topLine).toBe(0);
-    expect(linksOfText(await painted(chunk.chunk), TEXT)).toEqual(linked);
   });
 
   it("a wall of long links cannot push a snapshot past the per-row cap", async () => {

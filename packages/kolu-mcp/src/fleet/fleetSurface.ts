@@ -336,9 +336,14 @@ export type FleetWorksView = typeof FleetWorksSchema.Type;
  *  the live record. */
 export const EMPTY_FLEET_WORKS: FleetWorksView = { works: [], finished: [] };
 
-/** `screen.history` over the fleet: padi's own input, addressed by reference. */
+/** `screen.history` over the fleet: padi's own input, addressed by reference —
+ *  less `hyperlinks`. That key is for a reader that translates link numbers as
+ *  it splices a chunk into a live terminal; an MCP caller reads the bytes, and
+ *  gets a chunk with no links. */
+const { hyperlinks: _splicingReadersOnly, ...historyFields } =
+  PadiScreenHistoryInputSchema.fields;
 export const FleetScreenHistoryInputSchema = Schema.Struct({
-  ...PadiScreenHistoryInputSchema.fields,
+  ...historyFields,
   id: FleetTerminalRefSchema,
 });
 

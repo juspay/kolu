@@ -1223,6 +1223,7 @@ export function buildPadiSurfaceDeps(deps: {
               input.before,
               input.max,
               input.epoch,
+              input.hyperlinks,
             ),
           ),
         image: ({ input }) =>

@@ -108,6 +108,7 @@ import {
   REATTACH_BACKOFF_MS,
 } from "./reattachingStream";
 import ScrollToBottom from "./ScrollToBottom";
+import { screenHistoryInput } from "./screenHistoryInput";
 import SearchBar from "./SearchBar";
 import { createShownPane, type ShownPaneFacts } from "./shownPane";
 import { applyStickyModifiers } from "./stickyModifiers";
@@ -543,21 +544,9 @@ const Terminal: Component<{
       // is deliberately outside Effect), so this is a run edge — through the
       // package's one named bridge, which rejects with the SQUASHED failure so
       // the `_tag` narrowing in `isTerminalGone` below stays honest.
-      fetch: (before, max, epoch) =>
+      fetch: (request) =>
         runActionPromise(
-          activePadiRpc.screen.history({
-            id: terminalId,
-            before,
-            max,
-            // SPREAD, never `epoch` outright (#17): the field is
-            // `Schema.optionalKey` on the wire, so an ABSENT key is accepted and
-            // a present-but-`undefined` one is REJECTED — where zod's
-            // `.optional()` took either. A snapshot that carried no
-            // `reflowEpoch` seeds this `undefined`, which is the ordinary
-            // first-attach case, so spelling it out would throw at the first
-            // backfill fetch.
-            ...(epoch !== undefined && { epoch }),
-          }),
+          activePadiRpc.screen.history(screenHistoryInput(terminalId, request)),
         ),
       // The killed-terminal teardown, recognised HERE because the error class is
       // kolu's, not the kit's: padi declares `TerminalNotFound` on

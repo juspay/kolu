@@ -561,7 +561,13 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
         },
         getHistory: ({ input }) =>
           Effect.map(requirePtyEffect(input.id as PtyId), () =>
-            host.getHistory(input.id, input.before, input.max, input.epoch),
+            host.getHistory(
+              input.id,
+              input.before,
+              input.max,
+              input.epoch,
+              input.hyperlinks,
+            ),
           ),
       },
       system: {

@@ -467,6 +467,20 @@ function mintSeedToken(): string {
   return hex;
 }
 
+/** One older-history request, as the controller hands it to its `fetch` —
+ *  spread into the host's history input as it is. `epoch` is absent when the
+ *  snapshot carried none (never a present `undefined`: the wire's optional keys
+ *  reject one). `hyperlinks` asks for the chunk's links: the host writes them
+ *  only when asked, because a reader that splices a chunk without translating
+ *  its link numbers would hand the scratch terminal's numbers to the live one.
+ *  This kit translates them (`prependScrollback`), so it always asks. */
+export interface HistoryRequest {
+  readonly before: number;
+  readonly max: number;
+  readonly epoch?: number;
+  readonly hyperlinks: true;
+}
+
 /** One older-history reply from the server, as the controller consumes it — a
  *  discriminated union mirroring the wire's `chunk | stale` shape, so a served
  *  chunk and a stale-reflow halt can't be conflated. */
@@ -593,14 +607,13 @@ export function createBackfillController(
   term: XTerm,
   opts: {
     /** Fetch the chunk of up to `max` rows above absolute line `before`,
-     *  stamping the reflow generation the cursor was seeded under (`epoch`) so
-     *  the host can return an empty `stale` reply after a reflow (F3). `epoch` is
-     *  undefined when the snapshot carried none (older host — fail-open). */
-    fetch: (
-      before: number,
-      max: number,
-      epoch: number | undefined,
-    ) => Promise<HistoryChunk>;
+     *  stamping the reflow generation the cursor was seeded under (`epoch`,
+     *  absent when the snapshot carried none — older host, fail-open) so the
+     *  host can return an empty `stale` reply after a reflow (F3). Hand the
+     *  request to the host as it is: it asks for the chunk's hyperlinks, which
+     *  only this kit may ask for, because it translates their link numbers as
+     *  it splices the chunk in. */
+    fetch: (request: HistoryRequest) => Promise<HistoryChunk>;
     /** Recognise the ONE fetch failure that is expected TEARDOWN rather than a
      *  fault: the terminal this backfill reads from is GONE (killed PTY, exited
      *  process), so the host rejects the history read with the tagged error its
@@ -765,7 +778,12 @@ export function createBackfillController(
         if (isAltBufferActive(term)) return;
         let res: HistoryChunk;
         try {
-          res = await opts.fetch(before, HISTORY_CHUNK_ROWS, seedEpoch);
+          res = await opts.fetch({
+            before,
+            max: HISTORY_CHUNK_ROWS,
+            ...(seedEpoch !== undefined && { epoch: seedEpoch }),
+            hyperlinks: true,
+          });
         } catch (err) {
           // A killed terminal / exited PTY makes the host reject this read with
           // the tagged error it declares on the history procedure — expected

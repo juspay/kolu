@@ -110,7 +110,8 @@ export const SNAPSHOT_SCROLLBACK = 1_000;
  *  into a snapshot or history chunk. A link's address rides along with every
  *  run of its cells, so a program printing many long links could otherwise grow
  *  a snapshot far past its text; past this, the rest of that row is written as
- *  plain text. Passed to every serialize by {@link serializeMirror}. */
+ *  plain text. The attach snapshot and the full state always use it; a history
+ *  chunk only when its reader asks for links (see {@link serializeMirror}). */
 export const SNAPSHOT_HYPERLINK_LIMIT = 4_096;
 /** How many exited-PTY exit codes to retain after teardown, so a late
  *  `exit(id)` succeeds with the real code rather than a fabricated
@@ -681,12 +682,18 @@ export interface PtyHost {
    *  it scrolls up. An omitted `before` starts from the top of the current screen
    *  region (the self-seeding entry point a plain pager uses). See
    *  {@link PtyHistoryChunk}. Returns an empty, exhausted chunk for a gone PTY or
-   *  when nothing older remains. */
+   *  when nothing older remains.
+   *
+   *  The chunk carries hyperlinks (OSC 8) only when `hyperlinks` is `true`: a
+   *  reader parses a chunk in a scratch terminal and moves its rows, which is
+   *  right for a link only if the reader translates link numbers. Absent, the
+   *  chunk is written with no links. */
   getHistory(
     id: PtyId,
     before: number | undefined,
     max: number,
     epoch?: number,
+    hyperlinks?: true,
   ): PtyHistoryChunk;
   /** A per-PTY {@link PtyHandle} facade. Throws if the PTY doesn't exist. */
   handle(id: PtyId): PtyHandle;
@@ -1606,16 +1613,15 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     return { id, pid: proc.pid };
   }
 
-  /** Every serialize of the mirror goes through here, so each carries the
-   *  hyperlink cap ({@link SNAPSHOT_HYPERLINK_LIMIT}). */
+  /** Every serialize of the mirror goes through here, and each call site states
+   *  its hyperlink limit — {@link SNAPSHOT_HYPERLINK_LIMIT} for a snapshot the
+   *  reader's own terminal parses, 0 (no links) for a history chunk whose reader
+   *  did not ask for them — so no call can forget to choose. */
   function serializeMirror(
     entry: Entry,
-    options: ISerializeOptions = {},
+    options: ISerializeOptions & { hyperlinkLimit: number },
   ): string {
-    return entry.serialize.serialize({
-      ...options,
-      hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
-    });
+    return entry.serialize.serialize(options);
   }
   // The serialized mirror snapshot for the current publish-epoch is a single
   // domain concept with one production site and one invalidation seam, so its
@@ -1624,7 +1630,9 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
   // `invalidateSnapshot` is the only place the memo is dropped, called from
   // EVERY mutator of the serialized state (the data-publish path and resize()).
   function snapshotOf(entry: Entry): string {
-    entry.snapshotCache ??= serializeMirror(entry);
+    entry.snapshotCache ??= serializeMirror(entry, {
+      hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
+    });
     return entry.snapshotCache;
   }
   /** Local (buffer-relative) row the bounded attach snapshot starts at: the
@@ -1663,7 +1671,10 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         0,
         normal.length - entry.headless.rows - start,
       );
-      const snapshot = serializeMirror(entry, { scrollback });
+      const snapshot = serializeMirror(entry, {
+        scrollback,
+        hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
+      });
       // The cost of a fresh snapshot, remembered — this is what the data
       // fan-out's byte budget is derived from (`dataBudgetChars`). Recorded
       // here because this is the one place a bounded snapshot is produced, so
@@ -2062,6 +2073,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     before: number | undefined,
     max: number,
     epoch?: number,
+    hyperlinks?: true,
   ): PtyHistoryChunk {
     // `max` is a positive row count — a non-positive request is a caller bug
     // (the wire schema rejects it too), so the primitive fails LOUD rather than
@@ -2112,11 +2124,14 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     const start = snapToWrapHead(buffer, Math.max(0, localEnd - max + 1));
     // Range serialize on the NORMAL buffer (its scrollback survives an alt-buffer
     // switch); no modes, no alt-buffer tail — this is raw older content the
-    // client replays through a scratch terminal, not a screen restore.
+    // client replays through a scratch terminal, not a screen restore. Links
+    // only when the reader asked: one that does not translate link numbers
+    // would hand the scratch's numbers to its live terminal.
     const chunk = serializeMirror(entry, {
       range: { start, end: localEnd },
       excludeModes: true,
       excludeAltBuffer: true,
+      hyperlinkLimit: hyperlinks ? SNAPSHOT_HYPERLINK_LIMIT : 0,
     });
     return {
       kind: "chunk",

@@ -226,6 +226,24 @@ describe("wire byte fixtures — inventory, list entry, getHistory, extent", () 
     expect(encodeJson(schema, { kind: "stale" })).toBe('{"kind":"stale"}');
   });
 
+  it("encodes the getHistory input, with and without the hyperlinks key", () => {
+    const schema = spec.procedures.terminal.getHistory.input;
+    // Absent is the only "no": a reader that does not translate link numbers
+    // sends no key, and these are the bytes a survivor daemon already reads.
+    expect(encodeJson(schema, { id: "t-1", before: 40, max: 100 })).toBe(
+      '{"id":"t-1","before":40,"max":100}',
+    );
+    expect(
+      encodeJson(schema, {
+        id: "t-1",
+        before: 40,
+        max: 100,
+        epoch: 2,
+        hyperlinks: true,
+      }),
+    ).toBe('{"id":"t-1","before":40,"max":100,"epoch":2,"hyperlinks":true}');
+  });
+
   it("encodes the getScreenText extent union, and omits it when absent", () => {
     const schema = spec.procedures.terminal.getScreenText.input;
     expect(encodeJson(schema, { id: "t-1" })).toBe('{"id":"t-1"}');

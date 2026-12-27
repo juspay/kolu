@@ -2395,6 +2395,16 @@ export const PadiScreenHistoryInputSchema = Schema.Struct({
   // HALTS backfill rather than splices a duplicated/skipped band (F3). Omitted
   // by an older client — fail-open.
   epoch: Schema.optionalKey(NonNegativeInt),
+  // `hyperlinks` (optional · deliberately un-versioned, the `resizeTo` class) —
+  // the reader asks for the chunk's hyperlinks (OSC 8), forwarded untouched to
+  // kaval's `getHistory`. A chunk is parsed in a scratch terminal and its rows
+  // are moved, so only a reader that translates link numbers as it splices may
+  // ask; absent, the chunk has no links. Absence is exactly the previous
+  // reading in both skew directions — an older padi strips the key and serves
+  // a chunk with no links, a newer padi serves an older client none — so no
+  // bump, which would drain padi for a graceful improvement. "No" has one
+  // spelling: absence.
+  hyperlinks: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /** What `screen.history` returns — mirrors kaval's `getHistory` output as a

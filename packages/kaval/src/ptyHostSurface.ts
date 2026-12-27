@@ -210,6 +210,19 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  terminal of a rolled-back install. The honest answer is the 3.3 reasoning
  *  again — an incompatible shape change RECYCLES the survivor (its session parks
  *  and restores) rather than serving frames the peer cannot read. */
+/*  OSC 8 hyperlinks in history (kolu#2448): `getHistory` input gains an
+ *  OPTIONAL `hyperlinks: true`, and it rides with NO bump — the `commandRooted`
+ *  call above. A chunk is parsed in the reader's scratch terminal and its rows
+ *  are moved into the live buffer, which is right for a link only in a reader
+ *  that translates link numbers, so links are served only to a caller that
+ *  asks. Its absence degrades to EXACTLY the pre-#2448 reading in both skew
+ *  directions: a survivor daemon strips the unknown key and its serializer
+ *  writes no links anyway, and a caller that never sends it (an older client,
+ *  the TUI, a CLI pager) gets a chunk with no links. A bump would recycle a
+ *  surviving kaval — killing its live PTYs — to buy links in scrolled-back
+ *  history, whose absence is the status quo. The attach snapshot and the full
+ *  state carry links unconditionally: the terminal that shows them parses them
+ *  in place, so no link number ever crosses a terminal. */
 /*  Bumped to 5.3 (MINOR): the host-global `activity` stream (meaningful-output
  *  edges). This is a NEW EMITTED STREAM MEMBER, not an optional field — a survivor
  *  5.2 daemon does not serve it at all, so a 5.3 consumer subscribing would hit a
@@ -1215,6 +1228,12 @@ export const ptyHostSurface = defineSurface({
           // HALTS rather than pages a renumbered cursor (F3). Omitted by an older
           // client / the self-seeding pager — fail-open (never sees `stale`).
           epoch: Schema.optionalKey(NonNegativeInt),
+          // `hyperlinks` (optional · no bump, see the note on the contract
+          // version) — the reader asks for the chunk's hyperlinks (OSC 8). Only
+          // a reader that translates link numbers as it splices a chunk in may
+          // ask; absent, the chunk is written with no links. "No" has one
+          // spelling: absence.
+          hyperlinks: Schema.optionalKey(Schema.Literal(true)),
         }),
         // A discriminated union, not a flat struct with a `stale` flag: the two
         // outcomes — a served chunk vs a stale-reflow halt — can't be conflated

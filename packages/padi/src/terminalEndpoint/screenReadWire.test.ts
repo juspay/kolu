@@ -104,6 +104,27 @@ describe("getHistory forwards absent cursors as ABSENT KEYS", () => {
       epoch: 7,
     });
   });
+
+  it("forwards the request for hyperlinks when sent, and no key when not", async () => {
+    const { proxy, calls } = readyProxy();
+
+    // The browser's backfill, which translates link numbers, asks for them.
+    await proxy.getHistory(40, 100, 7, true);
+    expect(calls.at(-1)?.payload).toEqual({
+      id: "t1",
+      before: 40,
+      max: 100,
+      epoch: 7,
+      hyperlinks: true,
+    });
+
+    // Every other reader sends none, and kaval must see none: a present
+    // `undefined` would be rejected at the face, and a present `false` is not a
+    // spelling the wire has.
+    await proxy.getHistory(40, 100, 7, undefined);
+    const payload = calls.at(-1)?.payload as Record<string, unknown>;
+    expect(Object.hasOwn(payload, "hyperlinks")).toBe(false);
+  });
 });
 
 describe("getScreenText forwards a HALF-open range as an absent bound", () => {

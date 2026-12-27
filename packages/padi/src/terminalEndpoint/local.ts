@@ -416,6 +416,7 @@ export class PtyHostTerminalProxy implements TerminalHandle {
     before: number | undefined,
     max: number,
     epoch?: number,
+    hyperlinks?: true,
   ): Promise<TerminalHistoryChunk> {
     await this.ready;
     return runEndpointEdge(
@@ -432,6 +433,8 @@ export class PtyHostTerminalProxy implements TerminalHandle {
         ...(before !== undefined && { before }),
         max,
         ...(epoch !== undefined && { epoch }),
+        // The same for the reader's request for links: absent stays absent.
+        ...(hyperlinks !== undefined && { hyperlinks }),
       }),
     );
   }
