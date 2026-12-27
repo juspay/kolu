@@ -1807,17 +1807,18 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 ? terminalMetaIn(update._meta)
                 : []
             ).map((item) => ({ ...item, id: terminalId(item.id) }));
+            // WHICH PANES A CALL SHOWS IS ITS CONTENT: present replaces, absent
+            // leaves what the call had. The `_meta` corners say what happened
+            // TO a terminal and only move its record — read as "this call
+            // shows it", the exit of a command whose output the content
+            // replaced put the pane back beside the text that replaced it, and
+            // the streamed half was drawn twice.
             const refs = launching
               ? []
               : update.content?.flatMap((item) =>
                   item.type === "terminal" ? [terminalId(item.terminalId)] : [],
                 );
-            const ids = [
-              ...new Set([
-                ...(refs ?? terminalTools.get(id) ?? []),
-                ...meta.map((item) => item.id),
-              ]),
-            ];
+            const ids = [...new Set(refs ?? terminalTools.get(id) ?? [])];
             terminalTools.set(id, ids);
             for (const item of meta) {
               if (item.kind === "begin") terminals.begin(item.id);
@@ -1825,7 +1826,10 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 terminals.append(item.id, item.data);
               else terminals.finish(item.id, item.code, item.signal);
             }
-            if (refs !== undefined || ids.length > 0)
+            if (
+              refs !== undefined ||
+              meta.some((item) => ids.includes(item.id))
+            )
               emit({
                 _tag: "toolTerminals",
                 id,

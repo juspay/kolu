@@ -43,6 +43,11 @@
  *   childOut     — a child agent sent out, in the same dialect, that makes a
  *                  call of its own and is still out when the turn ends
  *   childBack    — ... and the child's own word that it is done
+ *   partlyStreamed — a command whose output streamed only in part, completed
+ *                  with the WHOLE output as text content and the exit on the
+ *                  terminal corner
+ *   quietCommand — a command that streamed nothing, completed with its whole
+ *                  output and its exit on the terminal corners and no content
  *   lateReports  — the prompt answered, then three chunks with no turn and no
  *                  word of activity: two under one message id, one under
  *                  another
@@ -1391,6 +1396,60 @@ function turn(message: Message): void {
         terminal_output: { terminal_id: "term-1", data: "building…\n" },
       },
     });
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "partlyStreamed" || text === "quietCommand") {
+    // A COMMAND IN A TERMINAL, in the shape of an adapter that can only
+    // REPLACE what a call shows: announced with its pane, and completed
+    // either with the whole output as text (part of it streamed, so the pane
+    // must go) or with no content at all (the pane stays, and the whole
+    // output arrives on the terminal corner).
+    const partly = text === "partlyStreamed";
+    const call = partly ? "call-4" : "call-5";
+    const terminal = partly ? "term-2" : "term-3";
+    update(session, {
+      sessionUpdate: "tool_call",
+      toolCallId: call,
+      title: "run the tests",
+      status: "in_progress",
+      content: [{ type: "terminal", terminalId: terminal }],
+      _meta: { terminal_info: { terminal_id: terminal } },
+    });
+    if (partly) {
+      update(session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call,
+        _meta: {
+          terminal_output: { terminal_id: terminal, data: "first half\n" },
+        },
+      });
+      update(session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call,
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "first half\nsecond half\n" },
+          },
+        ],
+        _meta: { terminal_exit: { terminal_id: terminal, exit_code: 0 } },
+      });
+    } else {
+      update(session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call,
+        status: "completed",
+        _meta: {
+          terminal_output: {
+            terminal_id: terminal,
+            data: "first half\nsecond half\n",
+          },
+          terminal_exit: { terminal_id: terminal, exit_code: 0 },
+        },
+      });
+    }
     finish(message.id, "end_turn");
     return;
   }
