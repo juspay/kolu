@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { childEnvOf } from "@kolu/child";
+import type { Leg } from "@kolu/acp/engine";
 import {
   type Agent,
   adopt,
@@ -36,7 +37,7 @@ import {
   refusalData,
   saidOf,
 } from "./agent.ts";
-import { SAYS_NOTHING } from "./testlib/legs.ts";
+import { LISTS_CHILDREN, SAYS_NOTHING } from "./testlib/legs.ts";
 import type { AgentEvent, Stored } from "./events.ts";
 import type { Memory } from "./memory.ts";
 
@@ -90,6 +91,40 @@ describe("which conversation a boot opens in", () => {
   test("nothing at all, when the directory has no conversations", () => {
     // Which is the caller's cue to start a fresh one rather than to load.
     expect(adopt("a", [])).toBeUndefined();
+  });
+});
+
+describe("a conversation a helper agent was sent out in", () => {
+  test("is not an earlier chat: the list leaves it out and a boot adopts the conversation that sent it", async () => {
+    // THE HELPER'S CONVERSATION IS THE NEWEST, which is exactly why it would
+    // have been the one a boot came back to.
+    const entered = Promise.withResolvers<string>();
+    const agent = await Effect.runPromise(
+      make({
+        id: "stored-agent",
+        leg: LISTS_CHILDREN,
+        command: process.execPath,
+        args: [
+          join(import.meta.dirname, "fixtures/agent.ts"),
+          "--stored",
+          "--stored-child",
+        ],
+        cwd: process.cwd(),
+        tools: () => [],
+        memory: REMEMBERS_NOTHING,
+        onEvent: (event) => {
+          if (event._tag === "session") entered.resolve(event.id);
+        },
+      }),
+    );
+    try {
+      await Effect.runPromise(agent.boot);
+      expect(await entered.promise).toBe("stored-1");
+      const listed = await Effect.runPromise(agent.sessions);
+      expect(listed.map((one) => one.id)).toEqual(["stored-1"]);
+    } finally {
+      await Effect.runPromise(agent.stop);
+    }
   });
 });
 
@@ -454,6 +489,64 @@ describe("who gets a sign-in attempt", () => {
       ).toContain("already running");
       expect(spawned()).toBe(1);
     });
+  });
+
+  /** The by-hand sign-in line a leg's `terminalAuth` composes, read off the
+   *  handshake's advertisement — and what pressing it anyway answers. */
+  const byHandLine = async (
+    terminalAuth: NonNullable<Leg["terminalAuth"]>,
+  ): Promise<{ command: string | null; pressed: string }> => {
+    const cwd = mkdtempSync(join(tmpdir(), "olai-byhand-"));
+    const advertised =
+      Promise.withResolvers<Extract<AgentEvent, { _tag: "advertised" }>>();
+    const agent = await Effect.runPromise(
+      make({
+        id: "auth-agent",
+        leg: { ...SAYS_NOTHING, terminalAuth },
+        command: process.execPath,
+        args: [join(import.meta.dirname, "fixtures/auth-agent.ts")],
+        env: { EXAMPLE_WRAPPED_PROGRAM: "/opt/example/bin/wrapped" },
+        cwd,
+        tools: () => [],
+        memory: REMEMBERS_NOTHING,
+        onEvent: (event) => {
+          if (event._tag === "advertised") advertised.resolve(event);
+        },
+      }),
+    );
+    try {
+      await Effect.runPromise(agent.boot);
+      const { methods } = await advertised.promise;
+      const hand = methods.find((one) => one.id === "fake-login");
+      expect(hand?.runs).toBe("hand");
+      const pressed = await Effect.runPromise(
+        Effect.flip(agent.signIn("fake-login")),
+      );
+      return { command: hand?.command ?? null, pressed: pressed.why };
+    } finally {
+      await Effect.runPromise(agent.stop);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  };
+
+  test("a by-hand line names the program the leg says signs in, out of the adapter's own environment", async () => {
+    // An adapter that WRAPS an agent re-launches it to sign in, and typed by
+    // hand it finds that program on the person's PATH rather than the one this
+    // adapter was spawned with.
+    const { command, pressed } = await byHandLine({
+      byHand: ["--terminal-login"],
+      program: (env) => env.EXAMPLE_WRAPPED_PROGRAM ?? "",
+    });
+    expect(command).toBe("/opt/example/bin/wrapped --terminal-login");
+    expect(pressed).toContain("is run by hand");
+  });
+
+  test("... and with no program said, the line starts with the adapter, as it did", async () => {
+    const { command, pressed } = await byHandLine({
+      byHand: ["--terminal-login"],
+    });
+    expect(command).toBe(`${process.execPath} --terminal-login`);
+    expect(pressed).toContain("is run by hand");
   });
 
   test("a method that wrote no command line runs the agent binary with its own args", async () => {

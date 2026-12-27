@@ -135,6 +135,23 @@ export const NAMES_ON_FRAME: Leg = {
 export const QUEUES: Leg = { ...SAYS_NOTHING, queues: () => true };
 
 /**
+ * ...and ONE THAT KEEPS A HELPER'S CONVERSATION BESIDE THE ONE THAT SENT IT.
+ *
+ * Its listing marks such a conversation in the entry's own corner, naming the
+ * conversation that sent the helper out — the one fact a list of earlier chats
+ * needs to leave it out.
+ */
+export const LISTS_CHILDREN: Leg = {
+  ...SAYS_NOTHING,
+  listedIn: (meta) => {
+    const childOf = stringIn(meta, "childOf");
+    return childOf === null
+      ? null
+      : { messageCount: null, supersededBy: null, childOf };
+  },
+};
+
+/**
  * ...and ONE THAT RUNS ITS OWN CHILD SESSIONS.
  *
  * THE SHAPE AND NOTHING MORE: a dialect that claims nothing off the wire, for

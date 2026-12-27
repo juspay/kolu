@@ -261,6 +261,21 @@ Feature: The Conductor
     Then the conductor transcript should show a "generic" tool card
     And there should be no page errors
 
+  Scenario: A tool card's details hold what it was asked and what it answered
+    # THE TWO HALVES ARRIVE APART: the call's arguments ride its announcement
+    # and its answer a later frame that repeats none of them, which is how
+    # every adapter kolu reads sends them. The fold under the card holds both,
+    # what was asked first; one that kept only the newest frame showed the
+    # answer and lost what was asked.
+    When I create a terminal
+    And I enter conductor mode
+    And I send the conductor the prompt "list the files"
+    Then the conductor transcript should show a "generic" tool card
+    When I open that tool card's folded payload
+    Then that tool card's payload should hold "ls" and then "README.md"
+    And I capture the conductor's "chat" as "pr2515-call-details-both-halves"
+    And there should be no page errors
+
   Scenario: A minified 5 KB payload stays inside its card
     # THE SHAPE THAT BROKE THE LAYOUT: `ListMcpResourcesTool` answers with its
     # JSON as one minified line, and such a line holds no break opportunity at

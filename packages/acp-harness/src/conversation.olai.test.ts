@@ -539,6 +539,17 @@ describe("the conversations this engine has stored", () => {
     expect(running.harness.alive()).toBe(true);
   });
 
+  test("a kept replay's last words are history: what the agent says after it is a row of its own", async () => {
+    // The replay ends in the agent's prose, and nothing of a turn follows to
+    // end that paragraph — only the end of the replay itself can say it.
+    const running = await open({ args: ["--stored", "--says-on-setting"] });
+    await running.harness.loadSession("stored-1");
+    await running.harness.setOption("model", "sonnet");
+    expect(
+      running.rows().flatMap((row) => (row.kind === "agent" ? [row.text] : [])),
+    ).toEqual(["the answer you already have", "a word between turns"]);
+  });
+
   test("a load the agent refuses says so as the one refusal with another way out", async () => {
     const running = await open({ args: ["--stored"] });
     await expect(
@@ -605,6 +616,31 @@ describe("one frame, several calls, and the panes they run in", () => {
     const panes = call?.kind === "tool" ? (call.terminals ?? []) : [];
     expect(panes.map((one) => one.id)).toEqual(["term-1"]);
     expect(panes[0]?.output).toContain("building");
+  });
+
+  test("a call whose content replaces its pane with the whole output shows each half once", async () => {
+    // The exit's corner says what happened TO the terminal; it is not the
+    // call saying it still shows one. Read that way, the pane came back beside
+    // the text that replaced it, and the streamed half was on screen twice.
+    const running = await open();
+    await running.harness.prompt(typed("partlyStreamed"), false);
+    await settled(running, "the command turn never ended");
+    const call = running.rows().find((row) => row.kind === "tool");
+    expect(call?.kind === "tool" ? (call.terminals ?? []) : null).toEqual([]);
+    const progress = call?.kind === "tool" ? (call.progress ?? "") : "";
+    expect(progress.split("first half").length - 1).toBe(1);
+    expect(progress.split("second half").length - 1).toBe(1);
+  });
+
+  test("a call whose content never spoke keeps its pane, with the output once and the exit", async () => {
+    const running = await open();
+    await running.harness.prompt(typed("quietCommand"), false);
+    await settled(running, "the command turn never ended");
+    const call = running.rows().find((row) => row.kind === "tool");
+    const panes = call?.kind === "tool" ? (call.terminals ?? []) : [];
+    expect(panes.map((one) => [one.id, one.output, one.exitCode])).toEqual([
+      ["term-3", "first half\nsecond half\n", 0],
+    ]);
   });
 });
 

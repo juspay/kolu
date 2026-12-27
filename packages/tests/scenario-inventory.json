@@ -14982,6 +14982,18 @@
       "firstSeenSha": "fb215aafddaa67051c64f2ab95741f6d8dbdbfdc"
     },
     {
+      "revisionId": "revision-e7e4077d6092586e079a",
+      "scenarioKey": "scenario-aa4dcb2f698d3286d32d",
+      "feature": "features/conductor.feature",
+      "scenario": "A tool card's details hold what it was asked and what it answered",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "669b92f5195d6eb1eca04cd0bf7982df74bb1ec2b2bcf6cf95c8fb1fe404b0f8",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "1f29ce2694a55d58af2b7435f915ba41a1296c43"
+    },
+    {
       "revisionId": "revision-4c931bfa4d8bdaa01b6c",
       "scenarioKey": "scenario-68c8d60f2ce6539c547d",
       "feature": "features/printed-url.feature",

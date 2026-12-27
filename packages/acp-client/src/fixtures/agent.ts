@@ -40,6 +40,19 @@
  *   taskAcrossProse — a task armed, prose, the task's end in the middle of the
  *                  prose, more prose, a child agent sent out: all of it in the
  *                  fixture dialect only a `nativeActivity` leg reads
+ *   childOut     — a child agent sent out, in the same dialect, that makes a
+ *                  call of its own and is still out when the turn ends
+ *   childBack    — ... and the child's own word that it is done
+ *   partlyStreamed — a command whose output streamed only in part, completed
+ *                  with the WHOLE output as text content and the exit on the
+ *                  terminal corner
+ *   quietCommand — a command that streamed nothing, completed with its whole
+ *                  output and its exit on the terminal corners and no content
+ *   twoHalves    — a call whose arguments ride its announcement and whose
+ *                  answer rides its completion alone, neither repeated
+ *   lateReports  — the prompt answered, then three chunks with no turn and no
+ *                  word of activity: two under one message id, one under
+ *                  another
  *   fail         — a JSON-RPC error, after writing to stderr
  *   die          — the process EXITS mid-turn, which is an adapter that
  *                  crashed: no answer, a closed pipe, and a client that has
@@ -201,6 +214,15 @@ const oddSignIns = process.argv.includes("--odd-sign-ins");
  * ask about the picker wants the agent that keeps nothing.
  */
 const storedSessions = process.argv.includes("--stored");
+/** `--stored-child`: the listing also holds a HELPER's own conversation, the
+ *  newest of all, marked in a corner of its entry's `_meta` as sent out by
+ *  `stored-1` — the shape of an agent that keeps a subagent's conversation
+ *  beside the one that sent it. */
+const storedChild = process.argv.includes("--stored-child");
+/** `--says-on-setting`: a setting changed says one unnamed chunk of prose
+ *  first, with no prompt unanswered — words between turns, triggered by a
+ *  request rather than by a clock. */
+const saysOnSetting = process.argv.includes("--says-on-setting");
 
 /** Whether the handshake is answered only after a pause, so a client has a
  *  bring-up in flight long enough to abandon it. */
@@ -291,6 +313,14 @@ let busy = false;
  *  which is the opposite promise to the one above and the one a product has
  *  to draw differently. */
 const noQueue = process.argv.includes("--no-queue");
+/** `--steer-fails`: a steer while a turn runs is answered `failed` — the turn
+ *  is running and the words could not be put into it, which says neither
+ *  that they were taken nor that nothing was running. */
+const steerFails = process.argv.includes("--steer-fails");
+/** `--steer-lost`: the held `slow` turn ends JUST BEFORE a steer is answered,
+ *  and the steer is then told nothing was running — the race a client steering
+ *  a turn it believes is running loses, made deterministic. */
+const steerLost = process.argv.includes("--steer-lost");
 /** `--cancel-ends-all-running-first` is the cancel below answering the RUNNING
  *  prompt before the ones waiting behind it. Which order the pinned adapter
  *  answers in is not known, so a client has to read both the same. */
@@ -783,6 +813,17 @@ function handle(message: Message): void {
                 title: "the conversation before this one",
                 updatedAt: "2026-01-02T00:00:00.000Z",
               },
+              ...(storedChild
+                ? [
+                    {
+                      sessionId: "stored-helper-1",
+                      cwd: process.cwd(),
+                      title: "a helper's own conversation",
+                      updatedAt: "2026-01-03T00:00:00.000Z",
+                      _meta: { corner: { childOf: "stored-1" } },
+                    },
+                  ]
+                : []),
             ]
           : [],
       });
@@ -943,6 +984,11 @@ function handle(message: Message): void {
         return;
       }
       model = message.params.value;
+      if (saysOnSetting)
+        update(session, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "a word between turns" },
+        });
       respond(message.id, { configOptions: configOptions() });
       return;
     case "session/close":
@@ -975,8 +1021,17 @@ function handle(message: Message): void {
       // client to send itself — which is the `idleBehavior: "promptRequired"`
       // kolu asks for on every steer, and the only answer a client that owns
       // its own turns can use.
+      if (steerLost && slowTurn !== null) {
+        const held = slowTurn;
+        slowTurn = null;
+        finish(held, "end_turn");
+      }
       if (!busy) {
         respond(message.id, { outcome: "promptRequired" });
+        return;
+      }
+      if (steerFails) {
+        respond(message.id, { outcome: "failed" });
         return;
       }
       const first = message.params?.prompt?.[0];
@@ -1388,6 +1443,77 @@ function turn(message: Message): void {
     finish(message.id, "end_turn");
     return;
   }
+  if (text === "partlyStreamed" || text === "quietCommand") {
+    // A COMMAND IN A TERMINAL, in the shape of an adapter that can only
+    // REPLACE what a call shows: announced with its pane, and completed
+    // either with the whole output as text (part of it streamed, so the pane
+    // must go) or with no content at all (the pane stays, and the whole
+    // output arrives on the terminal corner).
+    const partly = text === "partlyStreamed";
+    const call = partly ? "call-4" : "call-5";
+    const terminal = partly ? "term-2" : "term-3";
+    update(session, {
+      sessionUpdate: "tool_call",
+      toolCallId: call,
+      title: "run the tests",
+      status: "in_progress",
+      content: [{ type: "terminal", terminalId: terminal }],
+      _meta: { terminal_info: { terminal_id: terminal } },
+    });
+    if (partly) {
+      update(session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call,
+        _meta: {
+          terminal_output: { terminal_id: terminal, data: "first half\n" },
+        },
+      });
+      update(session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call,
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "first half\nsecond half\n" },
+          },
+        ],
+        _meta: { terminal_exit: { terminal_id: terminal, exit_code: 0 } },
+      });
+    } else {
+      update(session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: call,
+        status: "completed",
+        _meta: {
+          terminal_output: {
+            terminal_id: terminal,
+            data: "first half\nsecond half\n",
+          },
+          terminal_exit: { terminal_id: terminal, exit_code: 0 },
+        },
+      });
+    }
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "twoHalves") {
+    update(session, {
+      sessionUpdate: "tool_call",
+      toolCallId: "call-6",
+      title: "list the files",
+      status: "in_progress",
+      rawInput: { command: "ls" },
+    });
+    update(session, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-6",
+      status: "completed",
+      rawOutput: "a\nb",
+    });
+    finish(message.id, "end_turn");
+    return;
+  }
   if (text === "kolu") {
     update(session, {
       sessionUpdate: "tool_call",
@@ -1467,6 +1593,44 @@ function turn(message: Message): void {
     says("and the second");
     update(session, { sessionUpdate: "fixture_spawned", id: "kid" });
     finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "childOut") {
+    // A CHILD STILL OUT WHEN THE TURN ENDS: its end is said on its own
+    // channel (`childBack`), not by this turn's.
+    update(session, { sessionUpdate: "fixture_spawned", id: "helper" });
+    update("helper", {
+      sessionUpdate: "tool_call",
+      toolCallId: "inner-1",
+      title: "read inside the helper",
+      status: "in_progress",
+    });
+    says("sent a helper out");
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "childBack") {
+    update(session, { sessionUpdate: "fixture_child_ended", id: "helper" });
+    says("the helper is back");
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "lateReports") {
+    // WORDS NOBODY WILL SAY HAVE STOPPED: the prompt is answered first, and
+    // no activity word comes before or after them — the agent that says
+    // nothing about a turn of its own.
+    says("answered");
+    finish(message.id, "end_turn");
+    for (const [said, messageId] of [
+      ["a late ", "late-1"],
+      ["report", "late-1"],
+      ["another report", "late-2"],
+    ])
+      update(session, {
+        sessionUpdate: "agent_message_chunk",
+        messageId,
+        content: { type: "text", text: said },
+      });
     return;
   }
   if (text === "speakThenDie") {

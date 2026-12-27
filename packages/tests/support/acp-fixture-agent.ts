@@ -23,6 +23,9 @@
  *                      line with no space in it, i.e. no place a browser may
  *                      break: the payload that pushed the whole document
  *                      wider than the window
+ *   list the files   — a call whose arguments ride its announcement and whose
+ *                      answer rides its completion ALONE, repeating none of
+ *                      them: the two frames every adapter kolu reads sends
  *   ask me something — a form elicitation, which stops the turn until a person
  *                      answers; the turn ends when they do
  *   ask me with previews — the same, with the Claude adapter's own
@@ -1544,6 +1547,25 @@ const turn = async (
       status: "completed",
       rawInput: { command: "echo hi" },
       _meta: { claudeCode: { toolName: "Bash" } },
+    });
+    endTurn(id);
+    return;
+  }
+  if (text === "list the files") {
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-files",
+      title: "Bash",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "ls" },
+      _meta: { claudeCode: { toolName: "Bash" } },
+    });
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-files",
+      status: "completed",
+      rawOutput: "README.md\nsrc",
     });
     endTurn(id);
     return;

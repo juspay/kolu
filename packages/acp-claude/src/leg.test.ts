@@ -36,6 +36,7 @@ import {
   STEER_METHOD,
   STEER_WHEN_IDLE,
   STEERING_ADVERTISED,
+  steerNoTurn,
   steerTaken,
   taskNotificationIn,
   toolNameIn,
@@ -999,6 +1000,19 @@ describe("steering a turn that is already running", () => {
     expect(
       steerTaken({ outcome: "promptRequired", reason: "noRunningTurn" }),
     ).toBe(false);
+  });
+
+  test("only `promptRequired` says nothing was running", () => {
+    expect(
+      steerNoTurn({ outcome: "promptRequired", reason: "noRunningTurn" }),
+    ).toBe(true);
+    // The turn is running and the steer could not be applied: not taken, and
+    // not over either.
+    expect(steerNoTurn({ outcome: "failed" })).toBe(false);
+    expect(steerNoTurn({ outcome: "injected" })).toBe(false);
+    expect(steerNoTurn({ outcome: "startedNewTurn" })).toBe(false);
+    expect(steerNoTurn({})).toBe(false);
+    expect(steerNoTurn(null)).toBe(false);
   });
 
   test("an outcome nobody here knows is NOT taken", () => {

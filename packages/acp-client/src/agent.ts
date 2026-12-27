@@ -376,13 +376,18 @@ export class AgentGone extends Data.TaggedError("AgentGone")<{
  *
  *   - `taken` — the message is in the running turn. Nothing else to do; what
  *     the agent makes of it arrives on the transcript like everything else.
- *   - `no-turn` — the agent had nothing to steer, and has NOT taken the message
- *     (that is what the leg's steering `_meta` asks for), so
+ *   - `no-turn` — the agent SAID it had nothing to steer, and has NOT taken the
+ *     message (that is what the leg's steering `_meta` asks for), so
  *     the caller sends it as an ordinary prompt. This is the race rather than
  *     the ordinary path: olai steers only while it believes a turn is running,
  *     and the turn can settle between the send and the steer arriving.
+ *   - `not-taken` — neither: the agent did not take the words and did not say
+ *     its turn was over (a steer it could not apply). An ordinary prompt now
+ *     may land in the middle of a turn that is still running, so the caller
+ *     sends one only to an agent that holds a busy prompt behind its turn.
+ *     A leg that cannot read "nothing was running" never answers `no-turn`.
  */
-export type Steered = "taken" | "no-turn";
+export type Steered = "taken" | "no-turn" | "not-taken";
 
 export interface Options {
   /** WHICH agent this is — the engine registry's own key for it
@@ -1538,7 +1543,13 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             prologue = null;
             return;
           }
-          if (text !== "") emit({ _tag: "said", text, turn });
+          if (text !== "")
+            emit({
+              _tag: "said",
+              text,
+              turn,
+              message: update.messageId ?? undefined,
+            });
           return;
         }
         case "user_message_chunk": {
@@ -1566,6 +1577,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 status: undefined,
                 detail: undefined,
                 asked: undefined,
+                answered: undefined,
                 progress: undefined,
                 rawInput: undefined,
                 answer: undefined,
@@ -1578,6 +1590,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 locations: undefined,
                 parent: undefined,
                 spawned: undefined,
+                outlivesTurn: undefined,
                 provisional: undefined,
                 armed: {
                   task: notice.onto.task,
@@ -1694,14 +1707,14 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
               activity?.status(id, update.status ?? undefined) ??
               update.status ??
               undefined,
-            detail: detailOf(
-              update.rawInput,
-              ours === null ? update.rawOutput : undefined,
-            ),
-            // ... and the arguments ALONE, for the fold under a call that
-            // failed: its content said why, and repeating the answer under it
-            // says the same thing twice.
-            asked: detailOf(update.rawInput, undefined),
+            // THE TWO HALVES APART, each as this frame states it: the
+            // arguments ride the announcement and the answer a later frame that
+            // repeats none of them, so the fold of the two is made where both
+            // are kept (`@kolu/acp-harness`'s `Transcript.tool`). A call whose
+            // reply the product draws itself carries no answer here.
+            detail: undefined,
+            asked: detailOf(update.rawInput),
+            answered: ours === null ? detailOf(update.rawOutput) : undefined,
             // THE MATERIAL A CONSUMER'S OWN READING IS MADE OF, both halves,
             // across the two frames that carry them: the input this frame was
             // armed with, and what came back — through the leg, because an MCP
@@ -1762,6 +1775,9 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             // agent that says it is read where everything else true of one
             // agent is read.
             armed: armedOf(arming),
+            // A protocol call's end is its own frame, and a turn ending says
+            // the rest: nothing about one is said on another channel.
+            outlivesTurn: undefined,
             // ... and whether the TITLE this frame carried is a placeholder
             // the adapter has not refined yet, which decides only whether it
             // may NAME the row (`./transcript.ts`). A leg that declares
@@ -1797,17 +1813,18 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 ? terminalMetaIn(update._meta)
                 : []
             ).map((item) => ({ ...item, id: terminalId(item.id) }));
+            // WHICH PANES A CALL SHOWS IS ITS CONTENT: present replaces, absent
+            // leaves what the call had. The `_meta` corners say what happened
+            // TO a terminal and only move its record — read as "this call
+            // shows it", the exit of a command whose output the content
+            // replaced put the pane back beside the text that replaced it, and
+            // the streamed half was drawn twice.
             const refs = launching
               ? []
               : update.content?.flatMap((item) =>
                   item.type === "terminal" ? [terminalId(item.terminalId)] : [],
                 );
-            const ids = [
-              ...new Set([
-                ...(refs ?? terminalTools.get(id) ?? []),
-                ...meta.map((item) => item.id),
-              ]),
-            ];
+            const ids = [...new Set(refs ?? terminalTools.get(id) ?? [])];
             terminalTools.set(id, ids);
             for (const item of meta) {
               if (item.kind === "begin") terminals.begin(item.id);
@@ -1815,7 +1832,10 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 terminals.append(item.id, item.data);
               else terminals.finish(item.id, item.code, item.signal);
             }
-            if (refs !== undefined || ids.length > 0)
+            if (
+              refs !== undefined ||
+              meta.some((item) => ids.includes(item.id))
+            )
               emit({
                 _tag: "toolTerminals",
                 id,
@@ -2558,6 +2578,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             initialized,
             options.command,
             options.args,
+            options.env ?? {},
             options.leg.terminalAuth,
           );
           // ... AND WHAT A MESSAGE TO IT MAY CARRY, read off the same answer.
@@ -2629,20 +2650,26 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             (raw) =>
               (raw as ListSessionsResponse).sessions
                 .filter((entry) => sameDirectory(entry.cwd, options.cwd))
-                .map((entry): Stored => {
+                .flatMap((entry): ReadonlyArray<Stored> => {
                   // What the AGENT'S OWN CORNER of the answer added, on top of
                   // the protocol's four fields — read by the leg, who is the
                   // only one that knows the corner's name; a listing that said
                   // nothing extra answers `null`, which is what a row says
                   // rather than a zero.
                   const listed = options.leg.listedIn(entry._meta);
-                  return {
-                    id: entry.sessionId,
-                    title: entry.title ?? null,
-                    updatedAt: entry.updatedAt ?? null,
-                    messageCount: listed?.messageCount ?? null,
-                    supersededBy: listed?.supersededBy ?? null,
-                  };
+                  // ... and A HELPER'S OWN CONVERSATION is part of the one that
+                  // sent it out, not an earlier chat: left out before the sort,
+                  // so neither the picker nor a boot's adoption ever sees it.
+                  if (listed?.childOf != null) return [];
+                  return [
+                    {
+                      id: entry.sessionId,
+                      title: entry.title ?? null,
+                      updatedAt: entry.updatedAt ?? null,
+                      messageCount: listed?.messageCount ?? null,
+                      supersededBy: listed?.supersededBy ?? null,
+                    },
+                  ];
                 })
                 .sort(newestFirst),
           )
@@ -3895,7 +3922,11 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             steering.timeout,
           ),
           (answered): Steered =>
-            steering.taken(answered) ? "taken" : "no-turn",
+            steering.taken(answered)
+              ? "taken"
+              : steering.noTurn?.(answered) === true
+                ? "no-turn"
+                : "not-taken",
         ),
       );
     };
@@ -4442,6 +4473,9 @@ const methodsIn = (
    *  arguments to pass when running the AGENT BINARY", so the command line is
    *  this agent's own with them appended. */
   baseArgs: ReadonlyArray<string>,
+  /** ... and the environment the roster row spawned this agent with
+   *  ({@link Options.env}) — what a by-hand line's `program` is read out of. */
+  env: Readonly<Record<string, string>>,
   /** ... and the agent's own word on whether its `terminal` method can be run
    *  here at all (`@kolu/acp/engine`'s `Leg.terminalAuth`). `byHand` spawns
    *  nothing and offers no button: the method becomes a label carrying one
@@ -4478,9 +4512,10 @@ const methodsIn = (
     }
     // BY HAND: the words a person needs, and nothing to press. The program is
     // the one THIS client resolved — an absolute path, because an agent found
-    // through olai's own search path is not on the shell's `PATH` either — and
-    // the arguments are the leg's, the wire's being the ones that cannot run
-    // here.
+    // through olai's own search path is not on the shell's `PATH` either — or,
+    // for an adapter that wraps the agent that signs in, the one the leg reads
+    // out of the adapter's own environment; the arguments are the leg's, the
+    // wire's being the ones that cannot run here.
     const byHand = terminalAuth?.byHand;
     if (byHand !== undefined) {
       offered.push({
@@ -4489,7 +4524,9 @@ const methodsIn = (
           name: method.name,
           description: method.description ?? null,
           runs: "hand",
-          command: [command, ...byHand].join(" "),
+          command: [terminalAuth?.program?.(env) ?? command, ...byHand].join(
+            " ",
+          ),
         },
         run: null,
       });
@@ -4653,17 +4690,13 @@ const locationsOf = (
   });
 };
 
-/** A tool call's arguments and result, as one folded block. JSON rather than
- *  prose: it is detail somebody opens deliberately, and the shape is the
- *  agent's own. */
-const detailOf = (input: unknown, output: unknown): string | undefined => {
-  const parts: Array<string> = [];
-  if (input !== undefined && input !== null)
-    parts.push(JSON.stringify(input, null, 2));
-  if (output !== undefined && output !== null)
-    parts.push(JSON.stringify(output, null, 2));
-  return parts.length === 0 ? undefined : parts.join("\n\n");
-};
+/** One half of a tool call — its arguments or its result — as a folded block.
+ *  JSON rather than prose: it is detail somebody opens deliberately, and the
+ *  shape is the agent's own. */
+const detailOf = (value: unknown): string | undefined =>
+  value === undefined || value === null
+    ? undefined
+    : JSON.stringify(value, null, 2);
 
 /**
  * NEWEST FIRST, and an entry the agent gave no timestamp sorts LAST.
