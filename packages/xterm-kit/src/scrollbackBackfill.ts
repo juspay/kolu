@@ -31,22 +31,24 @@ import { Terminal as XTerm } from "@xterm/xterm";
 /* The pinned internal shape — the whole reach into xterm privates.   */
 /* The contract-pin tests (scrollbackBackfill.test.ts and the headless */
 /* xtermMirrorContract.test.ts) assert every symbol below exists with  */
-/* this shape in both `@xterm/xterm` and `@xterm/headless`.            */
+/* this shape in both `@xterm/xterm` and `@xterm/headless`; the link   */
+/* shapes are exported so the pin (linkInternals.testutil.ts) is typed */
+/* off this one declaration.                                           */
 /* ------------------------------------------------------------------ */
 
 /** A cell's extended attributes. `urlId` is its hyperlink (OSC 8) number, 0
  *  for none — a number that means something only inside the terminal whose
  *  link service minted it. */
-interface ExtendedAttrsInternal {
+export interface ExtendedAttrsInternal {
   urlId: number;
   clone(): ExtendedAttrsInternal;
 }
 
-interface CellInternal {
+export interface CellInternal {
   extended: ExtendedAttrsInternal;
 }
 
-interface BufferLineInternal {
+export interface BufferLineInternal {
   isWrapped: boolean;
   length: number;
   translateToString(trimRight?: boolean, start?: number, end?: number): string;
@@ -54,14 +56,14 @@ interface BufferLineInternal {
   setCell(x: number, cell: CellInternal): void;
 }
 
-interface OscLinkData {
+export interface OscLinkData {
   id?: string;
   uri: string;
 }
 
 /** A terminal's hyperlink table: link number → address and `id`. A number
  *  lives as long as a buffer line it is registered on. */
-interface OscLinkServiceInternal {
+export interface OscLinkServiceInternal {
   getLinkData(linkId: number): OscLinkData | undefined;
   registerLink(data: OscLinkData): number;
   addLineToLink(linkId: number, y: number): void;

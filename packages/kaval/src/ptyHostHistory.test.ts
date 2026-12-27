@@ -17,7 +17,7 @@ import {
   type PtyHost,
 } from "./ptyHost.ts";
 import { silentLogger as silentLog } from "@kolu/log/loggerStubs.testutil";
-import { linksOfText } from "./linkCells.testutil.ts";
+import { linksOfText, painted } from "./linkCells.testutil.ts";
 import { runScopedSync } from "./streamFrame.testlib.ts";
 
 /** Narrow a `getHistory` reply to its `chunk` arm, or fail — the common shape
@@ -423,16 +423,6 @@ describeDaemon(
       return { host: live, id };
     }
 
-    async function painted(data: string) {
-      const term = new Terminal({
-        cols: COLS,
-        rows: ROWS,
-        allowProposedApi: true,
-      });
-      await new Promise<void>((r) => term.write(data, r));
-      return term;
-    }
-
     it("without the key: no link sequence and no borrowed underline on the words", async () => {
       const { host, id } = await linkInHistory();
       const chunk = asChunk(host.getHistory(id, 3, 10));
@@ -442,7 +432,7 @@ describeDaemon(
       // A linked cell answers `isUnderline()` for its link alone; written as SGR
       // that would come back as an underline of its own.
       expect(chunk.chunk).not.toMatch(/\x1b\[[0-9;:]*m/);
-      const term = await painted(chunk.chunk);
+      const term = await painted(chunk.chunk, { cols: COLS, rows: ROWS });
       expect(linksOfText(term, TEXT)).toEqual(
         Array.from(TEXT, () => undefined),
       );
@@ -453,7 +443,7 @@ describeDaemon(
     it("with the key: the report's link", async () => {
       const { host, id } = await linkInHistory();
       const chunk = asChunk(host.getHistory(id, 3, 10, undefined, true));
-      const term = await painted(chunk.chunk);
+      const term = await painted(chunk.chunk, { cols: COLS, rows: ROWS });
       expect(linksOfText(term, TEXT)).toEqual(Array.from(TEXT, () => URI));
     });
 

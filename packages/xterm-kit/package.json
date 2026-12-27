@@ -13,6 +13,7 @@
     ".": "./src/index.ts",
     "./backfill": "./src/scrollbackBackfill.ts",
     "./internals": "./src/internals.ts",
+    "./linkInternals.testutil": "./src/linkInternals.testutil.ts",
     "./solid": "./src/solid/index.ts",
     "./write-door": "./src/solid/writeDoor.ts"
   },

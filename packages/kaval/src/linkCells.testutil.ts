@@ -1,41 +1,31 @@
-/** Reads a terminal's hyperlinks (OSC 8) cell by cell, for tests that check a
- *  link survived a snapshot. xterm exposes neither half publicly: a cell's link
- *  number lives on its extended attributes, and the number's address lives in
- *  the terminal's `_oscLinkService`. A missing private fails the test by name. */
+/** Paints bytes into a headless terminal and reads its hyperlinks (OSC 8) by
+ *  text, for tests that check a link survived a snapshot. A cell's link is read
+ *  through `@kolu/xterm-kit`'s one pinned reader of xterm's link internals. */
 
+import { createRequire } from "node:module";
+import { cellLink } from "@kolu/xterm-kit/linkInternals.testutil";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { expect } from "vitest";
 
-interface LinkService {
-  getLinkData(id: number): { uri: string; id?: string } | undefined;
-}
+const require = createRequire(import.meta.url);
+const { Terminal } =
+  require("@xterm/headless") as typeof import("@xterm/headless");
 
-function linkService(term: HeadlessTerminal): LinkService {
-  const links = (
-    term as unknown as { _core?: { _oscLinkService?: LinkService } }
-  )._core?._oscLinkService;
-  expect(links?.getLinkData, "_core._oscLinkService.getLinkData").toBeTypeOf(
-    "function",
-  );
-  return links!;
-}
-
-/** The link address of the cell at buffer row `row`, column `col`, or
- *  `undefined` when the cell is not part of a link. */
-export function linkAt(
-  term: HeadlessTerminal,
-  row: number,
-  col: number,
-): string | undefined {
-  const cell = term.buffer.active.getLine(row)?.getCell(col) as unknown as
-    | { extended?: { urlId?: number } }
-    | undefined;
-  const urlId = cell?.extended?.urlId ?? 0;
-  return urlId === 0 ? undefined : linkService(term).getLinkData(urlId)?.uri;
+/** A fresh terminal of the given size with `data` painted into it, as a pane
+ *  paints a snapshot. */
+export async function painted(
+  data: string,
+  size: { cols: number; rows: number; scrollback?: number },
+): Promise<HeadlessTerminal> {
+  const term = new Terminal({ ...size, allowProposedApi: true });
+  const done = Promise.withResolvers<void>();
+  term.write(data, () => done.resolve());
+  await done.promise;
+  return term;
 }
 
 /** Where `text` first appears in the buffer (row, column), or `undefined`. */
-export function findText(
+function findText(
   term: HeadlessTerminal,
   text: string,
 ): { row: number; col: number } | undefined {
@@ -55,12 +45,12 @@ export function linksOfText(
 ): (string | undefined)[] {
   const at = findText(term, text);
   expect(at, `"${text}" is in the buffer`).toBeDefined();
-  return Array.from(text, (_, i) => linkAt(term, at!.row, at!.col + i));
+  return Array.from(text, (_, i) => cellLink(term, at!.row, at!.col + i).uri);
 }
 
 /** The link address of the cell just left of the cursor: the one the last
  *  printed character landed in. */
 export function linkLeftOfCursor(term: HeadlessTerminal): string | undefined {
   const buffer = term.buffer.active;
-  return linkAt(term, buffer.baseY + buffer.cursorY, buffer.cursorX - 1);
+  return cellLink(term, buffer.baseY + buffer.cursorY, buffer.cursorX - 1).uri;
 }

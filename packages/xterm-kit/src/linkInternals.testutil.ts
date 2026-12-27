@@ -1,35 +1,25 @@
 /** The hyperlink (OSC 8) internals `scrollbackBackfill.ts` reaches through, as a
  *  contract pin run against both `@xterm/xterm` and `@xterm/headless` (the live
  *  terminal and the scratch can each be either), and the one reader of a cell's
- *  link the tests in this package use. A bump that moves one of these must fail
+ *  link the tests use, here and in kaval. A bump that moves one of these must fail
  *  here, by name, not as a backfilled link opening the wrong address. */
 
 import { expect } from "vitest";
+import type {
+  BufferLineInternal,
+  CellInternal,
+  OscLinkServiceInternal,
+} from "./scrollbackBackfill";
 
-interface ExtendedAttrs {
-  urlId: number;
-  clone(): ExtendedAttrs;
-}
-interface Cell {
+/** A cell as this reader sees it: the seam's reach, plus the public-shaped
+ *  members a test reads to describe the cell. */
+interface Cell extends CellInternal {
   fg: number;
-  extended: ExtendedAttrs;
   getChars(): string;
   getUnderlineStyle(): number;
 }
-interface Line {
-  length: number;
-  getCell(x: number, cell?: Cell): Cell | undefined;
-  setCell(x: number, cell: Cell): void;
-}
-interface LinkData {
-  id?: string;
-  uri: string;
-}
-interface LinkService {
-  getLinkData(id: number): LinkData | undefined;
-  registerLink(data: LinkData): number;
-  addLineToLink(id: number, y: number): void;
-}
+type Line = BufferLineInternal;
+type LinkService = OscLinkServiceInternal;
 
 /** Anything with a normal buffer: `@xterm/xterm` or `@xterm/headless`. */
 interface LinkedTerminal {
@@ -68,7 +58,7 @@ export interface CellLink {
 export function cellLink(term: LinkedTerminal, y: number, x: number): CellLink {
   const line = term.buffer.normal.getLine(y) as Line | undefined;
   expect(line, `buffer line ${y}`).toBeTruthy();
-  const cell = line!.getCell(x);
+  const cell = line!.getCell(x) as Cell | undefined;
   expect(cell, `cell ${x} of line ${y}`).toBeTruthy();
   const linkId = cell!.extended?.urlId ?? 0;
   const data = linkId === 0 ? undefined : linkService(term).getLinkData(linkId);

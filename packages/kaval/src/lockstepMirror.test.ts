@@ -51,7 +51,7 @@ import {
 import { Effect, Fiber, Stream } from "effect";
 import { createRoot } from "solid-js";
 import { afterEach, expect, it } from "vitest";
-import { linksOfText } from "./linkCells.testutil.ts";
+import { linksOfText, painted } from "./linkCells.testutil.ts";
 import {
   createPtyHost,
   MIN_DATA_BUDGET_CHARS,
@@ -629,14 +629,10 @@ describeDaemon("a pane's screen is the mirror's screen", () => {
       expect(await agree(host, id, pane), diff(host, id, pane)).toBe(true);
 
       // The mirror's cells, as kaval hands them out, against the pane's.
-      const mirror = new Terminal({
+      const mirror = await painted(host.getScreenState(id), {
         cols: 100,
         rows: 30,
-        allowProposedApi: true,
       });
-      const parsed = Promise.withResolvers<void>();
-      mirror.write(host.getScreenState(id), () => parsed.resolve());
-      await parsed.promise;
       const text = "before after plain";
       expect(linksOfText(pane.term, text)).toEqual(linksOfText(mirror, text));
       expect(linksOfText(pane.term, text)).toEqual([

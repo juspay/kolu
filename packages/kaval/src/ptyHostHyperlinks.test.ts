@@ -9,14 +9,12 @@
  *  Real PTYs inside this process, so the daemon gate. */
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeDaemon } from "@kolu/daemon-test-gate";
 import { silentLogger as silentLog } from "@kolu/log/loggerStubs.testutil";
-import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { afterEach, expect, it } from "vitest";
-import { linksOfText } from "./linkCells.testutil.ts";
+import { linksOfText, painted } from "./linkCells.testutil.ts";
 import {
   createPtyHost,
   type PtyHost,
@@ -24,10 +22,6 @@ import {
   SNAPSHOT_HYPERLINK_LIMIT,
 } from "./ptyHost.ts";
 import { runScopedSync } from "./streamFrame.testlib.ts";
-
-const require = createRequire(import.meta.url);
-const { Terminal } =
-  require("@xterm/headless") as typeof import("@xterm/headless");
 
 const COLS = 100;
 const ROWS = 30;
@@ -52,20 +46,8 @@ async function waitFor(fn: () => boolean, ms = 8000): Promise<void> {
   }
 }
 
-/** A fresh terminal at the PTY's size with `data` painted into it, as a pane
- *  paints a snapshot. */
-async function painted(data: string): Promise<HeadlessTerminal> {
-  const term = new Terminal({
-    cols: COLS,
-    rows: ROWS,
-    scrollback: 5_000,
-    allowProposedApi: true,
-  });
-  const done = Promise.withResolvers<void>();
-  term.write(data, () => done.resolve());
-  await done.promise;
-  return term;
-}
+/** A pane at the PTY's size, as a snapshot is painted into. */
+const PANE = { cols: COLS, rows: ROWS, scrollback: 5_000 };
 
 describeDaemon("hyperlinks survive kaval's snapshots", () => {
   let host: PtyHost | undefined;
@@ -101,13 +83,13 @@ describeDaemon("hyperlinks survive kaval's snapshots", () => {
   it("the attach snapshot carries the report's link", async () => {
     const { host, id } = await reportLinePrinted();
     const { snapshot } = runScopedSync(host.attach(id));
-    expect(linksOfText(await painted(snapshot), TEXT)).toEqual(linked);
+    expect(linksOfText(await painted(snapshot, PANE), TEXT)).toEqual(linked);
   });
 
   it("the full state carries the report's link", async () => {
     const { host, id } = await reportLinePrinted();
     const state = host.getScreenState(id);
-    expect(linksOfText(await painted(state), TEXT)).toEqual(linked);
+    expect(linksOfText(await painted(state, PANE), TEXT)).toEqual(linked);
   });
 
   it("a wall of long links cannot push a snapshot past the per-row cap", async () => {
@@ -158,7 +140,7 @@ setInterval(() => {}, 1000);
     expect(live.getScreenState(id).length).toBeLessThan(bound);
 
     // The cap trims links, never text, and keeps each row's first ones.
-    const term = await painted(snapshot);
+    const term = await painted(snapshot, PANE);
     const first = term.buffer.active.getLine(0)?.translateToString(true);
     expect(first).toBe("Lu".repeat(COLS / 2));
     const firstCell = linksOfText(term, "Lu")[0];

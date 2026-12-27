@@ -43,6 +43,11 @@ Split out of the root because it **constructs `@xterm/xterm` scratch terminals**
 - `defaultScratch` / `isAltBufferActive` — the scratch-terminal factory and the
   alt-buffer read the controller leans on.
 
+`@kolu/xterm-kit/linkInternals.testutil` is test-only: `cellLink`, the one
+reader of a cell's hyperlink, and `pinLinkInternals`, the pin of the link
+internals the splice reaches, typed off `/backfill`'s own declarations. It
+imports only `vitest`, so kaval's tests read links through it too.
+
 ## `@kolu/xterm-kit/internals` — the fail-soft door to `_core.*`
 
 Cosmetic reads that **degrade to `null`** when a pinned private symbol moves (a
