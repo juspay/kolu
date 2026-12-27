@@ -878,12 +878,13 @@ const REAL_CLOCK: Clock = {
 const CANCELLED_UNDER_IT =
   "the turn these words were steered into was cancelled, so they were not sent";
 
-/** ... and what a message the running turn DID NOT TAKE is told, on an agent
- *  that keeps no queue. The agent neither took the words nor said its turn was
- *  over, and an ordinary prompt now would land in the middle of that turn — so
- *  the words stay on the row, theirs to send again. */
+/** ... and what a message the agent DID NOT TAKE is told, on an agent that
+ *  keeps no queue. The agent neither took the words nor said its turn was over,
+ *  and an ordinary prompt now could land in the middle of that turn — so the
+ *  words stay on the row, theirs to send again. Only what is known: whether
+ *  the turn is still running is exactly what the answer did not say. */
 const NOT_TAKEN =
-  "the agent did not take these words into the turn that is running, so they were not sent";
+  "the agent did not take these words into its turn, so they were not sent";
 
 /** ... and what a message that WAITED HERE is told when the CONVERSATION is
  *  over before it could go. The count of them completes the sentence
@@ -1610,6 +1611,10 @@ export const startHarness = async <Row extends AnyRow>(
         return;
       case "replayEnded":
         replaying = false;
+        // THE REPLAY'S END ENDS ITS LAST PARAGRAPH: what a kept replay closes
+        // on is history, and nothing of a turn follows it to say so — so the
+        // agent's next words, outside any turn, would be appended to the past.
+        report(transcript.stopSaying());
         // ONE LINE FOR THE WHOLE REPLAY, and it is a count rather than a
         // transcript: a conversation of six hundred frames logging each of
         // them is how a resume becomes the longest thing in the file.

@@ -2595,7 +2595,7 @@ describe("putting a message INTO the turn that is running", () => {
  */
 describe("words a running turn did not take", () => {
   const NOT_TAKEN =
-    "the agent did not take these words into the turn that is running, so they were not sent";
+    "the agent did not take these words into its turn, so they were not sent";
   /** {@link steersLeg}, with or without its reading of "nothing was running",
    *  over an agent that does or does not hold a busy prompt. */
   const steering = (over: {

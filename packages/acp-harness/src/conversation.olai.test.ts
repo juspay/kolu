@@ -539,6 +539,17 @@ describe("the conversations this engine has stored", () => {
     expect(running.harness.alive()).toBe(true);
   });
 
+  test("a kept replay's last words are history: what the agent says after it is a row of its own", async () => {
+    // The replay ends in the agent's prose, and nothing of a turn follows to
+    // end that paragraph — only the end of the replay itself can say it.
+    const running = await open({ args: ["--stored", "--says-on-setting"] });
+    await running.harness.loadSession("stored-1");
+    await running.harness.setOption("model", "sonnet");
+    expect(
+      running.rows().flatMap((row) => (row.kind === "agent" ? [row.text] : [])),
+    ).toEqual(["the answer you already have", "a word between turns"]);
+  });
+
   test("a load the agent refuses says so as the one refusal with another way out", async () => {
     const running = await open({ args: ["--stored"] });
     await expect(

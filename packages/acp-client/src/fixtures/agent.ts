@@ -219,6 +219,10 @@ const storedSessions = process.argv.includes("--stored");
  *  `stored-1` — the shape of an agent that keeps a subagent's conversation
  *  beside the one that sent it. */
 const storedChild = process.argv.includes("--stored-child");
+/** `--says-on-setting`: a setting changed says one unnamed chunk of prose
+ *  first, with no prompt unanswered — words between turns, triggered by a
+ *  request rather than by a clock. */
+const saysOnSetting = process.argv.includes("--says-on-setting");
 
 /** Whether the handshake is answered only after a pause, so a client has a
  *  bring-up in flight long enough to abandon it. */
@@ -980,6 +984,11 @@ function handle(message: Message): void {
         return;
       }
       model = message.params.value;
+      if (saysOnSetting)
+        update(session, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "a word between turns" },
+        });
       respond(message.id, { configOptions: configOptions() });
       return;
     case "session/close":
