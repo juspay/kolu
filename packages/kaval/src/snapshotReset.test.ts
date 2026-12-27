@@ -87,24 +87,16 @@ function expectSwitchedOn(screen: HeadlessTerminal, mouse: string): void {
   });
 }
 
-/** After the reset: every mode as a fresh terminal has it, but origin mode,
- *  which the reset leaves on purpose (see `SNAPSHOT_TTY_RESET`). With the
- *  scroll region full-screen it addresses the same cells absolute addressing
- *  does, which is what this checks — last, since it moves the cursor. */
-async function expectShellModes(screen: HeadlessTerminal): Promise<void> {
-  const { originMode: _left, ...fresh } = terminal().modes;
-  const { originMode: _origin, ...modes } = screen.modes;
-  expect(modes).toEqual(fresh);
+/** After the reset: every mode as a fresh terminal has it, origin mode
+ *  included (the soft reset in `SNAPSHOT_TTY_RESET` switches it off), and a
+ *  full-screen scroll region. */
+function expectShellModes(screen: HeadlessTerminal): void {
+  expect(screen.modes).toEqual(terminal().modes);
   expect(scrollRegion(screen)).toEqual({ top: 0, bottom: ROWS - 1 });
-  await write(screen, "\x1b[1;1H");
-  expect([screen.buffer.active.cursorX, screen.buffer.active.cursorY]).toEqual([
-    0, 0,
-  ]);
-  await write(screen, `\x1b[${ROWS};${COLS}H`);
-  expect([screen.buffer.active.cursorX, screen.buffer.active.cursorY]).toEqual([
-    COLS - 1,
-    ROWS - 1,
-  ]);
+}
+
+function cursorOf(screen: HeadlessTerminal): { x: number; y: number } {
+  return { x: screen.buffer.active.cursorX, y: screen.buffer.active.cursorY };
 }
 
 async function paintedSnapshotOf(program: string): Promise<HeadlessTerminal> {
@@ -127,32 +119,30 @@ describe("SNAPSHOT_TTY_RESET undoes what a snapshot switched on", () => {
     );
     expectSwitchedOn(screen, mouse);
     expect(scrollRegion(screen)).toEqual({ top: 2, bottom: 7 });
-    const cursor = {
-      x: screen.buffer.active.cursorX,
-      y: screen.buffer.active.cursorY,
-    };
+    const cursor = cursorOf(screen);
 
     await write(screen, SNAPSHOT_TTY_RESET);
 
     // The reset does not move the cursor the shell's prompt is at.
-    expect({
-      x: screen.buffer.active.cursorX,
-      y: screen.buffer.active.cursorY,
-    }).toEqual(cursor);
-    await expectShellModes(screen);
+    expect(cursorOf(screen)).toEqual(cursor);
+    expectShellModes(screen);
   });
 
   it("an alternate-screen snapshot", async () => {
-    const screen = await paintedSnapshotOf(
-      `\x1b[?1049h${SWITCHED_ON}\x1b[?1000h\x1b[2;6rfull screen app`,
-    );
+    const program = `\x1b[?1049h${SWITCHED_ON}\x1b[?1000h\x1b[2;6rfull screen app`;
+    const screen = await paintedSnapshotOf(program);
     expect(screen.buffer.active.type).toBe("alternate");
     expectSwitchedOn(screen, "vt200");
+    // Where leaving the alternate screen alone puts the shell's cursor: the
+    // rest of the reset must not move it from there.
+    const left = await paintedSnapshotOf(program);
+    await write(left, "\x1b[?1049l");
 
     await write(screen, SNAPSHOT_TTY_RESET);
 
     expect(screen.buffer.active.type).toBe("normal");
-    await expectShellModes(screen);
+    expect(cursorOf(screen)).toEqual(cursorOf(left));
+    expectShellModes(screen);
   });
 
   it("a snapshot whose program left a hyperlink open", async () => {

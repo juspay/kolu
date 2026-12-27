@@ -15,15 +15,22 @@
  * reset — audit it on every bump. kaval's `snapshotReset.test.ts` switches on
  * every mode the pinned serializer writes and is that audit.
  *
- * ORIGIN MODE (`?6h`) is the one the reset leaves, on purpose. Switching it
- * off homes the cursor, which would move the shell's prompt; done inside a
- * cursor save/restore it does not stick, because the restore brings the saved
- * origin mode back with the cursor (DECSC/DECRC carry it). It is harmless once
- * the scroll region below is the full screen: origin mode then addresses the
- * same cells as absolute addressing.
+ * ORIGIN MODE (`?6h`) is switched off by the soft terminal reset (DECSTR,
+ * `CSI ! p`), not by `?6l`: `?6l` homes the cursor, which would move the
+ * shell's prompt, and inside a cursor save/restore it does not stick, because
+ * the restore brings the saved origin mode back (DECSC/DECRC carry it). Left
+ * on, the next program that sets a scroll region and addresses rows (vim,
+ * less) would draw in the wrong rows. DECSTR leaves the text and the cursor
+ * where they are in xterm, VTE, kitty, foot, WezTerm, Ghostty, iTerm2 and
+ * xterm.js (WezTerm also drops images placed with the kitty graphics
+ * protocol). foot's soft reset keeps origin mode on, so there it stays as it
+ * was. A terminal that ignores DECSTR (tmux) is likewise where it was. DECSTR
+ * also drops the saved cursor slot, and every explicit reset after it stays:
+ * a soft reset may leave autowrap off, and not every terminal resets the rest.
  */
 export const SNAPSHOT_TTY_RESET =
   "\x1b[?1049l" + // leave the alt screen (back to the user's shell buffer)
+  "\x1b[!p" + // soft reset (DECSTR): origin mode off, cursor and screen kept
   // Full-screen scroll region. DECSTBM homes the cursor, so it sits inside a
   // cursor save/restore: the shell's prompt stays where it was.
   "\x1b7\x1b[r\x1b8" +
