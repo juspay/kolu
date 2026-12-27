@@ -82,12 +82,29 @@ export interface Answering {
  * producers inside it are typed against this instead, so one that builds an
  * event and forgets the field does not compile — which is how a builder that
  * spelled out every field of a tool event once left this one out.
+ *
+ * The same holds for every member added to an event after the door was
+ * recorded ({@link Stated}): optional at the door, and said by every
+ * producer here.
  */
 export type Said<E> = E extends unknown
-  ? "turn" extends keyof E
-    ? E & { readonly turn: string | null | undefined }
-    : E
+  ? ("turn" extends keyof E
+      ? E & { readonly turn: string | null | undefined }
+      : E) &
+      Stated<E>
   : never;
+
+/** The members added to an event after the door was recorded, which the door
+ *  declares optional and this package's own producers must still say — a tool
+ *  event that forgot `outlivesTurn` would strand a helper still at work. */
+type Stated<E> = E extends { readonly _tag: "tool" }
+  ? {
+      readonly outlivesTurn: true | undefined;
+      readonly answered: string | undefined;
+    }
+  : E extends { readonly _tag: "said" }
+    ? { readonly message: string | undefined }
+    : unknown;
 
 export type AgentEvent =
   | {
