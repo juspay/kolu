@@ -26,6 +26,7 @@ const tool = (
   status: undefined,
   detail: undefined,
   asked: undefined,
+  answered: undefined,
   progress: undefined,
   rawInput: undefined,
   answer: undefined,
@@ -39,6 +40,7 @@ const tool = (
   parent: undefined,
   spawned: undefined,
   armed: undefined,
+  outlivesTurn: undefined,
   provisional: undefined,
   ...move,
 });
@@ -97,6 +99,9 @@ export class Activity {
           parent: this.parent(session),
           spawned: { kind: update.name, said: update.task },
           detail: update.task,
+          // ... and its end is the child's own to say (`childEnded`), never
+          // the turn's that happened to be running when it was sent out.
+          outlivesTurn: true,
         }),
       );
     } else if (update.kind === "childEnded") {

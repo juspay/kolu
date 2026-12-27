@@ -82,12 +82,29 @@ export interface Answering {
  * producers inside it are typed against this instead, so one that builds an
  * event and forgets the field does not compile — which is how a builder that
  * spelled out every field of a tool event once left this one out.
+ *
+ * The same holds for every member added to an event after the door was
+ * recorded ({@link Stated}): optional at the door, and said by every
+ * producer here.
  */
 export type Said<E> = E extends unknown
-  ? "turn" extends keyof E
-    ? E & { readonly turn: string | null | undefined }
-    : E
+  ? ("turn" extends keyof E
+      ? E & { readonly turn: string | null | undefined }
+      : E) &
+      Stated<E>
   : never;
+
+/** The members added to an event after the door was recorded, which the door
+ *  declares optional and this package's own producers must still say — a tool
+ *  event that forgot `outlivesTurn` would strand a helper still at work. */
+type Stated<E> = E extends { readonly _tag: "tool" }
+  ? {
+      readonly outlivesTurn: true | undefined;
+      readonly answered: string | undefined;
+    }
+  : E extends { readonly _tag: "said" }
+    ? { readonly message: string | undefined }
+    : unknown;
 
 export type AgentEvent =
   | {
@@ -103,8 +120,15 @@ export type AgentEvent =
       readonly _tag: "plan";
       readonly entries: ReadonlyArray<PlanStep>;
     } & Answering)
-  /** The agent's prose, one chunk as it arrived. */
-  | ({ readonly _tag: "said"; readonly text: string } & Answering)
+  /** The agent's prose, one chunk as it arrived — and the agent's own name for
+   *  the MESSAGE it is part of (the protocol's `messageId`: a change means a
+   *  new message has started), `undefined` where it gave none. Optional
+   *  because the door is vendored. */
+  | ({
+      readonly _tag: "said";
+      readonly text: string;
+      readonly message?: string | undefined;
+    } & Answering)
   /** What a PERSON said, ONE CHUNK as it arrived — the same unit `said`
    *  carries, because it is the same unit the wire carries. Only a REPLAY
    *  brings these: live, we already know what was sent, because we sent it,
@@ -143,6 +167,14 @@ export type AgentEvent =
        *  once, in its content, and what is then worth folding under it is what
        *  was asked rather than the answer again. */
       readonly asked: string | undefined;
+      /** ... and the call's ANSWER ALONE, folded the same way — `undefined`
+       *  when this frame carries none, and for a call whose reply the product
+       *  draws itself. Its own field for `asked`'s reason, the other way round:
+       *  the answer arrives on a later frame than the arguments and repeats
+       *  none of them, so a fold of the two has to be made where both are
+       *  kept. `detail` is then for a body that is neither (a child agent's
+       *  task words). Optional because the door is vendored. */
+      readonly answered?: string | undefined;
       /** What the call has to SAY while it runs, out of the protocol's content
        *  blocks. Its own field rather than more `detail` because the two answer
        *  different questions — what was asked for, and what is happening. */
@@ -233,6 +265,16 @@ export type AgentEvent =
        * description it was armed with.
        */
       readonly armed: Armed | undefined;
+      /**
+       * ... and that this row's END IS SAID ON ITS OWN CHANNEL — a child
+       * session's card, which that session's own ending closes — so a turn
+       * ending says nothing about it, nor about the calls made inside it while
+       * it is still out.
+       *
+       * `undefined` is "unchanged", like everything beside it; once said, a
+       * row keeps it. Optional because the door is vendored.
+       */
+      readonly outlivesTurn?: true | undefined;
       /**
        * ... and that the TITLE on this frame is a placeholder rather than the
        * call's name (`@kolu/acp/engine`'s `Leg`'s `provisionalTitle`).

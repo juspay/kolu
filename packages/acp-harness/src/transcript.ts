@@ -344,9 +344,18 @@ export interface ToolMove<Row extends AnyRow> {
   readonly parent?: string | undefined;
   readonly spawned?: Partial<Spawned> | undefined;
   readonly armed?: Partial<Armed> | undefined;
+  /** That this row's END IS SAID ON ITS OWN CHANNEL — a child session's card,
+   *  which that session's own ending closes — so a turn ending says nothing
+   *  about it, nor about a call made inside it while it is still running.
+   *  Absent is "unchanged"; once said, a row keeps it. */
+  readonly outlivesTurn?: true | undefined;
   /** The call's ARGUMENTS alone, as folded JSON — what a FAILED call's
    *  disclosure shows, so its error is said once, by its reason. */
   readonly asked?: string | undefined;
+  /** ... and its ANSWER alone, folded the same way. Each half is replaced only
+   *  by a frame that states it, and the row's `detail` is the two together
+   *  ({@link Transcript.tool}). */
+  readonly answered?: string | undefined;
   readonly extra?:
     | Partial<Extract<RowContent<Row>, { kind: "tool" }>>
     | undefined;
@@ -432,8 +441,18 @@ export class Transcript<Row extends AnyRow> {
   #minted = 0;
   /** The row currently being streamed into — the ONE place "still growing" is
    *  recorded. Chunks accumulate into it rather than each becoming a row: what a
-   *  reader wants is one paragraph growing, not forty. */
-  #open: string | null = null;
+   *  reader wants is one paragraph growing, not forty.
+   *
+   *  ... and what was true of that paragraph when it OPENED, in the same value
+   *  so the two cannot disagree: whether it opened outside any turn with nobody
+   *  to say it stopped (`loose` — never marked growing), and the agent's own
+   *  name for the message it is (`message`), so a chunk of the next message
+   *  starts a paragraph of its own ({@link say}). */
+  #open: {
+    readonly key: string;
+    readonly loose: boolean;
+    readonly message: string | undefined;
+  } | null = null;
   /** The turn the agent is ON, as the wire last said — the caller's name for
    *  the prompt whose frames are arriving now ({@link answering}), or `null`
    *  when the last frame belonged to none. Kept beside `#open` because it is
@@ -444,15 +463,24 @@ export class Transcript<Row extends AnyRow> {
    *  it as it stands and a hand-set field would ride straight past the decision
    *  that is supposed to make it. */
   #stranded = new Set<string>();
+  /** ... and the rows whose end is said on THEIR OWN CHANNEL
+   *  ({@link ToolMove.outlivesTurn}), by key — kept beside the rows for the
+   *  same reason, and read by the one rule that asks whose word ends a row
+   *  ({@link #theirsToEnd}). */
+  #outlives = new Set<string>();
   /** The calls whose NAME has been picked, so a later frame's title cannot move
    *  it. What is kept here is only WHETHER the question has been answered; the
    *  answer itself stays in `text` where a reader of the row can see it. */
   #named = new Set<string>();
   /** Each call's arguments as last reported, by key — kept beside the rows
    *  rather than on them: the adapter sends the input on the arming frame and
-   *  the answer on the settling one, and a failed call's disclosure needs the
-   *  first after the second has replaced it. */
+   *  the answer on the settling one, and the fold under the row needs the
+   *  first after the second has arrived. */
   #asked = new Map<string, string>();
+  /** ... and each call's answer as last reported, beside it for the same
+   *  reason the other way round: the settling frame states the answer and
+   *  none of the arguments. */
+  #answered = new Map<string, string>();
   /** Which row said something DIED, by the key of the row it happened to — so
    *  the sentence that arrives a beat after an ending REFINES that notice rather
    *  than minting a second one. BY THE ROW rather than by the task's own id,
@@ -558,8 +586,10 @@ export class Transcript<Row extends AnyRow> {
     this.#rows.clear();
     this.#named.clear();
     this.#asked.clear();
+    this.#answered.clear();
     this.#ended.clear();
     this.#stranded.clear();
+    this.#outlives.clear();
     this.#undelivered.clear();
     this.#refusalMarks.clear();
     this.#outings.clear();
@@ -590,9 +620,12 @@ export class Transcript<Row extends AnyRow> {
         armed?: Armed;
         spawned?: Spawned;
         status?: ToolStatus;
+        stranded?: true;
         startedAt?: string;
       };
-      if (tool.armed !== undefined && tool.armed.ended === null) {
+      // THE EXPORTED RULES, asked rather than spelled again: a strip that
+      // read `armed.ended` alone kept a task a cancel had resolved.
+      if (tool.armed !== undefined && isTaskOut(tool)) {
         out.push({
           row: row.id,
           kind: "task",
@@ -601,12 +634,7 @@ export class Transcript<Row extends AnyRow> {
         });
         continue;
       }
-      if (
-        tool.spawned !== undefined &&
-        tool.status !== undefined &&
-        isRunningStatus(tool.status) &&
-        !this.#stranded.has(row.id)
-      ) {
+      if (tool.spawned !== undefined && isStillRunning(tool)) {
         out.push({
           row: row.id,
           kind: "agent",
@@ -678,8 +706,10 @@ export class Transcript<Row extends AnyRow> {
   forget(key: string): void {
     this.#named.delete(key);
     this.#asked.delete(key);
+    this.#answered.delete(key);
     this.#ended.delete(key);
     this.#stranded.delete(key);
+    this.#outlives.delete(key);
     this.#undelivered.delete(key);
     this.#refusalMarks.delete(key);
     this.#outings.delete(key);
@@ -883,10 +913,29 @@ export class Transcript<Row extends AnyRow> {
     } as unknown as RowContent<Row>);
   }
 
-  /** One chunk of the agent's prose. Appends to the row already open, or opens
-   *  one. */
-  say(text: string): Change<Row> {
-    return this.#grow("agent", text);
+  /**
+   * One chunk of the agent's prose. Appends to the row already open, or opens
+   * one.
+   *
+   * `message` is the agent's own name for the message this chunk is part of:
+   * a chunk naming another message than the one the open paragraph was opened
+   * under closes it and starts the next. Unnamed on either side, nothing
+   * splits.
+   *
+   * `loose` says nobody will ever say this paragraph stopped — it arrives
+   * outside any turn, from an agent that says nothing about one — so a
+   * paragraph it OPENS is never marked growing. Decided when the row opens:
+   * later chunks append to it as usual. Unsaid, both are what they always
+   * were: `say(text)` streams until the turn settles.
+   */
+  say(
+    text: string,
+    options: {
+      readonly message?: string | undefined;
+      readonly loose?: boolean;
+    } = {},
+  ): Change<Row> {
+    return this.#grow("agent", text, options);
   }
 
   /**
@@ -915,26 +964,53 @@ export class Transcript<Row extends AnyRow> {
    * and the agent's answer to them, so an agent chunk appended to an open user
    * row would put the answer inside the question.
    */
-  #grow(kind: "agent" | "user", text: string): Change<Row> {
+  #grow(
+    kind: "agent" | "user",
+    text: string,
+    options: {
+      readonly message?: string | undefined;
+      readonly loose?: boolean;
+    } = {},
+  ): Change<Row> {
     const open = this.#open;
-    const current = open === null ? undefined : this.#rows.get(open);
-    if (open !== null && current !== undefined && current.kind === kind) {
+    const current = open === null ? undefined : this.#rows.get(open.key);
+    const another =
+      open?.message !== undefined &&
+      options.message !== undefined &&
+      open.message !== options.message;
+    if (
+      open !== null &&
+      current !== undefined &&
+      current.kind === kind &&
+      !another
+    ) {
+      // ... and an unnamed paragraph takes the first name a chunk gives it, so
+      // the message after that one still starts a paragraph of its own.
+      this.#open = { ...open, message: open.message ?? options.message };
       // THE PIECE GOES OUT; THE WHOLE IS KEPT. The row here grows by the chunk
       // and what is REPORTED is the chunk and where it belongs.
       const at = textOf(current).length;
-      this.#write(open, {
+      this.#write(open.key, {
         ...contentOf(current),
         text: `${textOf(current)}${text}`,
       } as unknown as RowContent<Row>);
-      return { ...(EMPTY as Change<Row>), appends: [{ of: open, at, text }] };
+      return {
+        ...(EMPTY as Change<Row>),
+        appends: [{ of: open.key, at, text }],
+      };
     }
     // A row that is not there yet is WRITTEN, whole and with its first chunk in
     // it: there is nothing on the far end to append to.
     const closed = this.#close();
-    this.#open = this.#next(kind);
+    const key = this.#next(kind);
+    this.#open = {
+      key,
+      loose: options.loose === true,
+      message: options.message,
+    };
     return plus(
       closed,
-      this.#put(this.#open, { kind, text } as unknown as RowContent<Row>),
+      this.#put(key, { kind, text } as unknown as RowContent<Row>),
     );
   }
 
@@ -950,15 +1026,22 @@ export class Transcript<Row extends AnyRow> {
    * that will never report.
    */
   begins(): Change<Row> {
-    return this.#strand(false);
+    return this.#strand(this.#turnLeaves, true);
   }
 
   /** The turn ended: whatever was streaming has stopped, and so has anything the
-   *  agent announced and never reported back on — except a call that armed a
-   *  background task, which is the one kind of call a turn ending says nothing
-   *  about. */
+   *  agent announced and never reported back on — except a row somebody
+   *  else's word ends ({@link #theirsToEnd}): a background task still out, a
+   *  card whose end is said on its own channel, and the calls running inside
+   *  such a card. */
   settle(): Change<Row> {
-    return plus(this.#close(), this.#strand(false));
+    // ... and NOT a paragraph that opened outside any turn: it is not this
+    // turn's to end, and closing it would cut a message the agent is still
+    // sending in two.
+    return plus(
+      this.#open?.loose === true ? (EMPTY as Change<Row>) : this.#close(),
+      this.#strand(this.#turnLeaves, true),
+    );
   }
 
   /** The CONVERSATION is over — the agent died — and that is a different
@@ -967,7 +1050,10 @@ export class Transcript<Row extends AnyRow> {
    *  came back for, and a rail still pulsing under a process that no longer
    *  exists is the failure every live face is written against. */
   abandon(): Change<Row> {
-    return plus(this.#close(), this.#strand(true));
+    return plus(
+      this.#close(),
+      this.#strand(() => true, false),
+    );
   }
 
   /** ... and the half of that which is true for a turn ending while ANOTHER is
@@ -1014,7 +1100,41 @@ export class Transcript<Row extends AnyRow> {
   }
 
   /**
-   * Mark every call this turn is leaving behind.
+   * WHETHER SOMEBODY ELSE'S WORD ENDS THIS ROW, so a turn ending says nothing
+   * about it — the ONE rule for "still out", asked by the turn's end and by a
+   * card's own ending ({@link tool}).
+   *
+   * Three answers are yes: a background task still out ({@link isTaskOut}); a
+   * row whose end is said on its own channel ({@link ToolMove.outlivesTurn});
+   * and a call made INSIDE such a row while that row is still running, which
+   * is that row's to end and not the turn's.
+   */
+  #theirsToEnd(key: string, row: Row): boolean {
+    const tool = row as Row & {
+      status?: ToolStatus;
+      armed?: Armed;
+      stranded?: true;
+      parent?: string;
+    };
+    if (isTaskOut(tool) || this.#outlives.has(key)) return true;
+    if (tool.parent === undefined || !this.#outlives.has(tool.parent)) {
+      return false;
+    }
+    const parent = this.#rows.get(tool.parent) as
+      | (Row & { status?: ToolStatus; stranded?: true })
+      | undefined;
+    return parent !== undefined && isStillRunning(parent);
+  }
+
+  /** What a TURN'S END leaves behind: every call still running that nobody
+   *  else's word will end. */
+  readonly #turnLeaves = (key: string, row: Row): boolean =>
+    !this.#theirsToEnd(key, row);
+
+  /**
+   * Mark every call still running that `leaves` picks as left behind — at a
+   * turn's end ({@link #turnLeaves}), when the agent dies (everything), and
+   * when a card that outlives its turn ends (what is still running inside it).
    *
    * Its STATUS is left exactly as it came — `pending` is the agent's own word
    * and the row is the record of what it said — and what is added is this end's
@@ -1024,11 +1144,15 @@ export class Transcript<Row extends AnyRow> {
    * ... AND AN AGENT LEFT BEHIND IS A ROW AT THE BOTTOM, which a task left
    * behind is not: a subagent's own calls are filed under the agent that made
    * them, so a fan-out whose agents never report leaves a reader with nothing on
-   * screen that changed. Only at a turn's end, never when the whole agent has
-   * gone (`alsoArmed`) — a dead agent owes a reader ONE sentence about itself,
-   * and six would bury it in its own consequences.
+   * screen that changed. Only when `tell` — a turn's end — never when the whole
+   * agent has gone: a dead agent owes a reader ONE sentence about itself, and
+   * six would bury it in its own consequences. Nor when a card ended: the card's
+   * own ending is the sentence.
    */
-  #strand(alsoArmed: boolean): Change<Row> {
+  #strand(
+    leaves: (key: string, tool: Row & { parent?: string }) => boolean,
+    tell: boolean,
+  ): Change<Row> {
     let change: Change<Row> = EMPTY as Change<Row>;
     for (const [key, row] of this.#rows) {
       if (row.kind !== "tool" || this.#stranded.has(key)) continue;
@@ -1036,13 +1160,14 @@ export class Transcript<Row extends AnyRow> {
         status?: ToolStatus;
         spawned?: Spawned;
         armed?: Armed;
+        parent?: string;
         text: string;
       };
       if (tool.status === undefined || !isRunningStatus(tool.status)) continue;
-      if (!alsoArmed && isTaskOut(tool)) continue;
+      if (!leaves(key, tool)) continue;
       this.#stranded.add(key);
       change = plus(change, this.#put(key, contentOf(row)));
-      if (!alsoArmed && tool.spawned !== undefined) {
+      if (tell && tool.spawned !== undefined) {
         change = plus(
           change,
           this.#dies(key, "agent", sentToDo(tool.spawned, tool.text), STRANDED),
@@ -1093,6 +1218,8 @@ export class Transcript<Row extends AnyRow> {
       move.title === undefined &&
       move.status === undefined &&
       move.detail === undefined &&
+      move.asked === undefined &&
+      move.answered === undefined &&
       move.progress === undefined &&
       move.spawned === undefined &&
       move.extra === undefined &&
@@ -1122,15 +1249,25 @@ export class Transcript<Row extends AnyRow> {
       this.#ended.delete(key);
     }
     if (move.asked !== undefined) this.#asked.set(key, move.asked);
+    if (move.answered !== undefined) this.#answered.set(key, move.answered);
+    if (move.outlivesTurn === true) this.#outlives.add(key);
     const progress = move.progress ?? held?.progress;
-    // A FAILED CALL SAYS WHY ONCE. Its content (`progress`) is the reason the
-    // card shows; the JSON under it is then what was ASKED, and never the answer
-    // again. A failure that said nothing in its content keeps its answer here,
-    // because that is the only place the error is.
+    // WHAT THE CALL WAS ASKED AND WHAT IT ANSWERED, each half as the last
+    // frame that stated it said it: a frame that states one says nothing about
+    // the other, so a frame refines the fold rather than retracting half of it.
+    // A FAILED CALL SAYS WHY ONCE: its content (`progress`) is the reason the
+    // card shows, so the JSON under it is then what was ASKED and never the
+    // answer again. A failure that said nothing in its content keeps its
+    // answer, because that is the only place the error is. A row that has
+    // stated neither half folds what the frame calls its body.
+    const asked = this.#asked.get(key);
+    const answered = this.#answered.get(key);
     const detail =
-      status === "failed" && progress !== undefined && this.#asked.has(key)
-        ? this.#asked.get(key)
-        : (move.detail ?? held?.detail);
+      status === "failed" && progress !== undefined && asked !== undefined
+        ? asked
+        : asked !== undefined || answered !== undefined
+          ? [asked, answered].filter((half) => half !== undefined).join("\n\n")
+          : (move.detail ?? held?.detail);
     const named = this.#named.has(key);
     const renamed =
       held === undefined ? undefined : this.#retitle?.(held, move);
@@ -1264,7 +1401,24 @@ export class Transcript<Row extends AnyRow> {
     }
     // A call reported on again is a call its turn has NOT walked away from.
     this.#stranded.delete(key);
-    return plus(plus(closed, this.#put(key, content)), died);
+    const written = plus(plus(closed, this.#put(key, content)), died);
+    // A ROW THAT OUTLIVES ITS TURN, ENDING, takes with it the calls still
+    // running inside it: nothing is going to report on them now. Said in the
+    // same change and with no notice of their own — the card's ending is the
+    // sentence — and a row inside it that is still somebody else's to end (a
+    // nested card, a task still out) is left to that word.
+    const ending =
+      this.#outlives.has(key) &&
+      (held === undefined || isRunningStatus(held.status)) &&
+      !isRunningStatus(status);
+    if (!ending) return written;
+    return plus(
+      written,
+      this.#strand(
+        (inside, tool) => tool.parent === key && this.#turnLeaves(inside, tool),
+        false,
+      ),
+    );
   }
 
   /**
@@ -1375,9 +1529,9 @@ export class Transcript<Row extends AnyRow> {
     const open = this.#open;
     if (open === null) return EMPTY as Change<Row>;
     this.#open = null;
-    const current = this.#rows.get(open);
+    const current = this.#rows.get(open.key);
     if (current === undefined) return EMPTY as Change<Row>;
-    return this.#put(open, contentOf(current));
+    return this.#put(open.key, contentOf(current));
   }
 
   /** Write a row and report it. */
@@ -1419,7 +1573,7 @@ export class Transcript<Row extends AnyRow> {
         turn: answers ?? undefined,
       },
       {
-        streaming: this.#open === key,
+        streaming: this.#open?.key === key && !this.#open.loose,
         stranded: this.#stranded.has(key),
         resumed: this.#outings.get(key),
       },

@@ -878,6 +878,14 @@ const REAL_CLOCK: Clock = {
 const CANCELLED_UNDER_IT =
   "the turn these words were steered into was cancelled, so they were not sent";
 
+/** ... and what a message the agent DID NOT TAKE is told, on an agent that
+ *  keeps no queue. The agent neither took the words nor said its turn was over,
+ *  and an ordinary prompt now could land in the middle of that turn — so the
+ *  words stay on the row, theirs to send again. Only what is known: whether
+ *  the turn is still running is exactly what the answer did not say. */
+const NOT_TAKEN =
+  "the agent did not take these words into its turn, so they were not sent";
+
 /** ... and what a message that WAITED HERE is told when the CONVERSATION is
  *  over before it could go. The count of them completes the sentence
  *  ({@link settleWaiting}). */
@@ -1434,7 +1442,15 @@ export const startHarness = async <Row extends AnyRow>(
         onTheWire(event.turn);
         if (event.text === "") return;
         heard += 1;
-        report(transcript.say(event.text));
+        report(
+          transcript.say(event.text, {
+            message: event.message,
+            // NOBODY WILL SAY THIS PARAGRAPH STOPPED: no prompt of ours is
+            // unanswered (`undefined` is "cannot say", which is a turn), and
+            // the agent has not said it is in a turn of its own.
+            loose: event.turn === null && agentActivity !== "running",
+          }),
+        );
         return;
       }
       case "userSaid":
@@ -1506,6 +1522,12 @@ export const startHarness = async <Row extends AnyRow>(
       case "activity":
         agentActivity = event.activity;
         if (event.activity !== "running") ownTurnSaid = false;
+        // THE AGENT'S OWN WORD THAT ITS OWN TURN IS OVER is that turn's ending,
+        // told to the transcript as a turn of ours ending is. With a prompt of
+        // ours on the wire, that prompt's ending says it instead.
+        if (event.activity === "idle" && transcript.running() === null) {
+          report(transcript.settle());
+        }
         atWork();
         publish();
         return;
@@ -1589,6 +1611,10 @@ export const startHarness = async <Row extends AnyRow>(
         return;
       case "replayEnded":
         replaying = false;
+        // THE REPLAY'S END ENDS ITS LAST PARAGRAPH: what a kept replay closes
+        // on is history, and nothing of a turn follows it to say so — so the
+        // agent's next words, outside any turn, would be appended to the past.
+        report(transcript.stopSaying());
         // ONE LINE FOR THE WHOLE REPLAY, and it is a count rather than a
         // transcript: a conversation of six hundred frames logging each of
         // them is how a resume becomes the longest thing in the file.
@@ -1685,6 +1711,7 @@ export const startHarness = async <Row extends AnyRow>(
         status: event.status,
         detail: event.detail,
         asked: event.asked,
+        answered: event.answered,
         progress: event.progress,
         diffs: event.diffs,
         locations: event.locations,
@@ -1693,6 +1720,7 @@ export const startHarness = async <Row extends AnyRow>(
         parent: event.parent === undefined ? undefined : toolKey(event.parent),
         spawned: event.spawned,
         armed: event.armed,
+        outlivesTurn: event.outlivesTurn,
         provisional: event.provisional,
       }),
     );
@@ -2622,12 +2650,18 @@ export const startHarness = async <Row extends AnyRow>(
    * their own row as not delivered — and `prompt` means send them the ordinary
    * way, which is the safe direction and the only one this fails in.
    *
-   * THE ONE ANSWER THAT NEEDS THE TICKET is *nothing to steer*. A turn that
-   * simply finished under the steer makes these words an ordinary prompt; a
-   * turn a person STOPPED makes starting a fresh one with them this end
-   * un-cancelling on their behalf. The two are the same answer on the wire and
-   * only the ticket the steer was aimed at tells them apart
+   * THE TWO ANSWERS THAT NEED THE TICKET are *nothing to steer* and *not
+   * taken*. A turn that simply finished under the steer makes these words an
+   * ordinary prompt; a turn a person STOPPED makes starting a fresh one with
+   * them this end un-cancelling on their behalf. The two are the same answer on
+   * the wire and only the ticket the steer was aimed at tells them apart
    * ({@link Turn.stopped}).
+   *
+   * *NOT TAKEN* IS NOT *NOTHING TO STEER*: the agent did not say its turn was
+   * over, so an ordinary prompt goes only to an agent that holds a busy one
+   * behind its turn. To any other it would be a second prompt mid-turn, which
+   * such an agent refuses or takes as a replacement for the turn it is on — so
+   * the words are kept on their row instead, with nothing on the wire.
    */
   const steerInto = async (
     key: string,
@@ -2648,6 +2682,12 @@ export const startHarness = async <Row extends AnyRow>(
       if (aimed.stopped) {
         report(transcript.refused(key));
         notice(CANCELLED_UNDER_IT);
+        publish();
+        return "handled";
+      }
+      if (went === "not-taken" && !queuesWhenBusy) {
+        report(transcript.refused(key, {}, body));
+        notice(NOT_TAKEN);
         publish();
         return "handled";
       }

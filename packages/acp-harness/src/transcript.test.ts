@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { type FixtureRow, published } from "./rows.testlib.ts";
-import { isTaskOut, Transcript } from "./transcript";
+import { isTaskOut, Transcript, toolKey } from "./transcript";
 
 /** A CONVERSATION LIKE KOLU'S CONDUCTOR'S, spelled in the fixture product's
  *  own rows ({@link ./rows.testlib.ts}): a turn the host started is a delivery
@@ -38,38 +38,51 @@ const rowsOf = (
   transcript: Transcript<FixtureRow>,
 ): ReadonlyArray<FixtureRow> => transcript.rows().map(published);
 
-/** One call, armed with its input, then settled with `status` and its answer. */
+/** Both halves, as the fold shows them: what was asked, then what came back. */
+const BOTH = `${ASKED}\n\n${ANSWER}`;
+
+/** One call, armed with its arguments, then settled with `status` and its
+ *  answer alone — the two frames every adapter sends, neither repeating the
+ *  other's half. */
+const settling = (
+  status: "completed" | "failed",
+  progress: string | undefined,
+): Transcript<FixtureRow> => {
+  const transcript = conversation();
+  transcript.tool("c1", { title: "Bash", status: "in_progress", asked: ASKED });
+  transcript.tool("c1", { status, answered: ANSWER, progress });
+  return transcript;
+};
 const settle = (
   status: "completed" | "failed",
   progress: string | undefined,
-): ReadonlyArray<FixtureRow> => {
-  const transcript = conversation();
-  transcript.tool("c1", {
-    title: "Bash",
-    status: "in_progress",
-    detail: ASKED,
-    asked: ASKED,
-  });
-  transcript.tool("c1", {
-    status,
-    detail: ANSWER,
-    progress,
-  });
-  return rowsOf(transcript);
-};
+): ReadonlyArray<FixtureRow> => rowsOf(settling(status, progress));
 
 describe("the folded JSON of a call", () => {
   it("is what was asked once the call FAILED with a reason", () => {
     expect(detailOf(settle("failed", "```\nexit 1\n```"))).toBe(ASKED);
   });
 
-  it("keeps the answer for a failure that said nothing else", () => {
+  it("is both halves for a failure that said nothing else", () => {
     // Its answer is then the only place the error is.
-    expect(detailOf(settle("failed", undefined))).toBe(ANSWER);
+    expect(detailOf(settle("failed", undefined))).toBe(BOTH);
   });
 
-  it("is the newest report for a call that did not fail", () => {
-    expect(detailOf(settle("completed", "done"))).toBe(ANSWER);
+  it("keeps what was asked when the answer arrives on a frame of its own", () => {
+    expect(detailOf(settle("completed", "done"))).toBe(BOTH);
+  });
+
+  it("keeps both through a frame that says only a status", () => {
+    const transcript = settling("completed", "done");
+    transcript.tool("c1", { status: "completed", progress: "done again" });
+    expect(detailOf(rowsOf(transcript))).toBe(BOTH);
+  });
+
+  it("takes arguments stated again in place of the earlier ones", () => {
+    const transcript = settling("completed", "done");
+    const again = JSON.stringify({ command: "true" }, null, 2);
+    transcript.tool("c1", { asked: again });
+    expect(detailOf(rowsOf(transcript))).toBe(`${again}\n\n${ANSWER}`);
   });
 });
 
@@ -426,6 +439,224 @@ describe("whether a background task is still out", () => {
 
   it("is nothing at all for a call that armed no task", () => {
     expect(isTaskOut({ status: "in_progress" })).toBe(false);
+  });
+});
+
+/**
+ * A HELPER AGENT WHOSE END IS SAID ON ITS OWN CHANNEL — a child session's card,
+ * which its own `childEnded` closes. A turn ending says nothing about it, nor
+ * about the calls made inside it while it is still out.
+ */
+describe("a call that outlives its turn", () => {
+  const CARD = "acp-agent:kid";
+  const sendOut = (transcript: Transcript<FixtureRow>): void => {
+    transcript.tool(CARD, {
+      title: "Explorer",
+      status: "in_progress",
+      spawned: { kind: "Explorer", said: "look around" },
+      outlivesTurn: true,
+    });
+  };
+  const inside = (transcript: Transcript<FixtureRow>): void => {
+    transcript.tool("inner", {
+      title: "Read",
+      status: "in_progress",
+      parent: toolKey(CARD),
+    });
+  };
+  const tool = (
+    transcript: Transcript<FixtureRow>,
+    id: string,
+  ): FixtureRow | undefined =>
+    rowsOf(transcript).find((row) => row.id === toolKey(id));
+  const strandedOf = (row: FixtureRow | undefined): boolean | undefined =>
+    row?.kind === "tool" ? row.stranded : undefined;
+  const notices = (transcript: Transcript<FixtureRow>): ReadonlyArray<string> =>
+    rowsOf(transcript).flatMap((row) =>
+      row.kind === "notice" ? [row.text] : [],
+    );
+
+  it("survives the turn's end and the next turn's start, and stays on the strip", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    transcript.settle();
+    transcript.begins();
+
+    expect(strandedOf(tool(transcript, CARD))).toBeUndefined();
+    expect(notices(transcript)).toEqual([]);
+    expect(transcript.watching()).toMatchObject([
+      { row: toolKey(CARD), kind: "agent", name: "look around" },
+    ]);
+
+    transcript.tool(CARD, { status: "completed" });
+    expect(transcript.watching()).toEqual([]);
+    expect(notices(transcript)).toEqual([]);
+  });
+
+  it("keeps the calls made inside it while it runs, and strands them when it ends first", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    inside(transcript);
+    transcript.settle();
+    transcript.begins();
+    expect(strandedOf(tool(transcript, "inner"))).toBeUndefined();
+
+    const ended = transcript.tool(CARD, { status: "completed" });
+    expect(strandedOf(tool(transcript, "inner"))).toBe(true);
+    // ... in the SAME change as the card's ending, with no notice of its own.
+    expect(
+      ended.upserts.flatMap((row) =>
+        row.id === toolKey("inner") && row.kind === "tool"
+          ? [row.stranded]
+          : [],
+      ),
+    ).toEqual([true]);
+    expect(notices(transcript)).toEqual([]);
+  });
+
+  it("leaves a task still out and a nested card inside it to their own word when it ends", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    transcript.tool("task-inside", {
+      title: "Monitor",
+      status: "in_progress",
+      parent: toolKey(CARD),
+      armed: {
+        task: "t1",
+        description: "watch the build",
+        ended: null,
+        report: null,
+      },
+    });
+    transcript.tool("acp-agent:grandchild", {
+      title: "Explorer",
+      status: "in_progress",
+      parent: toolKey(CARD),
+      spawned: { kind: "Explorer", said: "look deeper" },
+      outlivesTurn: true,
+    });
+    transcript.tool(CARD, { status: "completed" });
+
+    expect(strandedOf(tool(transcript, "task-inside"))).toBeUndefined();
+    expect(
+      strandedOf(tool(transcript, "acp-agent:grandchild")),
+    ).toBeUndefined();
+    expect(transcript.watching().map((one) => one.kind)).toEqual([
+      "task",
+      "agent",
+    ]);
+  });
+
+  it("is left behind like everything else when the agent dies", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    inside(transcript);
+    transcript.abandon();
+    expect(strandedOf(tool(transcript, CARD))).toBe(true);
+    expect(strandedOf(tool(transcript, "inner"))).toBe(true);
+    expect(transcript.watching()).toEqual([]);
+  });
+});
+
+describe("the strip above the scroll", () => {
+  const armedCall = (transcript: Transcript<FixtureRow>): void => {
+    transcript.tool("watch", {
+      title: "Monitor",
+      status: "in_progress",
+      armed: {
+        task: "t1",
+        description: "watch the build",
+        ended: null,
+        report: null,
+      },
+    });
+  };
+
+  it("drops a task whose call a cancel resolved without an ending", () => {
+    const transcript = conversation();
+    armedCall(transcript);
+    expect(transcript.watching().map((one) => one.kind)).toEqual(["task"]);
+    transcript.tool("watch", { status: "failed" });
+    expect(transcript.watching()).toEqual([]);
+  });
+
+  it("drops a task the dead agent left behind", () => {
+    const transcript = conversation();
+    armedCall(transcript);
+    transcript.abandon();
+    expect(transcript.watching()).toEqual([]);
+  });
+});
+
+/**
+ * A PARAGRAPH IS "ARRIVING" ONLY WHILE SOMEBODY WILL SAY IT STOPPED. Outside a
+ * turn nobody ends it, so a paragraph opened there is never marked growing;
+ * and the agent's own message id says where one message ends and the next
+ * begins.
+ */
+describe("a paragraph the agent says outside a turn", () => {
+  const agentRows = (
+    transcript: Transcript<FixtureRow>,
+  ): ReadonlyArray<FixtureRow> =>
+    rowsOf(transcript).filter((row) => row.kind === "agent");
+  const streamingOf = (row: FixtureRow | undefined): boolean | undefined =>
+    row?.kind === "agent" ? row.streaming : undefined;
+  const said = (transcript: Transcript<FixtureRow>): ReadonlyArray<string> =>
+    rowsOf(transcript).flatMap((row) =>
+      row.kind === "agent" ? [row.text] : [],
+    );
+
+  it("is never marked growing, takes its later chunks, and a tool frame still closes it", () => {
+    const transcript = conversation();
+    transcript.say("a late ", { loose: true });
+    const second = transcript.say("report", { loose: true });
+    const [first] = agentRows(transcript);
+    expect(second.appends.map((one) => one.of)).toEqual([first?.id]);
+    expect(agentRows(transcript)).toMatchObject([{ text: "a late report" }]);
+    expect(streamingOf(agentRows(transcript)[0])).toBeUndefined();
+
+    transcript.tool("c1", { title: "Bash", status: "completed" });
+    transcript.say("after the call", { loose: true });
+    expect(said(transcript)).toEqual(["a late report", "after the call"]);
+  });
+
+  it("is not cut by our own turn settling: the same message goes on in the same row, and a tool frame still ends it", () => {
+    // A late chunk can be read before our own turn's answer is handled; the
+    // turn's end is not this paragraph's to end.
+    const transcript = conversation();
+    transcript.say("a late ", { loose: true, message: "m1" });
+    transcript.settle();
+    transcript.say("report", { loose: true, message: "m1" });
+    expect(said(transcript)).toEqual(["a late report"]);
+
+    transcript.tool("c1", { title: "Bash", status: "completed" });
+    transcript.say("more", { loose: true, message: "m1" });
+    expect(said(transcript)).toEqual(["a late report", "more"]);
+  });
+
+  it("takes the first message id a chunk gives an unnamed paragraph, and splits at the next", () => {
+    const transcript = conversation();
+    transcript.say("unnamed ");
+    transcript.say("then named", { message: "m1" });
+    transcript.say("another", { message: "m2" });
+    expect(said(transcript)).toEqual(["unnamed then named", "another"]);
+  });
+
+  it("splits where the agent's message id changes, and only there", () => {
+    const transcript = conversation();
+    transcript.say("one ", { message: "m1" });
+    transcript.say("message", { message: "m1" });
+    transcript.say("another", { message: "m2" });
+    transcript.say(" and more");
+    expect(said(transcript)).toEqual(["one message", "another and more"]);
+  });
+
+  it("streams, unasked, until the turn settles — as it always did", () => {
+    const transcript = conversation();
+    transcript.say("growing");
+    expect(streamingOf(agentRows(transcript)[0])).toBe(true);
+    transcript.settle();
+    expect(streamingOf(agentRows(transcript)[0])).toBeUndefined();
   });
 });
 

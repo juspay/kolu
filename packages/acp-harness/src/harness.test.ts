@@ -570,6 +570,14 @@ const FIXTURE_DIALECT: NonNullable<Leg["nativeActivity"]> = {
             update: { kind: "child", id, name: "Explorer", task: "look" },
           },
         };
+      case "fixture_child_ended":
+        return {
+          kind: "activity",
+          value: {
+            session,
+            update: { kind: "childEnded", id, state: "completed" },
+          },
+        };
       default:
         return null;
     }
@@ -932,6 +940,59 @@ describe("one conversation with a real agent", () => {
     ]);
   });
 
+  test("a child still out when its turn ends stays shown as working until its own word ends it", async () => {
+    const running = await open("agent.ts", {
+      leg: { ...leg, nativeActivity: FIXTURE_DIALECT },
+    });
+    const card = 'tool:acp-agent:"helper"';
+    const stranded = (): ReadonlyArray<string> =>
+      running
+        .rows()
+        .flatMap((row) =>
+          row.kind === "tool" && row.stranded === true ? [row.id] : [],
+        );
+    const strip = (): ReadonlyArray<string> =>
+      running.harness.state().watching.map((one) => one.row);
+
+    await running.harness.prompt(typed("childOut", []), false);
+    await settled(running, "the turn that sent the helper out never ended");
+    expect(strip()).toEqual([card]);
+    expect(stranded()).toEqual([]);
+    expect(textOfKind(running, "notice")).toEqual([]);
+
+    // AN ORDINARY TURN IN BETWEEN says nothing about it either.
+    await running.harness.prompt(typed("hello", []), false);
+    await settled(running, "the ordinary turn never ended");
+    expect(strip()).toEqual([card]);
+    expect(stranded()).toEqual([]);
+
+    await running.harness.prompt(typed("childBack", []), false);
+    await settled(running, "the turn the helper came back in never ended");
+    expect(strip()).toEqual([]);
+    const back = running.rows().find((row) => row.id === card);
+    expect(back?.kind === "tool" ? back.status : null).toBe("completed");
+    expect(textOfKind(running, "notice")).toEqual([]);
+  });
+
+  test("words that arrive after the answer, with nobody to say they stopped, read as finished — one row per message", async () => {
+    const running = await open("agent.ts");
+    await running.harness.prompt(typed("lateReports", []), false);
+    await until("the late reports arrived", () =>
+      textOfKind(running, "agent").join("").endsWith("another report"),
+    );
+    await settled(running, "the turn never ended");
+    expect(textOfKind(running, "agent")).toEqual([
+      "answered",
+      "a late report",
+      "another report",
+    ]);
+    expect(
+      running
+        .rows()
+        .filter((row) => row.kind === "agent" && row.streaming === true),
+    ).toEqual([]);
+  });
+
   test("a background task outlives its turn and its death lands as a notice", async () => {
     const running = await open("agent.ts");
     await running.harness.prompt(typed("background", []), false);
@@ -975,6 +1036,16 @@ describe("one conversation with a real agent", () => {
       about: "remote:prod",
       did: "fix-parser",
     });
+  });
+
+  test("a call's fold keeps what it was asked when its answer arrives alone", async () => {
+    const running = await open("agent.ts");
+    await running.harness.prompt(typed("twoHalves", []), false);
+    await settled(running, "the turn never ended");
+    const call = running.rows().find((row) => row.kind === "tool");
+    expect(call?.kind === "tool" ? call.detail : null).toBe(
+      `${JSON.stringify({ command: "ls" }, null, 2)}\n\n${JSON.stringify("a\nb", null, 2)}`,
+    );
   });
 
   test("a turn the agent refuses marks the row refused and leaves the conversation alive", async () => {
@@ -2259,16 +2330,18 @@ const flag = (value: unknown, ...keys: ReadonlyArray<string>): unknown =>
  *  agent kolu cannot actually steer. The timeout is the one thing shortened —
  *  a deadline is what a *silent* agent costs this suite, and nothing here is
  *  silent. */
+const STEERING: NonNullable<Leg["steering"]> = {
+  method: "_session/steering",
+  meta: { steering: { idleBehavior: "promptRequired" } },
+  timeout: "5 seconds",
+  taken: (answered) => flag(answered, "outcome") === "injected",
+  noTurn: (answered) => flag(answered, "outcome") === "promptRequired",
+  advertised: (initialized) =>
+    flag(initialized, "_meta", "steering", "supported") === true,
+};
 const steersLeg: Leg = {
   ...leg,
-  steering: {
-    method: "_session/steering",
-    meta: { steering: { idleBehavior: "promptRequired" } },
-    timeout: "5 seconds",
-    taken: (answered) => flag(answered, "outcome") === "injected",
-    advertised: (initialized) =>
-      flag(initialized, "_meta", "steering", "supported") === true,
-  },
+  steering: STEERING,
   queues: (initialized) =>
     flag(
       initialized,
@@ -2511,6 +2584,137 @@ describe("putting a message INTO the turn that is running", () => {
     // enthusiasm.
     const running = await open("agent.ts");
     expect(running.harness.state().steers).toBe(false);
+  });
+});
+
+/**
+ * A STEER HAS THREE OUTCOMES: taken, nothing was running, and NEITHER — the
+ * agent did not take the words and did not say its turn was over. The third
+ * is not the second: for an agent that keeps no queue, sending the words as an
+ * ordinary prompt then puts a second prompt on the wire while the turn runs.
+ */
+describe("words a running turn did not take", () => {
+  const NOT_TAKEN =
+    "the agent did not take these words into its turn, so they were not sent";
+  /** {@link steersLeg}, with or without its reading of "nothing was running",
+   *  over an agent that does or does not hold a busy prompt. */
+  const steering = (over: {
+    readonly noTurn: boolean;
+    readonly queues: boolean;
+  }): Leg => {
+    const { noTurn: _noTurn, ...cannotSay } = STEERING;
+    return {
+      ...steersLeg,
+      steering: over.noTurn ? STEERING : cannotSay,
+      queues: over.queues ? steersLeg.queues : () => false,
+    };
+  };
+  const bodiesWith = async (running: Running, words: string): Promise<number> =>
+    ((await asked(running, "prompts")) as ReadonlyArray<string>).filter(
+      (body) => body.includes(words),
+    ).length;
+  const noticesOf = (running: Running): ReadonlyArray<string> =>
+    textOfKind(running, "notice");
+
+  test("on an agent that keeps no queue, are kept on their row and never sent mid-turn", async () => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: true, queues: false }),
+      args: ["--no-queue", "--steer-fails"],
+    });
+    await running.harness.prompt(typed("slow", []), false);
+    // NOT ASKED TO STEER: an agent that keeps no queue takes a busy send
+    // through steering whether or not anybody asked.
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      false,
+    );
+    expect(deliveryOf(running, second.rowId)).toBe("refused");
+    expect(noticesOf(running).filter((one) => one === NOT_TAKEN)).toHaveLength(
+      1,
+    );
+    expect(
+      noticesOf(running).filter((one) =>
+        one.startsWith("the turn could not be run"),
+      ),
+    ).toEqual([]);
+
+    // ... and the turn it was aimed at is still the agent's own business: this
+    // agent's `slow` ends only by a cancel.
+    await running.harness.cancel();
+    await settled(running, "the running turn never ended");
+    expect(await bodiesWith(running, "the second words")).toBe(0);
+
+    // SEND AGAIN delivers them, once.
+    await running.harness.sendAgain(second.rowId, "the second words", []);
+    await settled(running, "the sent-again words never ended");
+    expect(deliveryOf(running, second.rowId)).toBeUndefined();
+    expect(await bodiesWith(running, "the second words")).toBe(1);
+  });
+
+  test("on an agent that queues, go as an ordinary prompt behind the running turn", async () => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: true, queues: true }),
+      args: ["--steer-fails"],
+    });
+    const first = await running.harness.prompt(typed("slow", []), false);
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      true,
+    );
+    await settled(running, "the two turns never ended");
+    expect(
+      running.history.some((rows) =>
+        rows.some(
+          (row) => row.id === second.rowId && "queued" in row && row.queued,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      [first.rowId, second.rowId].map(
+        (row) => running.ended.find((one) => one.row === row)?.outcome,
+      ),
+    ).toEqual(["ended", "ended"]);
+    expect(noticesOf(running)).toEqual([]);
+  });
+
+  test.each([
+    { queues: true, args: ["--steer-lost"] },
+    { queues: false, args: ["--no-queue", "--steer-lost"] },
+  ])("a steer that lost the race to the turn's end is an ordinary prompt (queues: $queues)", async ({
+    queues,
+    args,
+  }) => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: true, queues }),
+      args,
+    });
+    await running.harness.prompt(typed("slow", []), false);
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      true,
+    );
+    await settled(running, "the words never ran");
+    expect(deliveryOf(running, second.rowId)).toBeUndefined();
+    expect(running.ended.find((one) => one.row === second.rowId)?.outcome).toBe(
+      "ended",
+    );
+    expect(await bodiesWith(running, "the second words")).toBe(1);
+  });
+
+  test("a leg that cannot say nothing was running keeps the words, on an agent with no queue", async () => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: false, queues: false }),
+      args: ["--no-queue", "--steer-lost"],
+    });
+    await running.harness.prompt(typed("slow", []), false);
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      true,
+    );
+    await settled(running, "the running turn never ended");
+    expect(deliveryOf(running, second.rowId)).toBe("refused");
+    expect(noticesOf(running)).toContain(NOT_TAKEN);
+    expect(await bodiesWith(running, "the second words")).toBe(0);
   });
 });
 
@@ -3026,6 +3230,17 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     }
     return running;
   };
+
+  test("ends its last paragraph when the agent says it is idle", async () => {
+    const running = await ownTurnRunning();
+    await settled(running, "the agent's own turn never ended");
+    expect(textOfKind(running, "agent").join("")).toContain("own-turn: done");
+    expect(
+      running
+        .rows()
+        .filter((row) => row.kind === "agent" && row.streaming === true),
+    ).toEqual([]);
+  });
 
   test("is a turn in flight: the conversation is working until the agent says it is idle", async () => {
     const running = await ownTurnRunning();

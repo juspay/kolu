@@ -1614,6 +1614,20 @@ When(
 );
 
 Then(
+  "that tool card's payload should hold {string} and then {string}",
+  async function (this: KoluWorld, asked: string, answered: string) {
+    const body =
+      (await this.page.locator(TOOL_DETAIL).last().textContent()) ?? "";
+    const at = body.indexOf(asked);
+    assert.ok(at >= 0, `the payload does not hold ${asked}:\n${body}`);
+    assert.ok(
+      body.indexOf(answered, at + asked.length) > at,
+      `the payload does not hold ${answered} after ${asked}:\n${body}`,
+    );
+  },
+);
+
+Then(
   "that tool card should keep the payload inside it",
   async function (this: KoluWorld) {
     const chain = await widthChain(this);
