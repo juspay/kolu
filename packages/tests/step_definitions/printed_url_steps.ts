@@ -608,6 +608,72 @@ Then(
 const SCROLLBACK_TIMEOUT = 30_000;
 
 When(
+  "I scroll the terminal back until the hyperlink text {string} is on screen",
+  { timeout: SCROLLBACK_TIMEOUT + 10_000 },
+  async function (this: KoluWorld, text: string) {
+    // Page up as a person does (Shift+PageUp, a scroll input the scroll lock
+    // honours, so it holds the view where they scrolled it). Each time the view
+    // nears the top of what the page holds, its backfill fetches older lines
+    // from the daemon and splices them in above. Keep going until `text` sits
+    // in the view.
+    await this.focusForTyping(ACTIVE_TERMINAL);
+    await pollFor({
+      observe: async () => {
+        for (let i = 0; i < 5; i++)
+          await this.page.keyboard.press("Shift+PageUp");
+        return this.page.evaluate(
+          ({ sel, target }) => {
+            type Term = {
+              rows: number;
+              buffer: {
+                active: {
+                  length: number;
+                  viewportY: number;
+                  getLine(
+                    y: number,
+                  ): { translateToString(trim?: boolean): string } | undefined;
+                };
+              };
+            };
+            const term = (
+              document.querySelector(sel) as
+                | (HTMLElement & { __xterm?: Term })
+                | null
+            )?.__xterm;
+            if (!term) return null;
+            const { active } = term.buffer;
+            let row = -1;
+            for (let y = 0; y < active.length && row < 0; y++) {
+              if (active.getLine(y)?.translateToString(true).includes(target))
+                row = y;
+            }
+            return {
+              row,
+              viewportY: active.viewportY,
+              rows: term.rows,
+              length: active.length,
+              top: active.getLine(active.viewportY)?.translateToString(true),
+            };
+          },
+          { sel: ACTIVE_TERMINAL, target: text },
+        );
+      },
+      isDone: (at) =>
+        at !== null &&
+        at.row >= at.viewportY &&
+        at.row < at.viewportY + at.rows,
+      timeoutMs: SCROLLBACK_TIMEOUT,
+      intervalMs: 200,
+      onTimeout: (last, ms) =>
+        new Error(
+          `"${text}" never came into view within ${ms}ms of scrolling up; last=${JSON.stringify(last)}`,
+        ),
+    });
+    await this.waitForFrame();
+  },
+);
+
+When(
   "I hover the hyperlink text {string}",
   async function (this: KoluWorld, text: string) {
     const point = await resolveWebLinkPoint(this, text);
