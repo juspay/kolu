@@ -23,7 +23,7 @@
     "@kolu/surface-daemon-supervisor": "workspace:*",
     "@kolu/terminal-protocol": "workspace:*",
     "@kolu/xterm-kit": "workspace:*",
-    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/addon-serialize": "workspace:*",
     "@xterm/headless": "^6.0.0",
     "effect": "catalog:",
     "node-pty": "github:juspay/node-pty#feat/foreground-pid-dist",

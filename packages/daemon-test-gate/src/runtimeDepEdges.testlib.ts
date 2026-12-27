@@ -166,7 +166,11 @@ export function workspacePackageExtensions(
     parsed.packageExtensions ?? {},
   )) {
     const deps: Record<string, string> = {};
-    for (const section of ["dependencies", "optionalDependencies"]) {
+    for (const section of [
+      "dependencies",
+      "optionalDependencies",
+      "peerDependencies",
+    ]) {
       const entries = extension[section];
       if (entries === undefined || typeof entries !== "object") continue;
       for (const [dep, spec] of Object.entries(

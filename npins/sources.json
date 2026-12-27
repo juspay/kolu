@@ -104,6 +104,20 @@
       "revision": "2f1fcd73f43b909d1d5e96123516e599b9aaaa88",
       "url": "https://github.com/rhaiscript/lsp/archive/2f1fcd73f43b909d1d5e96123516e599b9aaaa88.tar.gz",
       "hash": "sha256-cgcOjlCYMMGNnI2uUBubX6xbntTKj5F+C1Yi/GVtSQ4="
+    },
+    "xterm-addon-serialize": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "srid",
+        "repo": "xterm.js"
+      },
+      "branch": "serialize-osc8-hyperlinks",
+      "submodules": false,
+      "revision": "2900598332ef6c8af373fde926705e23e719fc52",
+      "url": "https://github.com/srid/xterm.js/archive/2900598332ef6c8af373fde926705e23e719fc52.tar.gz",
+      "hash": "sha256-iLaIKQpggmWVi+WmOjn8ZavPE2HNus/vDB5IAvFnXRo=",
+      "frozen": true
     }
   },
   "version": 7
