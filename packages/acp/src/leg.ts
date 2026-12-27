@@ -310,10 +310,17 @@ export interface Background {
  * agent's list has no corner) and a row that drew only the count is the
  * other. Both are the losing direction this can afford: the picker's row
  * says nothing for them.
+ *
+ * `childOf` is the third, and it is not drawn: the conversation that SENT
+ * this one out, for an agent that keeps a helper's own conversation in the
+ * same listing. Such a conversation is part of another rather than an earlier
+ * chat, so it is never offered as one and a boot never adopts it. Absent or
+ * `null`, the entry is a conversation of its own.
  */
 export interface ListedFacts {
   readonly messageCount: number | null;
   readonly supersededBy: string | null;
+  readonly childOf?: string | null;
 }
 
 /**

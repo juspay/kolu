@@ -37,7 +37,7 @@ import {
   refusalData,
   saidOf,
 } from "./agent.ts";
-import { SAYS_NOTHING } from "./testlib/legs.ts";
+import { LISTS_CHILDREN, SAYS_NOTHING } from "./testlib/legs.ts";
 import type { AgentEvent, Stored } from "./events.ts";
 import type { Memory } from "./memory.ts";
 
@@ -91,6 +91,40 @@ describe("which conversation a boot opens in", () => {
   test("nothing at all, when the directory has no conversations", () => {
     // Which is the caller's cue to start a fresh one rather than to load.
     expect(adopt("a", [])).toBeUndefined();
+  });
+});
+
+describe("a conversation a helper agent was sent out in", () => {
+  test("is not an earlier chat: the list leaves it out and a boot adopts the conversation that sent it", async () => {
+    // THE HELPER'S CONVERSATION IS THE NEWEST, which is exactly why it would
+    // have been the one a boot came back to.
+    const entered = Promise.withResolvers<string>();
+    const agent = await Effect.runPromise(
+      make({
+        id: "stored-agent",
+        leg: LISTS_CHILDREN,
+        command: process.execPath,
+        args: [
+          join(import.meta.dirname, "fixtures/agent.ts"),
+          "--stored",
+          "--stored-child",
+        ],
+        cwd: process.cwd(),
+        tools: () => [],
+        memory: REMEMBERS_NOTHING,
+        onEvent: (event) => {
+          if (event._tag === "session") entered.resolve(event.id);
+        },
+      }),
+    );
+    try {
+      await Effect.runPromise(agent.boot);
+      expect(await entered.promise).toBe("stored-1");
+      const listed = await Effect.runPromise(agent.sessions);
+      expect(listed.map((one) => one.id)).toEqual(["stored-1"]);
+    } finally {
+      await Effect.runPromise(agent.stop);
+    }
   });
 });
 

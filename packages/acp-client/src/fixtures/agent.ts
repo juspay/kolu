@@ -212,6 +212,11 @@ const oddSignIns = process.argv.includes("--odd-sign-ins");
  * ask about the picker wants the agent that keeps nothing.
  */
 const storedSessions = process.argv.includes("--stored");
+/** `--stored-child`: the listing also holds a HELPER's own conversation, the
+ *  newest of all, marked in a corner of its entry's `_meta` as sent out by
+ *  `stored-1` — the shape of an agent that keeps a subagent's conversation
+ *  beside the one that sent it. */
+const storedChild = process.argv.includes("--stored-child");
 
 /** Whether the handshake is answered only after a pause, so a client has a
  *  bring-up in flight long enough to abandon it. */
@@ -794,6 +799,17 @@ function handle(message: Message): void {
                 title: "the conversation before this one",
                 updatedAt: "2026-01-02T00:00:00.000Z",
               },
+              ...(storedChild
+                ? [
+                    {
+                      sessionId: "stored-helper-1",
+                      cwd: process.cwd(),
+                      title: "a helper's own conversation",
+                      updatedAt: "2026-01-03T00:00:00.000Z",
+                      _meta: { corner: { childOf: "stored-1" } },
+                    },
+                  ]
+                : []),
             ]
           : [],
       });
