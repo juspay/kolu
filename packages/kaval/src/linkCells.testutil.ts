@@ -1,6 +1,8 @@
 /** Paints bytes into a headless terminal and reads its hyperlinks (OSC 8) by
- *  text, for tests that check a link survived a snapshot. A cell's link is read
- *  through `@kolu/xterm-kit`'s one pinned reader of xterm's link internals. */
+ *  text, for tests that check a link survived a snapshot. Everything here reads
+ *  the NORMAL screen — where text is found, where the cursor is, and the cell —
+ *  because `@kolu/xterm-kit`'s one pinned reader of xterm's link internals,
+ *  `cellLink`, reads that buffer. */
 
 import { createRequire } from "node:module";
 import { cellLink } from "@kolu/xterm-kit/linkInternals.testutil";
@@ -24,12 +26,13 @@ export async function painted(
   return term;
 }
 
-/** Where `text` first appears in the buffer (row, column), or `undefined`. */
+/** Where `text` first appears on the normal screen (row, column), or
+ *  `undefined`. */
 function findText(
   term: HeadlessTerminal,
   text: string,
 ): { row: number; col: number } | undefined {
-  const buffer = term.buffer.active;
+  const buffer = term.buffer.normal;
   for (let row = 0; row < buffer.length; row++) {
     const col =
       buffer.getLine(row)?.translateToString(true).indexOf(text) ?? -1;
@@ -38,19 +41,20 @@ function findText(
   return undefined;
 }
 
-/** The link address under each character of the first `text` in the buffer. */
+/** The link address under each character of the first `text` on the normal
+ *  screen. */
 export function linksOfText(
   term: HeadlessTerminal,
   text: string,
 ): (string | undefined)[] {
   const at = findText(term, text);
-  expect(at, `"${text}" is in the buffer`).toBeDefined();
+  expect(at, `"${text}" is on the normal screen`).toBeDefined();
   return Array.from(text, (_, i) => cellLink(term, at!.row, at!.col + i).uri);
 }
 
-/** The link address of the cell just left of the cursor: the one the last
- *  printed character landed in. */
+/** The link address of the normal-screen cell just left of its cursor: the one
+ *  the last printed character landed in. */
 export function linkLeftOfCursor(term: HeadlessTerminal): string | undefined {
-  const buffer = term.buffer.active;
+  const buffer = term.buffer.normal;
   return cellLink(term, buffer.baseY + buffer.cursorY, buffer.cursorX - 1).uri;
 }
