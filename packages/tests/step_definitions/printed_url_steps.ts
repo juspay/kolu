@@ -603,6 +603,10 @@ Then(
   },
 );
 
+/** How long scrolling back may take to page older history in: one fetch per
+ *  scroll, each a round trip to the daemon. */
+const SCROLLBACK_TIMEOUT = 30_000;
+
 When(
   "I hover the hyperlink text {string}",
   async function (this: KoluWorld, text: string) {

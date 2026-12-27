@@ -109,6 +109,25 @@ Feature: Printed URL joins the scanner (PRT4)
     And no browser dialog should have appeared
     And there should be no page errors
 
+  Scenario: A hyperlink in scrolled-back lines opens its own address after a reload
+    # A reload paints only the recent screenful (1,000 lines); older lines come
+    # back from the daemon as you scroll up, are parsed in a scratch terminal
+    # and moved into the page's. The second link takes the reloaded page's
+    # first link number, the number the scratch gives the older link too: the
+    # older link must still open its own address. It also fails if either
+    # server hop drops the page's request for links in history.
+    When I print a hyperlink to "http://osc8.kolu-e2e.test/older" reading "older docs"
+    And I run "seq 1 1500"
+    And I print a hyperlink to "http://osc8.kolu-e2e.test/newer" reading "newer docs"
+    And I reload the page and wait for ready
+    And I scroll the terminal back until the hyperlink text "older docs" is on screen
+    And I hover the hyperlink text "older docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/older"
+    When I click the hyperlink text "older docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/older"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
   Scenario: A hyperlink to a loopback address raises the join card
     When I print a hyperlink to "http://localhost:8134/app" reading "open the app"
     And I click the hyperlink text "open the app"
