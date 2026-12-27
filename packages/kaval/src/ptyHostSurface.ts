@@ -212,10 +212,11 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  and restores) rather than serving frames the peer cannot read. */
 /*  OSC 8 hyperlinks in history (kolu#2448): `getHistory` input gains an
  *  OPTIONAL `hyperlinks: true`, and it rides with NO bump — the `commandRooted`
- *  call above. A chunk is parsed in the reader's scratch terminal and its rows
- *  are moved into the live buffer, which is right for a link only in a reader
- *  that translates link numbers, so links are served only to a caller that
- *  asks. Its absence degrades to EXACTLY the pre-#2448 reading in both skew
+ *  call above. Links are served only to a caller that asks. A reader that
+ *  parses a chunk and moves its rows into another terminal (the browser's
+ *  backfill) must translate the link numbers as it does; a reader of the bytes
+ *  (a pager, an MCP caller) may ask and gets the link sequences in them. Its
+ *  absence degrades to EXACTLY the pre-#2448 reading in both skew
  *  directions: a survivor daemon strips the unknown key and its serializer
  *  writes no links anyway, and a caller that never sends it (an older client,
  *  the TUI, a CLI pager) gets a chunk with no links. A bump would recycle a
@@ -1229,9 +1230,10 @@ export const ptyHostSurface = defineSurface({
           // client / the self-seeding pager — fail-open (never sees `stale`).
           epoch: Schema.optionalKey(NonNegativeInt),
           // `hyperlinks` (optional · no bump, see the note on the contract
-          // version) — the reader asks for the chunk's hyperlinks (OSC 8). Only
-          // a reader that translates link numbers as it splices a chunk in may
-          // ask; absent, the chunk is written with no links. "No" has one
+          // version) — the reader asks for the chunk's hyperlinks (OSC 8). A
+          // reader that moves the chunk's parsed rows into another terminal
+          // must translate their link numbers; a reader of the bytes may ask
+          // as it is. Absent, the chunk is written with no links. "No" has one
           // spelling: absence.
           hyperlinks: Schema.optionalKey(Schema.Literal(true)),
         }),

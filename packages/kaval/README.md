@@ -96,10 +96,11 @@ the attach snapshot and the full state always use `SNAPSHOT_HYPERLINK_LIMIT`
 (4,096 characters of link sequences per buffer row, past which the rest of that
 row is plain text), because the terminal that shows them parses them in place.
 A `getHistory` chunk carries links only when the caller sends `hyperlinks: true`
-(limit 0 otherwise): a chunk is parsed in the reader's scratch terminal and its
-rows are moved, which is right only for a reader that translates link numbers
-(`@kolu/xterm-kit/backfill`). The key rides the contract with no bump; see the
-note in `ptyHostSurface.ts`.
+(limit 0 otherwise). A reader that parses a chunk and moves its rows into
+another terminal must translate their link numbers, as
+`@kolu/xterm-kit/backfill` does; a reader of the bytes (a pager, an MCP caller)
+may ask as it is. The key rides the contract with no bump; see the note in
+`ptyHostSurface.ts`.
 
 **Cheap under a reconnect storm.** A client that drops and reconnects
 re-`attach()`es every terminal at once, interrupting the in-flight attaches and

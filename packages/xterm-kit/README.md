@@ -36,9 +36,9 @@ Split out of the root because it **constructs `@xterm/xterm` scratch terminals**
   in a scratch terminal and spliced in, so their hyperlinks (OSC 8) carry the
   scratch's link numbers; the splice re-registers each link in the live
   terminal and gives the cells its number (a link with the same `id` and
-  address joins the live one). Because it translates, this kit is the one
-  reader that asks for links: the controller's `fetch` gets a `HistoryRequest`
-  with `hyperlinks: true`, for the caller to forward as it is. The link
+  address joins the live one). Because it translates, it may ask for links:
+  the controller's `fetch` gets a `HistoryRequest` with `hyperlinks: true`, for
+  the caller to forward as it is. The link
   internals this reaches are pinned for `@xterm/xterm` and `@xterm/headless`.
 - `defaultScratch` / `isAltBufferActive` — the scratch-terminal factory and the
   alt-buffer read the controller leans on.
