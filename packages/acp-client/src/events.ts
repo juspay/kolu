@@ -234,6 +234,16 @@ export type AgentEvent =
        */
       readonly armed: Armed | undefined;
       /**
+       * ... and that this row's END IS SAID ON ITS OWN CHANNEL — a child
+       * session's card, which that session's own ending closes — so a turn
+       * ending says nothing about it, nor about the calls made inside it while
+       * it is still out.
+       *
+       * `undefined` is "unchanged", like everything beside it; once said, a
+       * row keeps it. Optional because the door is vendored.
+       */
+      readonly outlivesTurn?: true | undefined;
+      /**
        * ... and that the TITLE on this frame is a placeholder rather than the
        * call's name (`@kolu/acp/engine`'s `Leg`'s `provisionalTitle`).
        *

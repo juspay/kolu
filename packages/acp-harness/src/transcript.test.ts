@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { type FixtureRow, published } from "./rows.testlib.ts";
-import { isTaskOut, Transcript } from "./transcript";
+import { isTaskOut, Transcript, toolKey } from "./transcript";
 
 /** A CONVERSATION LIKE KOLU'S CONDUCTOR'S, spelled in the fixture product's
  *  own rows ({@link ./rows.testlib.ts}): a turn the host started is a delivery
@@ -426,6 +426,119 @@ describe("whether a background task is still out", () => {
 
   it("is nothing at all for a call that armed no task", () => {
     expect(isTaskOut({ status: "in_progress" })).toBe(false);
+  });
+});
+
+/**
+ * A HELPER AGENT WHOSE END IS SAID ON ITS OWN CHANNEL — a child session's card,
+ * which its own `childEnded` closes. A turn ending says nothing about it, nor
+ * about the calls made inside it while it is still out.
+ */
+describe("a call that outlives its turn", () => {
+  const CARD = "acp-agent:kid";
+  const sendOut = (transcript: Transcript<FixtureRow>): void => {
+    transcript.tool(CARD, {
+      title: "Explorer",
+      status: "in_progress",
+      spawned: { kind: "Explorer", said: "look around" },
+      outlivesTurn: true,
+    });
+  };
+  const inside = (transcript: Transcript<FixtureRow>): void => {
+    transcript.tool("inner", {
+      title: "Read",
+      status: "in_progress",
+      parent: toolKey(CARD),
+    });
+  };
+  const tool = (
+    transcript: Transcript<FixtureRow>,
+    id: string,
+  ): FixtureRow | undefined =>
+    rowsOf(transcript).find((row) => row.id === toolKey(id));
+  const strandedOf = (row: FixtureRow | undefined): boolean | undefined =>
+    row?.kind === "tool" ? row.stranded : undefined;
+  const notices = (transcript: Transcript<FixtureRow>): ReadonlyArray<string> =>
+    rowsOf(transcript).flatMap((row) =>
+      row.kind === "notice" ? [row.text] : [],
+    );
+
+  it("survives the turn's end and the next turn's start, and stays on the strip", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    transcript.settle();
+    transcript.begins();
+
+    expect(strandedOf(tool(transcript, CARD))).toBeUndefined();
+    expect(notices(transcript)).toEqual([]);
+    expect(transcript.watching()).toMatchObject([
+      { row: toolKey(CARD), kind: "agent", name: "look around" },
+    ]);
+
+    transcript.tool(CARD, { status: "completed" });
+    expect(transcript.watching()).toEqual([]);
+    expect(notices(transcript)).toEqual([]);
+  });
+
+  it("keeps the calls made inside it while it runs, and strands them when it ends first", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    inside(transcript);
+    transcript.settle();
+    transcript.begins();
+    expect(strandedOf(tool(transcript, "inner"))).toBeUndefined();
+
+    const ended = transcript.tool(CARD, { status: "completed" });
+    expect(strandedOf(tool(transcript, "inner"))).toBe(true);
+    // ... in the SAME change as the card's ending, with no notice of its own.
+    expect(
+      ended.upserts.flatMap((row) =>
+        row.id === toolKey("inner") && row.kind === "tool"
+          ? [row.stranded]
+          : [],
+      ),
+    ).toEqual([true]);
+    expect(notices(transcript)).toEqual([]);
+  });
+
+  it("is left behind like everything else when the agent dies", () => {
+    const transcript = conversation();
+    sendOut(transcript);
+    inside(transcript);
+    transcript.abandon();
+    expect(strandedOf(tool(transcript, CARD))).toBe(true);
+    expect(strandedOf(tool(transcript, "inner"))).toBe(true);
+    expect(transcript.watching()).toEqual([]);
+  });
+});
+
+describe("the strip above the scroll", () => {
+  const armedCall = (transcript: Transcript<FixtureRow>): void => {
+    transcript.tool("watch", {
+      title: "Monitor",
+      status: "in_progress",
+      armed: {
+        task: "t1",
+        description: "watch the build",
+        ended: null,
+        report: null,
+      },
+    });
+  };
+
+  it("drops a task whose call a cancel resolved without an ending", () => {
+    const transcript = conversation();
+    armedCall(transcript);
+    expect(transcript.watching().map((one) => one.kind)).toEqual(["task"]);
+    transcript.tool("watch", { status: "failed" });
+    expect(transcript.watching()).toEqual([]);
+  });
+
+  it("drops a task the dead agent left behind", () => {
+    const transcript = conversation();
+    armedCall(transcript);
+    transcript.abandon();
+    expect(transcript.watching()).toEqual([]);
   });
 });
 

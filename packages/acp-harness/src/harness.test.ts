@@ -570,6 +570,14 @@ const FIXTURE_DIALECT: NonNullable<Leg["nativeActivity"]> = {
             update: { kind: "child", id, name: "Explorer", task: "look" },
           },
         };
+      case "fixture_child_ended":
+        return {
+          kind: "activity",
+          value: {
+            session,
+            update: { kind: "childEnded", id, state: "completed" },
+          },
+        };
       default:
         return null;
     }
@@ -930,6 +938,40 @@ describe("one conversation with a real agent", () => {
       ['tool:acp-task:["sess-1","t1"]', rowId],
       ['tool:acp-agent:"kid"', rowId],
     ]);
+  });
+
+  test("a child still out when its turn ends stays shown as working until its own word ends it", async () => {
+    const running = await open("agent.ts", {
+      leg: { ...leg, nativeActivity: FIXTURE_DIALECT },
+    });
+    const card = 'tool:acp-agent:"helper"';
+    const stranded = (): ReadonlyArray<string> =>
+      running
+        .rows()
+        .flatMap((row) =>
+          row.kind === "tool" && row.stranded === true ? [row.id] : [],
+        );
+    const strip = (): ReadonlyArray<string> =>
+      running.harness.state().watching.map((one) => one.row);
+
+    await running.harness.prompt(typed("childOut", []), false);
+    await settled(running, "the turn that sent the helper out never ended");
+    expect(strip()).toEqual([card]);
+    expect(stranded()).toEqual([]);
+    expect(textOfKind(running, "notice")).toEqual([]);
+
+    // AN ORDINARY TURN IN BETWEEN says nothing about it either.
+    await running.harness.prompt(typed("hello", []), false);
+    await settled(running, "the ordinary turn never ended");
+    expect(strip()).toEqual([card]);
+    expect(stranded()).toEqual([]);
+
+    await running.harness.prompt(typed("childBack", []), false);
+    await settled(running, "the turn the helper came back in never ended");
+    expect(strip()).toEqual([]);
+    const back = running.rows().find((row) => row.id === card);
+    expect(back?.kind === "tool" ? back.status : null).toBe("completed");
+    expect(textOfKind(running, "notice")).toEqual([]);
   });
 
   test("a background task outlives its turn and its death lands as a notice", async () => {

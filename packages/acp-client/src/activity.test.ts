@@ -80,6 +80,17 @@ describe("native session activity", () => {
     expect(events).toHaveLength(4);
     expect(events.at(-1)).toMatchObject({ status: "completed" });
   });
+  test("a child's card says its end is its own channel's to say, and nothing else does", () => {
+    const { activity, events, spawn, task } = setup();
+    spawn();
+    task();
+    activity.report("child", "progress", TURN);
+    expect(
+      events.map((event) =>
+        event._tag === "tool" ? event.outlivesTurn : event._tag,
+      ),
+    ).toEqual([true, undefined, undefined]);
+  });
   test.each([
     "failed",
     "cancelled",

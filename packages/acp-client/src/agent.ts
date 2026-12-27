@@ -1578,6 +1578,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 locations: undefined,
                 parent: undefined,
                 spawned: undefined,
+                outlivesTurn: undefined,
                 provisional: undefined,
                 armed: {
                   task: notice.onto.task,
@@ -1762,6 +1763,9 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             // agent that says it is read where everything else true of one
             // agent is read.
             armed: armedOf(arming),
+            // A protocol call's end is its own frame, and a turn ending says
+            // the rest: nothing about one is said on another channel.
+            outlivesTurn: undefined,
             // ... and whether the TITLE this frame carried is a placeholder
             // the adapter has not refined yet, which decides only whether it
             // may NAME the row (`./transcript.ts`). A leg that declares

@@ -40,6 +40,9 @@
  *   taskAcrossProse — a task armed, prose, the task's end in the middle of the
  *                  prose, more prose, a child agent sent out: all of it in the
  *                  fixture dialect only a `nativeActivity` leg reads
+ *   childOut     — a child agent sent out, in the same dialect, that makes a
+ *                  call of its own and is still out when the turn ends
+ *   childBack    — ... and the child's own word that it is done
  *   fail         — a JSON-RPC error, after writing to stderr
  *   die          — the process EXITS mid-turn, which is an adapter that
  *                  crashed: no answer, a closed pipe, and a client that has
@@ -1466,6 +1469,26 @@ function turn(message: Message): void {
     });
     says("and the second");
     update(session, { sessionUpdate: "fixture_spawned", id: "kid" });
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "childOut") {
+    // A CHILD STILL OUT WHEN THE TURN ENDS: its end is said on its own
+    // channel (`childBack`), not by this turn's.
+    update(session, { sessionUpdate: "fixture_spawned", id: "helper" });
+    update("helper", {
+      sessionUpdate: "tool_call",
+      toolCallId: "inner-1",
+      title: "read inside the helper",
+      status: "in_progress",
+    });
+    says("sent a helper out");
+    finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "childBack") {
+    update(session, { sessionUpdate: "fixture_child_ended", id: "helper" });
+    says("the helper is back");
     finish(message.id, "end_turn");
     return;
   }

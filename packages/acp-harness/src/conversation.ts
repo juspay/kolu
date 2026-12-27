@@ -1693,6 +1693,7 @@ export const startHarness = async <Row extends AnyRow>(
         parent: event.parent === undefined ? undefined : toolKey(event.parent),
         spawned: event.spawned,
         armed: event.armed,
+        outlivesTurn: event.outlivesTurn,
         provisional: event.provisional,
       }),
     );

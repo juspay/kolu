@@ -344,6 +344,11 @@ export interface ToolMove<Row extends AnyRow> {
   readonly parent?: string | undefined;
   readonly spawned?: Partial<Spawned> | undefined;
   readonly armed?: Partial<Armed> | undefined;
+  /** That this row's END IS SAID ON ITS OWN CHANNEL — a child session's card,
+   *  which that session's own ending closes — so a turn ending says nothing
+   *  about it, nor about a call made inside it while it is still running.
+   *  Absent is "unchanged"; once said, a row keeps it. */
+  readonly outlivesTurn?: true | undefined;
   /** The call's ARGUMENTS alone, as folded JSON — what a FAILED call's
    *  disclosure shows, so its error is said once, by its reason. */
   readonly asked?: string | undefined;
@@ -444,6 +449,11 @@ export class Transcript<Row extends AnyRow> {
    *  it as it stands and a hand-set field would ride straight past the decision
    *  that is supposed to make it. */
   #stranded = new Set<string>();
+  /** ... and the rows whose end is said on THEIR OWN CHANNEL
+   *  ({@link ToolMove.outlivesTurn}), by key — kept beside the rows for the
+   *  same reason, and read by the one rule that asks whose word ends a row
+   *  ({@link #theirsToEnd}). */
+  #outlives = new Set<string>();
   /** The calls whose NAME has been picked, so a later frame's title cannot move
    *  it. What is kept here is only WHETHER the question has been answered; the
    *  answer itself stays in `text` where a reader of the row can see it. */
@@ -560,6 +570,7 @@ export class Transcript<Row extends AnyRow> {
     this.#asked.clear();
     this.#ended.clear();
     this.#stranded.clear();
+    this.#outlives.clear();
     this.#undelivered.clear();
     this.#refusalMarks.clear();
     this.#outings.clear();
@@ -590,9 +601,12 @@ export class Transcript<Row extends AnyRow> {
         armed?: Armed;
         spawned?: Spawned;
         status?: ToolStatus;
+        stranded?: true;
         startedAt?: string;
       };
-      if (tool.armed !== undefined && tool.armed.ended === null) {
+      // THE EXPORTED RULES, asked rather than spelled again: a strip that
+      // read `armed.ended` alone kept a task a cancel had resolved.
+      if (tool.armed !== undefined && isTaskOut(tool)) {
         out.push({
           row: row.id,
           kind: "task",
@@ -601,12 +615,7 @@ export class Transcript<Row extends AnyRow> {
         });
         continue;
       }
-      if (
-        tool.spawned !== undefined &&
-        tool.status !== undefined &&
-        isRunningStatus(tool.status) &&
-        !this.#stranded.has(row.id)
-      ) {
+      if (tool.spawned !== undefined && isStillRunning(tool)) {
         out.push({
           row: row.id,
           kind: "agent",
@@ -680,6 +689,7 @@ export class Transcript<Row extends AnyRow> {
     this.#asked.delete(key);
     this.#ended.delete(key);
     this.#stranded.delete(key);
+    this.#outlives.delete(key);
     this.#undelivered.delete(key);
     this.#refusalMarks.delete(key);
     this.#outings.delete(key);
@@ -954,9 +964,10 @@ export class Transcript<Row extends AnyRow> {
   }
 
   /** The turn ended: whatever was streaming has stopped, and so has anything the
-   *  agent announced and never reported back on — except a call that armed a
-   *  background task, which is the one kind of call a turn ending says nothing
-   *  about. */
+   *  agent announced and never reported back on — except a row somebody
+   *  else's word ends ({@link #theirsToEnd}): a background task still out, a
+   *  card whose end is said on its own channel, and the calls running inside
+   *  such a card. */
   settle(): Change<Row> {
     return plus(this.#close(), this.#strand(false));
   }
@@ -1014,6 +1025,33 @@ export class Transcript<Row extends AnyRow> {
   }
 
   /**
+   * WHETHER SOMEBODY ELSE'S WORD ENDS THIS ROW, so a turn ending says nothing
+   * about it — the ONE rule for "still out", asked by the turn's end and by a
+   * card's own ending ({@link tool}).
+   *
+   * Three answers are yes: a background task still out ({@link isTaskOut}); a
+   * row whose end is said on its own channel ({@link ToolMove.outlivesTurn});
+   * and a call made INSIDE such a row while that row is still running, which
+   * is that row's to end and not the turn's.
+   */
+  #theirsToEnd(key: string, row: Row): boolean {
+    const tool = row as Row & {
+      status?: ToolStatus;
+      armed?: Armed;
+      stranded?: true;
+      parent?: string;
+    };
+    if (isTaskOut(tool) || this.#outlives.has(key)) return true;
+    if (tool.parent === undefined || !this.#outlives.has(tool.parent)) {
+      return false;
+    }
+    const parent = this.#rows.get(tool.parent) as
+      | (Row & { status?: ToolStatus; stranded?: true })
+      | undefined;
+    return parent !== undefined && isStillRunning(parent);
+  }
+
+  /**
    * Mark every call this turn is leaving behind.
    *
    * Its STATUS is left exactly as it came — `pending` is the agent's own word
@@ -1039,7 +1077,7 @@ export class Transcript<Row extends AnyRow> {
         text: string;
       };
       if (tool.status === undefined || !isRunningStatus(tool.status)) continue;
-      if (!alsoArmed && isTaskOut(tool)) continue;
+      if (!alsoArmed && this.#theirsToEnd(key, row)) continue;
       this.#stranded.add(key);
       change = plus(change, this.#put(key, contentOf(row)));
       if (!alsoArmed && tool.spawned !== undefined) {
@@ -1122,6 +1160,7 @@ export class Transcript<Row extends AnyRow> {
       this.#ended.delete(key);
     }
     if (move.asked !== undefined) this.#asked.set(key, move.asked);
+    if (move.outlivesTurn === true) this.#outlives.add(key);
     const progress = move.progress ?? held?.progress;
     // A FAILED CALL SAYS WHY ONCE. Its content (`progress`) is the reason the
     // card shows; the JSON under it is then what was ASKED, and never the answer
@@ -1264,7 +1303,33 @@ export class Transcript<Row extends AnyRow> {
     }
     // A call reported on again is a call its turn has NOT walked away from.
     this.#stranded.delete(key);
-    return plus(plus(closed, this.#put(key, content)), died);
+    const written = plus(plus(closed, this.#put(key, content)), died);
+    // A ROW THAT OUTLIVES ITS TURN, ENDING, takes with it the calls still
+    // running inside it: nothing is going to report on them now. Said in the
+    // same change and with no notice of their own — the card's ending is the
+    // sentence — and a row inside it that is still somebody else's to end (a
+    // nested card, a task still out) is left to that word.
+    const ending =
+      this.#outlives.has(key) &&
+      (held === undefined || isRunningStatus(held.status)) &&
+      !isRunningStatus(status);
+    return ending ? plus(written, this.#leftInside(key)) : written;
+  }
+
+  /** The calls still running inside a row that has just ended, stranded. */
+  #leftInside(parent: string): Change<Row> {
+    let change: Change<Row> = EMPTY as Change<Row>;
+    for (const [key, row] of this.#rows) {
+      const tool = row as Row & { status?: ToolStatus; parent?: string };
+      if (row.kind !== "tool" || tool.parent !== parent) continue;
+      if (this.#stranded.has(key) || tool.status === undefined) continue;
+      if (!isRunningStatus(tool.status) || this.#theirsToEnd(key, row)) {
+        continue;
+      }
+      this.#stranded.add(key);
+      change = plus(change, this.#put(key, contentOf(row)));
+    }
+    return change;
   }
 
   /**
