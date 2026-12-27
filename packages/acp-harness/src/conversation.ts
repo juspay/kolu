@@ -878,6 +878,13 @@ const REAL_CLOCK: Clock = {
 const CANCELLED_UNDER_IT =
   "the turn these words were steered into was cancelled, so they were not sent";
 
+/** ... and what a message the running turn DID NOT TAKE is told, on an agent
+ *  that keeps no queue. The agent neither took the words nor said its turn was
+ *  over, and an ordinary prompt now would land in the middle of that turn — so
+ *  the words stay on the row, theirs to send again. */
+const NOT_TAKEN =
+  "the agent did not take these words into the turn that is running, so they were not sent";
+
 /** ... and what a message that WAITED HERE is told when the CONVERSATION is
  *  over before it could go. The count of them completes the sentence
  *  ({@link settleWaiting}). */
@@ -2637,12 +2644,18 @@ export const startHarness = async <Row extends AnyRow>(
    * their own row as not delivered — and `prompt` means send them the ordinary
    * way, which is the safe direction and the only one this fails in.
    *
-   * THE ONE ANSWER THAT NEEDS THE TICKET is *nothing to steer*. A turn that
-   * simply finished under the steer makes these words an ordinary prompt; a
-   * turn a person STOPPED makes starting a fresh one with them this end
-   * un-cancelling on their behalf. The two are the same answer on the wire and
-   * only the ticket the steer was aimed at tells them apart
+   * THE TWO ANSWERS THAT NEED THE TICKET are *nothing to steer* and *not
+   * taken*. A turn that simply finished under the steer makes these words an
+   * ordinary prompt; a turn a person STOPPED makes starting a fresh one with
+   * them this end un-cancelling on their behalf. The two are the same answer on
+   * the wire and only the ticket the steer was aimed at tells them apart
    * ({@link Turn.stopped}).
+   *
+   * *NOT TAKEN* IS NOT *NOTHING TO STEER*: the agent did not say its turn was
+   * over, so an ordinary prompt goes only to an agent that holds a busy one
+   * behind its turn. To any other it would be a second prompt mid-turn, which
+   * such an agent refuses or takes as a replacement for the turn it is on — so
+   * the words are kept on their row instead, with nothing on the wire.
    */
   const steerInto = async (
     key: string,
@@ -2663,6 +2676,12 @@ export const startHarness = async <Row extends AnyRow>(
       if (aimed.stopped) {
         report(transcript.refused(key));
         notice(CANCELLED_UNDER_IT);
+        publish();
+        return "handled";
+      }
+      if (went === "not-taken" && !queuesWhenBusy) {
+        report(transcript.refused(key, {}, body));
+        notice(NOT_TAKEN);
         publish();
         return "handled";
       }

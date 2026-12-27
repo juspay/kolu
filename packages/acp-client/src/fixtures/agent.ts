@@ -307,6 +307,14 @@ let busy = false;
  *  which is the opposite promise to the one above and the one a product has
  *  to draw differently. */
 const noQueue = process.argv.includes("--no-queue");
+/** `--steer-fails`: a steer while a turn runs is answered `failed` — the turn
+ *  is running and the words could not be put into it, which says neither
+ *  that they were taken nor that nothing was running. */
+const steerFails = process.argv.includes("--steer-fails");
+/** `--steer-lost`: the held `slow` turn ends JUST BEFORE a steer is answered,
+ *  and the steer is then told nothing was running — the race a client steering
+ *  a turn it believes is running loses, made deterministic. */
+const steerLost = process.argv.includes("--steer-lost");
 /** `--cancel-ends-all-running-first` is the cancel below answering the RUNNING
  *  prompt before the ones waiting behind it. Which order the pinned adapter
  *  answers in is not known, so a client has to read both the same. */
@@ -1002,8 +1010,17 @@ function handle(message: Message): void {
       // client to send itself — which is the `idleBehavior: "promptRequired"`
       // kolu asks for on every steer, and the only answer a client that owns
       // its own turns can use.
+      if (steerLost && slowTurn !== null) {
+        const held = slowTurn;
+        slowTurn = null;
+        finish(held, "end_turn");
+      }
       if (!busy) {
         respond(message.id, { outcome: "promptRequired" });
+        return;
+      }
+      if (steerFails) {
+        respond(message.id, { outcome: "failed" });
         return;
       }
       const first = message.params?.prompt?.[0];

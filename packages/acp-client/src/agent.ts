@@ -376,13 +376,18 @@ export class AgentGone extends Data.TaggedError("AgentGone")<{
  *
  *   - `taken` — the message is in the running turn. Nothing else to do; what
  *     the agent makes of it arrives on the transcript like everything else.
- *   - `no-turn` — the agent had nothing to steer, and has NOT taken the message
- *     (that is what the leg's steering `_meta` asks for), so
+ *   - `no-turn` — the agent SAID it had nothing to steer, and has NOT taken the
+ *     message (that is what the leg's steering `_meta` asks for), so
  *     the caller sends it as an ordinary prompt. This is the race rather than
  *     the ordinary path: olai steers only while it believes a turn is running,
  *     and the turn can settle between the send and the steer arriving.
+ *   - `not-taken` — neither: the agent did not take the words and did not say
+ *     its turn was over (a steer it could not apply). An ordinary prompt now
+ *     may land in the middle of a turn that is still running, so the caller
+ *     sends one only to an agent that holds a busy prompt behind its turn.
+ *     A leg that cannot read "nothing was running" never answers `no-turn`.
  */
-export type Steered = "taken" | "no-turn";
+export type Steered = "taken" | "no-turn" | "not-taken";
 
 export interface Options {
   /** WHICH agent this is — the engine registry's own key for it
@@ -3916,7 +3921,11 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             steering.timeout,
           ),
           (answered): Steered =>
-            steering.taken(answered) ? "taken" : "no-turn",
+            steering.taken(answered)
+              ? "taken"
+              : steering.noTurn?.(answered) === true
+                ? "no-turn"
+                : "not-taken",
         ),
       );
     };

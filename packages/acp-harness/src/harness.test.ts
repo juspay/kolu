@@ -2320,16 +2320,18 @@ const flag = (value: unknown, ...keys: ReadonlyArray<string>): unknown =>
  *  agent kolu cannot actually steer. The timeout is the one thing shortened —
  *  a deadline is what a *silent* agent costs this suite, and nothing here is
  *  silent. */
+const STEERING: NonNullable<Leg["steering"]> = {
+  method: "_session/steering",
+  meta: { steering: { idleBehavior: "promptRequired" } },
+  timeout: "5 seconds",
+  taken: (answered) => flag(answered, "outcome") === "injected",
+  noTurn: (answered) => flag(answered, "outcome") === "promptRequired",
+  advertised: (initialized) =>
+    flag(initialized, "_meta", "steering", "supported") === true,
+};
 const steersLeg: Leg = {
   ...leg,
-  steering: {
-    method: "_session/steering",
-    meta: { steering: { idleBehavior: "promptRequired" } },
-    timeout: "5 seconds",
-    taken: (answered) => flag(answered, "outcome") === "injected",
-    advertised: (initialized) =>
-      flag(initialized, "_meta", "steering", "supported") === true,
-  },
+  steering: STEERING,
   queues: (initialized) =>
     flag(
       initialized,
@@ -2572,6 +2574,137 @@ describe("putting a message INTO the turn that is running", () => {
     // enthusiasm.
     const running = await open("agent.ts");
     expect(running.harness.state().steers).toBe(false);
+  });
+});
+
+/**
+ * A STEER HAS THREE OUTCOMES: taken, nothing was running, and NEITHER — the
+ * agent did not take the words and did not say its turn was over. The third
+ * is not the second: for an agent that keeps no queue, sending the words as an
+ * ordinary prompt then puts a second prompt on the wire while the turn runs.
+ */
+describe("words a running turn did not take", () => {
+  const NOT_TAKEN =
+    "the agent did not take these words into the turn that is running, so they were not sent";
+  /** {@link steersLeg}, with or without its reading of "nothing was running",
+   *  over an agent that does or does not hold a busy prompt. */
+  const steering = (over: {
+    readonly noTurn: boolean;
+    readonly queues: boolean;
+  }): Leg => {
+    const { noTurn: _noTurn, ...cannotSay } = STEERING;
+    return {
+      ...steersLeg,
+      steering: over.noTurn ? STEERING : cannotSay,
+      queues: over.queues ? steersLeg.queues : () => false,
+    };
+  };
+  const bodiesWith = async (running: Running, words: string): Promise<number> =>
+    ((await asked(running, "prompts")) as ReadonlyArray<string>).filter(
+      (body) => body.includes(words),
+    ).length;
+  const noticesOf = (running: Running): ReadonlyArray<string> =>
+    textOfKind(running, "notice");
+
+  test("on an agent that keeps no queue, are kept on their row and never sent mid-turn", async () => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: true, queues: false }),
+      args: ["--no-queue", "--steer-fails"],
+    });
+    await running.harness.prompt(typed("slow", []), false);
+    // NOT ASKED TO STEER: an agent that keeps no queue takes a busy send
+    // through steering whether or not anybody asked.
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      false,
+    );
+    expect(deliveryOf(running, second.rowId)).toBe("refused");
+    expect(noticesOf(running).filter((one) => one === NOT_TAKEN)).toHaveLength(
+      1,
+    );
+    expect(
+      noticesOf(running).filter((one) =>
+        one.startsWith("the turn could not be run"),
+      ),
+    ).toEqual([]);
+
+    // ... and the turn it was aimed at is still the agent's own business: this
+    // agent's `slow` ends only by a cancel.
+    await running.harness.cancel();
+    await settled(running, "the running turn never ended");
+    expect(await bodiesWith(running, "the second words")).toBe(0);
+
+    // SEND AGAIN delivers them, once.
+    await running.harness.sendAgain(second.rowId, "the second words", []);
+    await settled(running, "the sent-again words never ended");
+    expect(deliveryOf(running, second.rowId)).toBeUndefined();
+    expect(await bodiesWith(running, "the second words")).toBe(1);
+  });
+
+  test("on an agent that queues, go as an ordinary prompt behind the running turn", async () => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: true, queues: true }),
+      args: ["--steer-fails"],
+    });
+    const first = await running.harness.prompt(typed("slow", []), false);
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      true,
+    );
+    await settled(running, "the two turns never ended");
+    expect(
+      running.history.some((rows) =>
+        rows.some(
+          (row) => row.id === second.rowId && "queued" in row && row.queued,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      [first.rowId, second.rowId].map(
+        (row) => running.ended.find((one) => one.row === row)?.outcome,
+      ),
+    ).toEqual(["ended", "ended"]);
+    expect(noticesOf(running)).toEqual([]);
+  });
+
+  test.each([
+    { queues: true, args: ["--steer-lost"] },
+    { queues: false, args: ["--no-queue", "--steer-lost"] },
+  ])("a steer that lost the race to the turn's end is an ordinary prompt (queues: $queues)", async ({
+    queues,
+    args,
+  }) => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: true, queues }),
+      args,
+    });
+    await running.harness.prompt(typed("slow", []), false);
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      true,
+    );
+    await settled(running, "the words never ran");
+    expect(deliveryOf(running, second.rowId)).toBeUndefined();
+    expect(running.ended.find((one) => one.row === second.rowId)?.outcome).toBe(
+      "ended",
+    );
+    expect(await bodiesWith(running, "the second words")).toBe(1);
+  });
+
+  test("a leg that cannot say nothing was running keeps the words, on an agent with no queue", async () => {
+    const running = await open("agent.ts", {
+      leg: steering({ noTurn: false, queues: false }),
+      args: ["--no-queue", "--steer-lost"],
+    });
+    await running.harness.prompt(typed("slow", []), false);
+    const second = await running.harness.prompt(
+      typed("the second words", []),
+      true,
+    );
+    await settled(running, "the running turn never ended");
+    expect(deliveryOf(running, second.rowId)).toBe("refused");
+    expect(noticesOf(running)).toContain(NOT_TAKEN);
+    expect(await bodiesWith(running, "the second words")).toBe(0);
   });
 });
 

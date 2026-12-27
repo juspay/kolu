@@ -876,14 +876,26 @@ export const STEER_TIMEOUT = "30 seconds";
  * Read POSITIVELY, and this is the one reading here whose losing direction is
  * worth spelling out. `injected` is the only outcome that counts as taken;
  * `promptRequired`, a legacy `startedNewTurn`, and anything a future version of
- * the extension answers all read as NOT taken, which sends the message again as
- * an ordinary prompt. The worst case of that is a message the agent hears
- * twice; the worst case of reading an unknown outcome as taken is a message
- * nobody has, and between a duplicate and a disappearance there is no contest.
+ * the extension answers all read as NOT taken. Which of those the words then go
+ * as an ordinary prompt for is {@link steerNoTurn}'s and the queue's to say —
+ * this adapter holds a busy prompt, so on it every one of them does. The worst
+ * case of that is a message the agent hears twice; the worst case of reading
+ * an unknown outcome as taken is a message nobody has, and between a duplicate
+ * and a disappearance there is no contest.
  */
 export const steerTaken = (answered: unknown): boolean =>
   (answered as { readonly outcome?: unknown } | null | undefined)?.outcome ===
   "injected";
+
+/**
+ * ... and whether it says NOTHING WAS RUNNING, the words left with the client:
+ * `promptRequired`, the answer {@link STEER_WHEN_IDLE} asks for. Read
+ * positively too — any other answer that is not `injected` says neither that
+ * the turn took the words nor that it was over.
+ */
+export const steerNoTurn = (answered: unknown): boolean =>
+  (answered as { readonly outcome?: unknown } | null | undefined)?.outcome ===
+  "promptRequired";
 
 // ── a refusal another account could run ────────────────────────────────
 
@@ -977,6 +989,7 @@ export const CLAUDE: Leg = {
     meta: STEER_WHEN_IDLE,
     timeout: STEER_TIMEOUT,
     taken: steerTaken,
+    noTurn: steerNoTurn,
     advertised: STEERING_ADVERTISED,
   },
   queues: QUEUES_WHEN_BUSY,

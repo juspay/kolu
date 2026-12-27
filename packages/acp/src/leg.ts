@@ -88,11 +88,21 @@ export interface Steering {
    *  a pipe, which is why it is a property of the leg. */
   readonly timeout: Duration.Input;
   /** Whether the answer says the message went INTO the running turn. Read
-   *  POSITIVELY: anything unrecognised is NOT taken, which sends the message
-   *  again as an ordinary prompt. The worst case of that is a message the agent
-   *  hears twice; the worst case of reading an unknown outcome as taken is a
-   *  message nobody has. */
+   *  POSITIVELY: anything unrecognised is NOT taken, and a message not taken is
+   *  sent again as an ordinary prompt only where that cannot land mid-turn —
+   *  the agent said nothing was running ({@link noTurn}), or it holds a busy
+   *  prompt behind its turn — and is otherwise kept on its row for a person to
+   *  send again. The worst case of that is a message the agent hears twice or
+   *  a message that waits on a press; the worst case of reading an unknown
+   *  outcome as taken is a message nobody has. */
   readonly taken: (answered: unknown) => boolean;
+  /** Whether the answer says NOTHING WAS RUNNING, and the words were left with
+   *  this end to send itself. Read POSITIVELY, like {@link taken}: an answer
+   *  that is neither — the agent did not take the words and did not say its
+   *  turn was over — is not this, because sending an ordinary prompt then puts
+   *  a second one on the wire while the turn still runs. Absent, no answer
+   *  says it. */
+  readonly noTurn?: (answered: unknown) => boolean;
   /**
    * Whether THIS agent said, at `initialize`, that it has this — over the whole
    * handshake response, since an advertisement can sit anywhere in it.
