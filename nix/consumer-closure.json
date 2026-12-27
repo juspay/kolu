@@ -827,7 +827,7 @@
       "pin": {
         "built": true,
         "name": "xterm-addon-serialize",
-        "revision": "2900598332ef6c8af373fde926705e23e719fc52",
+        "revision": "2db756c5b6b3edb4fe64a791bec4a8db960934ad",
         "subdir": "addons/addon-serialize"
       },
       "workspace": [

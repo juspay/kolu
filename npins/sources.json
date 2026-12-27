@@ -114,9 +114,9 @@
       },
       "branch": "serialize-osc8-hyperlinks",
       "submodules": false,
-      "revision": "2900598332ef6c8af373fde926705e23e719fc52",
-      "url": "https://github.com/srid/xterm.js/archive/2900598332ef6c8af373fde926705e23e719fc52.tar.gz",
-      "hash": "sha256-iLaIKQpggmWVi+WmOjn8ZavPE2HNus/vDB5IAvFnXRo=",
+      "revision": "2db756c5b6b3edb4fe64a791bec4a8db960934ad",
+      "url": "https://github.com/srid/xterm.js/archive/2db756c5b6b3edb4fe64a791bec4a8db960934ad.tar.gz",
+      "hash": "sha256-2vWFwg8PcKY3uZZnkPSP8aj49mQkSI0vWex7taXNKFk=",
       "frozen": true
     }
   },

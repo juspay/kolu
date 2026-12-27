@@ -127,6 +127,34 @@ describe("xterm-headless mirror contract", () => {
     expect(linkCells(painted, 0, "the docs".length)).toEqual(before);
   });
 
+  // A full-screen program in origin mode with a scroll region (a pager, an
+  // editor's split) leaves the cursor mid-region. The paint must put the cursor
+  // back there, or the program's next output lands in another cell.
+  it("a cursor in origin mode inside a scroll region survives serialize", async () => {
+    const mirror = new Terminal({ cols: 20, rows: 6, allowProposedApi: true });
+    const ser = new SerializeAddon();
+    mirror.loadAddon(ser);
+    await write(mirror, "top\r\n\x1b[2;5r\x1b[?6h\x1b[3;4Hmid");
+
+    const painted = new Terminal({ cols: 20, rows: 6, allowProposedApi: true });
+    await write(painted, ser.serialize());
+    const cursor = (t: HeadlessTerminal) => [
+      t.buffer.active.cursorX,
+      t.buffer.active.cursorY,
+    ];
+    expect(painted.modes.originMode).toBe(true);
+    expect(cursor(painted)).toEqual(cursor(mirror));
+
+    const more = "+more\x1b[1;1Hhome";
+    await write(mirror, more);
+    await write(painted, more);
+    const rows = (t: HeadlessTerminal) =>
+      Array.from({ length: 6 }, (_, y) =>
+        t.buffer.active.getLine(y)?.translateToString(true),
+      );
+    expect(rows(painted)).toEqual(rows(mirror));
+  });
+
   // The scratch a history chunk replays through can be a headless terminal;
   // the backfill seam translates its link numbers through these internals.
   it("the hyperlink internals the backfill seam translates through", async () => {
