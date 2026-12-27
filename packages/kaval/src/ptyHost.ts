@@ -58,6 +58,7 @@ import {
   type MirrorAnchor,
   snapToWrapHead,
 } from "@kolu/xterm-kit";
+import type { ISerializeOptions } from "@xterm/addon-serialize";
 import { Effect, type Scope, Stream } from "effect";
 import { readGrid, type SnapshotGrid } from "terminal-snapshot";
 import * as pty from "node-pty";
@@ -105,6 +106,12 @@ export const DEFAULT_MIRROR_SCROLLBACK = 10_000;
  *  experience, and #2362's Step 0 counters (`deltaChars` / `skipAheads` per
  *  attachment) are what will answer it with numbers rather than a guess. */
 export const SNAPSHOT_SCROLLBACK = 1_000;
+/** The most characters of hyperlink (OSC 8) sequences one buffer row may write
+ *  into a snapshot or history chunk. A link's address rides along with every
+ *  run of its cells, so a program printing many long links could otherwise grow
+ *  a snapshot far past its text; past this, the rest of that row is written as
+ *  plain text. Passed to every serialize by {@link serializeMirror}. */
+export const SNAPSHOT_HYPERLINK_LIMIT = 4_096;
 /** How many exited-PTY exit codes to retain after teardown, so a late
  *  `exit(id)` succeeds with the real code rather than a fabricated
  *  one. Bounded so the map can't grow without limit. */
@@ -1599,14 +1606,25 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     return { id, pid: proc.pid };
   }
 
+  /** Every serialize of the mirror goes through here, so each carries the
+   *  hyperlink cap ({@link SNAPSHOT_HYPERLINK_LIMIT}). */
+  function serializeMirror(
+    entry: Entry,
+    options: ISerializeOptions = {},
+  ): string {
+    return entry.serialize.serialize({
+      ...options,
+      hyperlinkLimit: SNAPSHOT_HYPERLINK_LIMIT,
+    });
+  }
   // The serialized mirror snapshot for the current publish-epoch is a single
   // domain concept with one production site and one invalidation seam, so its
   // memo can't desync across the consumers that read it or the mutators that
-  // dirty it. `snapshotOf` is the only place the mirror is serialized;
+  // dirty it. `snapshotOf` is the only place the full snapshot is produced;
   // `invalidateSnapshot` is the only place the memo is dropped, called from
   // EVERY mutator of the serialized state (the data-publish path and resize()).
   function snapshotOf(entry: Entry): string {
-    entry.snapshotCache ??= entry.serialize.serialize();
+    entry.snapshotCache ??= serializeMirror(entry);
     return entry.snapshotCache;
   }
   /** Local (buffer-relative) row the bounded attach snapshot starts at: the
@@ -1645,7 +1663,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         0,
         normal.length - entry.headless.rows - start,
       );
-      const snapshot = entry.serialize.serialize({ scrollback });
+      const snapshot = serializeMirror(entry, { scrollback });
       // The cost of a fresh snapshot, remembered — this is what the data
       // fan-out's byte budget is derived from (`dataBudgetChars`). Recorded
       // here because this is the one place a bounded snapshot is produced, so
@@ -2095,7 +2113,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     // Range serialize on the NORMAL buffer (its scrollback survives an alt-buffer
     // switch); no modes, no alt-buffer tail — this is raw older content the
     // client replays through a scratch terminal, not a screen restore.
-    const chunk = entry.serialize.serialize({
+    const chunk = serializeMirror(entry, {
       range: { start, end: localEnd },
       excludeModes: true,
       excludeAltBuffer: true,

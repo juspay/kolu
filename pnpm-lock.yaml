@@ -45,7 +45,7 @@ overrides:
   '@xterm/xterm': 6.1.0-beta.339
   '@xterm/addon-webgl': 0.20.0-beta.332
   '@xterm/headless': 6.1.0-beta.337
-  '@xterm/addon-serialize': 0.15.0-beta.334
+  '@xterm/addon-serialize': github:srid/xterm.js#129b960b74fd35957cf4c8957345d98bd3542579
 
 packageExtensionsChecksum: sha256-Zrp33w8AlK8Bg+4lYUynL3/ahoJkpdUY2HlleTQ1qrM=
 
@@ -555,8 +555,8 @@ importers:
         specifier: ^0.16.0
         version: 0.16.0
       '@xterm/addon-serialize':
-        specifier: 0.15.0-beta.334
-        version: 0.15.0-beta.334(@xterm/xterm@6.1.0-beta.339)
+        specifier: github:srid/xterm.js#129b960b74fd35957cf4c8957345d98bd3542579
+        version: https://codeload.github.com/srid/xterm.js/tar.gz/129b960b74fd35957cf4c8957345d98bd3542579
       '@xterm/xterm':
         specifier: 6.1.0-beta.339
         version: 6.1.0-beta.339
@@ -1315,8 +1315,8 @@ importers:
         specifier: workspace:*
         version: link:../xterm-kit
       '@xterm/addon-serialize':
-        specifier: 0.15.0-beta.334
-        version: 0.15.0-beta.334(@xterm/xterm@6.1.0-beta.339)
+        specifier: github:srid/xterm.js#129b960b74fd35957cf4c8957345d98bd3542579
+        version: https://codeload.github.com/srid/xterm.js/tar.gz/129b960b74fd35957cf4c8957345d98bd3542579
       '@xterm/headless':
         specifier: 6.1.0-beta.337
         version: 6.1.0-beta.337
@@ -3310,8 +3310,8 @@ importers:
         specifier: ^0.16.0
         version: 0.16.0
       '@xterm/addon-serialize':
-        specifier: 0.15.0-beta.334
-        version: 0.15.0-beta.334(@xterm/xterm@6.1.0-beta.339)
+        specifier: github:srid/xterm.js#129b960b74fd35957cf4c8957345d98bd3542579
+        version: https://codeload.github.com/srid/xterm.js/tar.gz/129b960b74fd35957cf4c8957345d98bd3542579
       '@xterm/addon-unicode11':
         specifier: ^0.9.0
         version: 0.9.0
@@ -4942,10 +4942,9 @@ packages:
   '@xterm/addon-search@0.16.0':
     resolution: {integrity: sha512-9OeuBFu0/uZJPu+9AHKY6g/w0Czyb/Ut0A5t79I4ULoU4IfU5BEpPFVGQxP4zTTMdfZEYkVIRYbHBX1xWwjeSA==}
 
-  '@xterm/addon-serialize@0.15.0-beta.334':
-    resolution: {integrity: sha512-3h9JG/MS4WljK8dDK7C/sQPDCq4SpYL2qVTYxm20Bd1NwFDFrRrgRVe7NGORrvA2miJh4nDI2gNzN1qXrAj3tw==}
-    peerDependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+  '@xterm/addon-serialize@https://codeload.github.com/srid/xterm.js/tar.gz/129b960b74fd35957cf4c8957345d98bd3542579':
+    resolution: {gitHosted: true, integrity: sha512-eZLS1ble/5egG/U64+qWjZx7KCuwuBJCC6ky/R9ajfQbjhB8dEmG4Cls3352rpcYrJbkU9Etyng0/XhxeZFkdQ==, tarball: https://codeload.github.com/srid/xterm.js/tar.gz/129b960b74fd35957cf4c8957345d98bd3542579}
+    version: 0.14.0
 
   '@xterm/addon-unicode11@0.9.0':
     resolution: {integrity: sha512-FxDnYcyuXhNl+XSqGZL/t0U9eiNb/q3EWT5rYkQT/zuig8Gz/VagnQANKHdDWFM2lTMk9ly0EFQxxxtZUoRetw==}
@@ -8354,9 +8353,7 @@ snapshots:
 
   '@xterm/addon-search@0.16.0': {}
 
-  '@xterm/addon-serialize@0.15.0-beta.334(@xterm/xterm@6.1.0-beta.339)':
-    dependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+  '@xterm/addon-serialize@https://codeload.github.com/srid/xterm.js/tar.gz/129b960b74fd35957cf4c8957345d98bd3542579': {}
 
   '@xterm/addon-unicode11@0.9.0': {}
 

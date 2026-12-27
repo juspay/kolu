@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { SNAPSHOT_TTY_RESET } from "@kolu/terminal-protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { describe, expect, it } from "vitest";
+import { linkLeftOfCursor } from "./linkCells.testutil.ts";
 
 const require = createRequire(import.meta.url);
 const { Terminal } =
@@ -104,5 +105,19 @@ describe("SNAPSHOT_TTY_RESET undoes what a snapshot switched on", () => {
     expect(screen.buffer.active.type).toBe("normal");
     expect(screen.modes).toEqual(terminal().modes);
     expect(scrollRegion(screen)).toEqual({ top: 0, bottom: ROWS - 1 });
+  });
+
+  it("a snapshot whose program left a hyperlink open", async () => {
+    const screen = await paintedSnapshotOf(
+      "\x1b]8;;https://example.com\x1b\\an open link",
+    );
+    // The snapshot left the pen in the link, or this test proves nothing.
+    await write(screen, "A");
+    expect(linkLeftOfCursor(screen)).toBe("https://example.com");
+
+    await write(screen, SNAPSHOT_TTY_RESET);
+    await write(screen, "B");
+
+    expect(linkLeftOfCursor(screen)).toBeUndefined();
   });
 });
