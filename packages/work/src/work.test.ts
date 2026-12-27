@@ -157,6 +157,9 @@ const aboutWork = (
   question,
   header: { kind: "none" },
   options,
+  descriptions: Object.fromEntries(
+    options.map((option) => [option, `What ${option} does.`]),
+  ),
   multiple: false,
   file: { kind: "none" },
   whenAway: { kind: "hold", why: "only-you" },
@@ -779,6 +782,69 @@ describe("kolu's own setup questions — the harness and the model", () => {
     expect(
       memoryOf([handedOver], KEY.host).last("on-green", Option.none()),
     ).toEqual(Option.some({ value: "merge", chosen: "picked" }));
+  });
+});
+
+describe("what each option of a question about the work means", () => {
+  const DESCRIBED = { yes: "What yes does.", no: "What no does." };
+  const planOf = (work: Work) =>
+    work.decisions.find((one) => one.id === "q-plan");
+
+  it("is kept on the question while it is asked, and once it is settled", () => {
+    const asked = askQuestions(opened(), {
+      ask: "ask-9",
+      at: T(1),
+      questions: [aboutWork("q-plan", "Does the plan look right?")],
+    });
+    expect(planOf(asked)).toMatchObject({
+      kind: "asked",
+      options: ["yes", "no"],
+      descriptions: DESCRIBED,
+    });
+    const answered = answerAsk(asked, {
+      ask: "ask-9",
+      at: T(2),
+      from: "card",
+      reply: { kind: "answered", values: new Map([["q-plan", ["yes"]]]) },
+    });
+    expect(planOf(answered)).toMatchObject({
+      kind: "settled",
+      descriptions: DESCRIBED,
+    });
+    // ... and the saved shape holds it: what is written is what is read back.
+    const saved = JSON.parse(
+      JSON.stringify(Schema.encodeSync(WorkSchema)(answered)),
+    );
+    expect(planOf(Schema.decodeUnknownSync(WorkSchema)(saved))).toMatchObject({
+      descriptions: DESCRIBED,
+    });
+  });
+
+  it("reads as none on a question saved before options carried one", () => {
+    // THE BYTES AN EARLIER KOLU WROTE: a question about the work with no
+    // `descriptions` key at all. It decodes unaided, as a question whose
+    // options say nothing more than their names.
+    const saved = {
+      ...Schema.encodeSync(WorkSchema)(opened()),
+      decisions: [
+        {
+          kind: "asked",
+          id: "q-plan",
+          ask: "ask-1",
+          at: T(1),
+          topic: "work",
+          question: "Does the plan look right?",
+          header: { kind: "none" },
+          options: ["yes", "no"],
+          multiple: false,
+          file: { kind: "none" },
+        },
+      ],
+    };
+    expect(planOf(Schema.decodeUnknownSync(WorkSchema)(saved))).toMatchObject({
+      options: ["yes", "no"],
+      descriptions: {},
+    });
   });
 });
 

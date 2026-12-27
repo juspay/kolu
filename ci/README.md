@@ -171,7 +171,8 @@ the `_ci-setup` log.
 
 ## Sharding the browser lane
 
-`e2e` is the one sharded node. It carries `[metadata("odu:shard=4")]`, so on a
+`e2e` is one of the two sharded nodes. It carries
+`[metadata("odu:shard=4")]`, so on a
 Linux run odu may borrow up to four free slots from the venue pool and give
 each one up to a quarter of the Cucumber scenarios — fewer slots means bigger
 slices, never uncovered ones. Four is a **ceiling, not a
@@ -195,6 +196,25 @@ Three consequences worth knowing:
   borrow and the lane resolves to `ODU_SHARD_TOTAL=1` — the whole suite, as
   before. The same is true of a local `just ci::e2e`, which sets neither
   variable.
+
+## Sharding the service lane
+
+`daemon` is the other sharded node (`[metadata("odu:shard=5")]`, the same
+ceiling-not-reservation contract). `just test-daemon` turns odu's pair into one
+vitest `--shard=<i>/<n>` for every daemon package, so slice `i` of every
+package runs on the same machine.
+
+Who decides which file goes to which slice:
+
+| Package | Split |
+| --- | --- |
+| `@kolu/padi`, `kaval` | `DaemonShardSequencer` from [`@kolu/daemon-test-gate`](../packages/daemon-test-gate/README.md): a table of their slow files' measured seconds, dealt longest-first to the lightest slice |
+| every other daemon package | vitest's own: a contiguous run of the files sorted by the SHA-1 of their path |
+
+The lane's wall time is a handful of files that wait on real product
+deadlines, and vitest's split put them all in one slice. Each sharded padi or
+kaval run prints what it dealt:
+`daemon-shard: <i>/<n> <package>: <k> files; listed: <names>`.
 
 ## Critical path
 

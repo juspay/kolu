@@ -25,6 +25,7 @@ const asked = (id: string, question: string): Decision => ({
   question,
   header: { kind: "none" },
   options: ["yes", "no"],
+  descriptions: {},
   multiple: false,
   file: { kind: "none" },
   answer: {

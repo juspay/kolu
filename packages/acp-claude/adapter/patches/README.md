@@ -1,6 +1,6 @@
 # The patches this adapter carries
 
-Three patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
+Four patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
 0.117.1 — to its **compiled** `dist/`, because npm is the only channel the
 adapter ships through (`../shim/` is the npm shim, `../default.nix` the facts
 kolu's `nix/packages/acp-adapter.nix` builds the derivation from). They are
@@ -10,6 +10,7 @@ copies to a host runs the same agent.
 | patch | files | made by |
 |---|---|---|
 | `background-tasks-visible.patch` | `dist/v1/acp-agent.js`, new `dist/tool-calls/background-tool-calls.js` | [`../background-tasks/`](../background-tasks/README.md) |
+| `custom-answer-says-its-question.patch` | `dist/elicitation.js` | by hand, one hunk, `diff -u` against the pristine file |
 | `session-list-info.patch` | `dist/v1/acp-agent.js` | [`../session-list-info/`](../session-list-info/README.md) |
 | `terminal-auth-carries-its-cli.patch` | `dist/auth-methods.js` | by hand, one hunk, `diff -u` against the pristine file |
 
@@ -127,6 +128,29 @@ The spawning call reopens there:
 A `Monitor` and a foreground command in one reply: each result comes in a
 message of its own, so the launch is read the same way.
 
+## `custom-answer-says-its-question.patch` — an "Other" box says which question it belongs to
+
+The adapter turns each `AskUserQuestion` question into a select field
+(`question_<n>`) and puts a free-text "Other" box beside it
+(`question_<n>_custom`), where a person types their own answer or a note on
+the option they picked. Unpatched, only a client that declares JetBrains'
+`_meta.jetbrains.air` capability is told which question a box belongs to. Any
+other client gets a bare text field, so it draws the box as one more question
+with no tie to the select above it. 0.81.2 marked the box for every client.
+
+The patch gives every other client the root marker JetBrains' released client
+reads: `_meta._askUserQuestionCustomAnswer = { questionId: "question_<n>",
+isCustomAnswer: true }`. It is one arm of one spread in
+`askUserQuestionsToCreateRequest` (`dist/elicitation.js`). The JetBrains arm
+and the request-level `customAnswerFields` list are untouched.
+
+The reader is `@kolu/acp`'s `attachedTo`. kolu's Conductor and olai's chat
+draw an attached box inside its question. Proven by
+`packages/integrations/agents/src/adapterAskForm.test.ts`: it builds a
+single-select and a multi-select form with the packaged adapter's own function,
+and each box reads back as attached to its question. Upstream has not been
+asked.
+
 ## `session-list-info.patch` — what a stored conversation holds, and which one a `/clear` moved you to
 
 Two questions `session/list` cannot answer on its own: **how big is this
@@ -169,7 +193,7 @@ methods and each press reaches the stand-in as `auth login --claudeai` /
 
 ## A prompt taken into the agent's own turn — upstream's rule now
 
-kolu carried a fourth patch, `turn-settles-on-its-folded-prompt`, until the pin
+kolu carried another patch, `turn-settles-on-its-folded-prompt`, until the pin
 reached 0.117.1: a result that consumed a live turn's prompt answers that turn,
 whatever origin it carries. Upstream took the same rule in
 ([PR 1233](https://github.com/agentclientprotocol/claude-agent-acp/pull/1233),
@@ -245,10 +269,10 @@ sequence for it was ever recorded. The tool-boundary cases measure the path a
 steer takes from 0.117.0 (below); on an older adapter a steer aborts, so they
 mean something else there and are in the `all` set only.
 
-At 0.117.1 the tries ran on three builds: the one this pin ships (all three
-patches as they are now), the same with the first rewrite of the background
-patch, and before the background patch existed. The latch's removal stands on
-the shipped build's run and the two full runs of the first rewrite.
+At 0.117.1 the tries ran on three builds: the one this pin ships (with the
+three patches it carried then), the same with the first rewrite of the
+background patch, and before the background patch existed. The latch's removal
+stands on the shipped build's run and the two full runs of the first rewrite.
 
 | case at 0.117.1 | shipped | first background rewrite | no background patch |
 |---|---|---|---|
@@ -437,16 +461,17 @@ Also found:
    anchored script like `session-list-info`'s), then
    `bash packages/acp-claude/adapter/session-list-info/regenerate.sh`, and
    `diff -u` against `../pristine-bundle.sh`'s extract for
-   `terminal-auth-carries-its-cli`. The session-list script stops when the
-   pin's `listSessions` is not the one its body was fitted to.
+   `custom-answer-says-its-question` and `terminal-auth-carries-its-cli`. The
+   session-list script stops when the pin's `listSessions` is not the one its
+   body was fitted to.
 5. Run, with `KOLU_ACP_LIVE=1`, every live file in
    `packages/server/src/conductor/` that starts nothing outside the machine
    (`ownTurn`, `compaction`, `background`, `mcpServers`, `stopAndClear`,
    `steerAfterQueue` with its `all` set, and
    `signedOut -t "without refusing the open|opens a fresh"`),
-   and `adapterSignIn.test.ts` and `adapterSessionList.test.ts` in
-   `kolu-agents`. A hang in `steerAfterQueue` means the bump does not ship
-   without a guard.
+   and `adapterSignIn.test.ts`, `adapterSessionList.test.ts` and
+   `adapterAskForm.test.ts` in `kolu-agents`. A hang in `steerAfterQueue` means
+   the bump does not ship without a guard.
 6. Record what the move found here, and re-measure each `MEASURED` comment a
    live test covers.
 

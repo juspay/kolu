@@ -39,6 +39,8 @@ overrides:
   osfacts-client>vitest: ^5.1.1
   '@modelcontextprotocol/sdk': ^1.32.2
   '@modelcontextprotocol/sdk>@hono/node-server': ^2.1.3
+  '@cucumber/cucumber>glob': ^14.0.6
+  '@cucumber/cucumber>semver': ^7.8.6
   '@anthropic-ai/sdk': ^0.91.1
   '@xterm/xterm': 6.1.0-beta.339
   '@xterm/addon-webgl': 0.20.0-beta.332
@@ -53,10 +55,10 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: 4.1.5
-        version: 4.1.5(effect@4.1.5)(vitest@5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)))
+        version: 4.1.5(effect@4.1.5)(vitest@5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)))
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   corvu-next/dialog:
     dependencies:
@@ -77,10 +79,10 @@ importers:
         version: link:../utils
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.4(solid-js@2.0.4)
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/dismissible:
     dependencies:
@@ -89,7 +91,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/drawer:
     dependencies:
@@ -104,10 +106,10 @@ importers:
         version: link:../utils
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.4(solid-js@2.0.4)
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/focus-trap:
     dependencies:
@@ -116,7 +118,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/presence:
     dependencies:
@@ -125,7 +127,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/prevent-scroll:
     dependencies:
@@ -134,7 +136,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/resizable:
     dependencies:
@@ -143,10 +145,10 @@ importers:
         version: link:../utils
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.4(solid-js@2.0.4)
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/tooltip:
     dependencies:
@@ -164,10 +166,10 @@ importers:
         version: 1.7.6
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.4(solid-js@2.0.4)
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/transition-size:
     dependencies:
@@ -176,7 +178,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   corvu-next/utils:
     dependencies:
@@ -185,10 +187,10 @@ importers:
         version: 1.7.6
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.4(solid-js@2.0.4)
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.4
+        version: 2.0.6
 
   juspay/agent-distro: {}
 
@@ -245,7 +247,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/acp:
     dependencies:
@@ -264,7 +266,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/acp-claude:
     dependencies:
@@ -280,7 +282,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/acp-claude/adapter/shim:
     dependencies:
@@ -311,7 +313,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/acp-harness:
     dependencies:
@@ -333,7 +335,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/agent-distro:
     dependencies:
@@ -341,14 +343,14 @@ importers:
         specifier: workspace:*
         version: link:../../juspay/agent-distro
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -358,7 +360,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/artifact-sdk:
     dependencies:
@@ -383,7 +385,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/byte-units:
     devDependencies:
@@ -392,7 +394,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/child:
     devDependencies:
@@ -404,7 +406,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/client:
     dependencies:
@@ -483,6 +485,9 @@ importers:
       '@kolu/solid-pwa-install':
         specifier: workspace:*
         version: link:../solid-pwa-install
+      '@kolu/solid-retained':
+        specifier: workspace:*
+        version: link:../solid-retained
       '@kolu/solid-statepip':
         specifier: workspace:*
         version: link:../solid-statepip
@@ -524,22 +529,25 @@ importers:
         version: 1.0.0(@pierre/theme@2.0.0)(@shikijs/themes@4.2.0)(react@19.2.8)(shiki@4.2.0)
       '@solid-primitives/event-listener':
         specifier: ^3.0.0
-        version: 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solid-primitives/media':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 4.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solid-primitives/resize-observer':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 4.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solid-primitives/storage':
         specifier: ^5.0.1
-        version: 5.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 5.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/virtual':
+        specifier: ^1.1.2
+        version: 1.1.2(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/meta':
         specifier: ^2.0.0
-        version: 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       '@xterm/addon-clipboard':
         specifier: ^0.2.0
         version: 0.2.0
@@ -571,11 +579,11 @@ importers:
         specifier: workspace:*
         version: link:../nonempty
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       solid-sonner:
         specifier: ^1.0.0
-        version: 1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 1.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       terminal-snapshot:
         specifier: workspace:*
         version: link:../terminal-snapshot
@@ -594,10 +602,10 @@ importers:
         version: link:../surface-daemon-supervisor
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@tailwindcss/vite':
         specifier: ^4.1.0
-        version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -633,13 +641,13 @@ importers:
         version: 7.0.2
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
       vite-plugin-compression2:
         specifier: ^2.5.3
         version: 2.5.3
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/common:
     dependencies:
@@ -703,7 +711,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/conductor:
     dependencies:
@@ -752,7 +760,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/daemon-test-gate:
     dependencies:
@@ -771,7 +779,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/detect:
     devDependencies:
@@ -783,7 +791,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/heap-diag:
     dependencies:
@@ -799,7 +807,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/html-escape:
     devDependencies:
@@ -863,7 +871,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/antigravity:
     dependencies:
@@ -894,7 +902,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/anyagent:
     dependencies:
@@ -928,7 +936,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/anyforge:
     dependencies:
@@ -950,7 +958,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/claude-code:
     dependencies:
@@ -990,7 +998,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/codex:
     dependencies:
@@ -1018,7 +1026,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/git:
     dependencies:
@@ -1055,7 +1063,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/github:
     dependencies:
@@ -1080,7 +1088,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/grok:
     dependencies:
@@ -1108,7 +1116,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/io:
     dependencies:
@@ -1133,7 +1141,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/omp:
     dependencies:
@@ -1170,7 +1178,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/opencode:
     dependencies:
@@ -1198,7 +1206,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/pi:
     dependencies:
@@ -1235,7 +1243,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/pty:
     devDependencies:
@@ -1250,7 +1258,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/integrations/xyne:
     dependencies:
@@ -1278,7 +1286,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/kaval:
     dependencies:
@@ -1336,7 +1344,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -1347,8 +1355,8 @@ importers:
         specifier: workspace:*
         version: link:../integrations/pty
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       tsx:
         specifier: ^4.19.0
         version: 4.23.15
@@ -1357,7 +1365,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/kaval-tui:
     dependencies:
@@ -1409,7 +1417,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/kolu-cli:
     dependencies:
@@ -1479,7 +1487,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -1543,7 +1551,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/log:
     devDependencies:
@@ -1562,7 +1570,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/nonempty:
     devDependencies:
@@ -1701,7 +1709,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/padi-client:
     dependencies:
@@ -1759,7 +1767,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/padi-tui:
     dependencies:
@@ -1805,7 +1813,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/port-forward:
     devDependencies:
@@ -1823,7 +1831,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/serve-dir:
     dependencies:
@@ -1842,7 +1850,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/server:
     dependencies:
@@ -2002,7 +2010,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/shared:
     dependencies:
@@ -2021,7 +2029,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/shell-quote:
     devDependencies:
@@ -2033,7 +2041,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-browser:
     dependencies:
@@ -2041,15 +2049,15 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -2058,7 +2066,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-browser/example/docsite:
     dependencies:
@@ -2066,18 +2074,18 @@ importers:
         specifier: workspace:*
         version: link:../..
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../../../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -2086,10 +2094,10 @@ importers:
         version: 7.0.2
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-dockrow:
     dependencies:
@@ -2109,14 +2117,14 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       anyforge:
         specifier: workspace:*
         version: link:../integrations/anyforge
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@kolu/daemon-test-gate':
         specifier: workspace:*
@@ -2126,7 +2134,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2138,22 +2146,25 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-fileview:
     dependencies:
       '@kolu/solid-markdown':
         specifier: workspace:*
         version: link:../solid-markdown
+      '@kolu/solid-retained':
+        specifier: workspace:*
+        version: link:../solid-retained
       '@kolu/theme':
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       typescript:
         specifier: ^7.0.2
@@ -2165,21 +2176,21 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2191,7 +2202,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-markdown:
     dependencies:
@@ -2202,8 +2213,8 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       dompurify:
         specifier: ^3.5.0
         version: 3.5.0
@@ -2226,12 +2237,18 @@ importers:
         specifier: ^4.2.0
         version: 4.2.0
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       yaml:
         specifier: ^2.8.3
         version: 2.8.3
     devDependencies:
+      '@kolu/solid-test-setup':
+        specifier: workspace:*
+        version: link:../solid-test-setup
+      '@solidjs/vite-plugin':
+        specifier: ^3.0.1
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       jsdom:
         specifier: 30.0.1
         version: 30.0.1
@@ -2240,7 +2257,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-pierre:
     dependencies:
@@ -2252,20 +2269,20 @@ importers:
         version: 1.0.0(@pierre/theme@2.0.0)(@shikijs/themes@4.2.0)(react@19.2.8)(shiki@4.2.0)
       '@solid-primitives/event-listener':
         specifier: ^3.0.0
-        version: 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2280,16 +2297,16 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-pwa-install:
     dependencies:
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -2299,7 +2316,35 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
+
+  packages/solid-retained:
+    dependencies:
+      '@solidjs/web':
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
+      solid-js:
+        specifier: ^2.0.6
+        version: 2.0.6
+    devDependencies:
+      '@kolu/solid-test-setup':
+        specifier: workspace:*
+        version: link:../solid-test-setup
+      '@solidjs/vite-plugin':
+        specifier: ^3.0.1
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      happy-dom:
+        specifier: ^21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-statepip:
     dependencies:
@@ -2310,14 +2355,14 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       kolu-agents:
         specifier: workspace:*
         version: link:../integrations/agents
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -2327,7 +2372,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/solid-test-setup:
     devDependencies:
@@ -2335,14 +2380,14 @@ importers:
         specifier: workspace:*
         version: link:../common
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface:
     dependencies:
@@ -2357,19 +2402,19 @@ importers:
         version: link:../log
       '@solid-primitives/rootless':
         specifier: ^2.0.0
-        version: 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solid-primitives/scheduled':
         specifier: ^2.0.0
-        version: 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@kolu/daemon-test-gate':
         specifier: workspace:*
@@ -2379,7 +2424,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2394,7 +2439,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface-app:
     dependencies:
@@ -2408,14 +2453,14 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
     devDependencies:
       '@effect/platform-node':
         specifier: 4.1.5
@@ -2425,7 +2470,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2440,7 +2485,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       ws:
         specifier: ^8.23.0
         version: 8.23.0
@@ -2457,21 +2502,21 @@ importers:
         specifier: workspace:*
         version: link:..
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2489,7 +2534,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   packages/surface-cli:
     dependencies:
@@ -2520,7 +2565,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface-daemon:
     dependencies:
@@ -2554,7 +2599,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface-daemon-supervisor:
     dependencies:
@@ -2594,7 +2639,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface-map:
     dependencies:
@@ -2608,8 +2653,8 @@ importers:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ts-pattern:
         specifier: ^5.9.0
         version: 5.9.2
@@ -2619,7 +2664,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2628,7 +2673,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface-mcp:
     dependencies:
@@ -2656,7 +2701,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface-remote:
     dependencies:
@@ -2711,7 +2756,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface/example:
     dependencies:
@@ -2725,24 +2770,24 @@ importers:
         specifier: workspace:*
         version: link:../../surface-app
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@tailwindcss/vite':
         specifier: ^4.1.0
-        version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2763,7 +2808,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   packages/surface/example/fleet-top/part-1:
     dependencies:
@@ -2777,21 +2822,21 @@ importers:
         specifier: workspace:*
         version: link:../../../../surface-app
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2809,7 +2854,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   packages/surface/example/fleet-top/part-2:
     dependencies:
@@ -2857,14 +2902,14 @@ importers:
         specifier: workspace:*
         version: link:../../../../surface-remote
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ts-pattern:
         specifier: ^5.9.0
         version: 5.9.2
@@ -2874,7 +2919,7 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2892,7 +2937,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   packages/surface/example/mini-ci:
     dependencies:
@@ -2917,7 +2962,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/surface/example/remote-process-monitor:
     dependencies:
@@ -2934,24 +2979,24 @@ importers:
         specifier: workspace:*
         version: link:../../../surface-remote
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@tailwindcss/vite':
         specifier: ^4.1.0
-        version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2972,7 +3017,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: ^8.1.6
-        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+        version: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   packages/surface/example/snippets:
     dependencies:
@@ -3007,8 +3052,8 @@ importers:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       ts-pattern:
         specifier: ^5.9.0
         version: 5.9.2
@@ -3021,7 +3066,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/terminal-protocol:
     devDependencies:
@@ -3033,7 +3078,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/terminal-snapshot:
     dependencies:
@@ -3058,7 +3103,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/terminal-themes:
     dependencies:
@@ -3077,7 +3122,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/terminal-vocab:
     dependencies:
@@ -3111,7 +3156,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/tests:
     devDependencies:
@@ -3195,7 +3240,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/transcript-html:
     dependencies:
@@ -3223,7 +3268,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/work:
     dependencies:
@@ -3242,7 +3287,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   packages/xterm-kit:
     dependencies:
@@ -3251,13 +3296,13 @@ importers:
         version: link:../url-shape
       '@solid-primitives/event-listener':
         specifier: ^3.0.0
-        version: 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solid-primitives/media':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 4.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solid-primitives/resize-observer':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        version: 4.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@xterm/addon-image':
         specifier: ^0.9.0
         version: 0.9.0
@@ -3291,10 +3336,10 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       '@solidjs/web':
-        specifier: ^2.0.4
-        version: 2.0.4(solid-js@2.0.4)
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -3305,14 +3350,14 @@ importers:
         specifier: ^21.0.4
         version: 21.0.4
       solid-js:
-        specifier: ^2.0.4
-        version: 2.0.4
+        specifier: ^2.0.6
+        version: 2.0.6
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
 packages:
 
@@ -3839,8 +3884,8 @@ packages:
   '@floating-ui/utils@0.2.11':
     resolution: {integrity: sha512-RiB/yIh78pcIxl6lLMG0CgBXAZ2Y0eVHqMPYugu+9U0AeT6YBeiJpf7lbdJNIugFP5SIjwNRgo4DhR1Qxi26Gg==}
 
-  '@hono/node-server@2.1.5':
-    resolution: {integrity: sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==}
+  '@hono/node-server@2.1.13':
+    resolution: {integrity: sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==}
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4.13.7
@@ -3950,6 +3995,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@isaacs/nonrecursive-glob-match@1.1.10':
+    resolution: {integrity: sha512-pQMvZGBgtTvvolXXMI9LP5wlvBWgSXYV9tsjn46E7oh6+LSm+xKCLwBEGblk6XUlyjcbKd1m4khoIwaiMCXs+w==}
+
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -3959,9 +4007,6 @@ packages:
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
     engines: {node: '>=6.0.0'}
-
-  '@jridgewell/source-map@0.3.11':
-    resolution: {integrity: sha512-ZMp1V8ZFcPG5dIWnQLr3NSI1MiCU7UETdS/A0G8V/XWHvJv3ZsFqutJn1Y5RPmAPX6F3BiE397OqveU/9NCuIA==}
 
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
@@ -4429,6 +4474,18 @@ packages:
       '@solidjs/web': ^2.0.0
       solid-js: ^2.0.0
 
+  '@solid-primitives/utils@7.1.1':
+    resolution: {integrity: sha512-cgLCc6VG+FR7C+wKeVv3/+z5iGDysFvXlxOr2N44L9hlh/S10C9FfPDEk4vAHnb/cHkM1Av6iZcd0jh5a367fw==}
+    peerDependencies:
+      '@solidjs/web': ^2.0.0
+      solid-js: ^2.0.0
+
+  '@solid-primitives/virtual@1.1.2':
+    resolution: {integrity: sha512-m6CMtk1m9cqY9mdJJryJmDnYi4sfR9HjNHmSM3lexJ0lKWb/YEuVsQmm6J8dyTPulxP+VSipEjsMKsVY49+93w==}
+    peerDependencies:
+      '@solidjs/web': ^2.0.0
+      solid-js: ^2.0.0
+
   '@solidjs/compiler-darwin-arm64@2.0.3':
     resolution: {integrity: sha512-X0HUNmnrQDayNdnJeXpu96qtHqyHMFAFyOkXN9U4DCc0s+Mx6W30RvyPK7TedMao05osAdr/wWg5ycICxFdRww==}
     cpu: [arm64]
@@ -4469,8 +4526,8 @@ packages:
       '@solidjs/web': ^2.0.0
       solid-js: ^2.0.0
 
-  '@solidjs/signals@2.0.4':
-    resolution: {integrity: sha512-U/Z0DOsoJO18Wsw/5piSrJhtj85nMOOD/ldn8ZP+CCA5RVcu4GDheNTOECOZwxCS+l7BVIzIakToJC91Q6lMXQ==}
+  '@solidjs/signals@2.0.6':
+    resolution: {integrity: sha512-AY8ZIcCPLAuS0MBX0QhDUtZmrah6rvfqIoUYoepDhugQG2IcCJ/qLpmwl+6uilF9K6Rn4ZT1OMqtq1ucgqJ2Dg==}
     engines: {node: '>=22.12.0'}
 
   '@solidjs/vite-plugin@3.0.1':
@@ -4494,11 +4551,11 @@ packages:
       '@testing-library/jest-dom':
         optional: true
 
-  '@solidjs/web@2.0.4':
-    resolution: {integrity: sha512-E7bEnI/+z5Lj8fthibMbud8zXbdn5fc0/QJpC4kruxmVIwj/FyrkgiMVqfBmILjaYtKXD3QNEZCKyTV3agbH5A==}
+  '@solidjs/web@2.0.6':
+    resolution: {integrity: sha512-UqhMQIU38ErYq4hGEVnGNzXCkr0I3uOJ4lSEtg2nnd4U9Zi7KkBoxrSZi38AZ1SlZSEKzrbCNcNqAF9BkeDPYQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
-      solid-js: ^2.0.4
+      solid-js: ^2.0.6
 
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
@@ -4911,11 +4968,6 @@ packages:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
 
-  acorn@8.19.0:
-    resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
-    engines: {node: '>=0.4.0'}
-    hasBin: true
-
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
     peerDependencies:
@@ -5094,9 +5146,6 @@ packages:
     resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
     engines: {node: '>=22.12.0'}
 
-  commander@2.20.3:
-    resolution: {integrity: sha512-GpVkmM8vF2vQUkj2LvZmD35JxeJOLCwJ9cUkugyk2nuhbv3+mJvpLYYt+0+USMxE+oj+ey/lJEnhZw75x/OMcQ==}
-
   commander@7.2.0:
     resolution: {integrity: sha512-QrWXB+ZQSVPmIWIhtEO9H+gwHaMGYiF5ChvoJ+K9ZGHG/sVsa6yiesAD1GC/x46sET00Xlwo1u49RVVVzvcSkw==}
     engines: {node: '>= 10'}
@@ -5143,8 +5192,8 @@ packages:
   cose-base@2.2.0:
     resolution: {integrity: sha512-AzlgcsCbUMymkADOJtQm3wO9S3ltPfYOFD5033keQn9NJzIbtnZj+UdBJe7DYml/8TdbtHJW3j58SOnKhWY/5g==}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   css-tree@3.2.1:
@@ -5566,8 +5615,8 @@ packages:
   github-slugger@2.0.0:
     resolution: {integrity: sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw==}
 
-  glob@13.0.6:
-    resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
+  glob@14.0.9:
+    resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
     engines: {node: 18 || 20 || >=22}
 
   global-dirs@3.0.1:
@@ -5613,8 +5662,8 @@ packages:
   help-me@5.0.0:
     resolution: {integrity: sha512-7xgomUX6ADmcYzFik0HzAxh/73YlKR9bmFzf51CZwR+b6YtzU2m0u49hQCqV6SvlqIqsaxovfwdvbnsw3b/zpg==}
 
-  hono@4.13.13:
-    resolution: {integrity: sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==}
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
     engines: {node: '>=16.9.0'}
 
   hosted-git-info@9.0.2:
@@ -5964,9 +6013,9 @@ packages:
     resolution: {integrity: sha512-VP79XUPxV2CigYP3jWwAUFSku2aKqBH7uTAapFWCBqutsbmDo96KY5o8uh6U+/YSIn5OxJnXp73beVkpqMIGhA==}
     engines: {node: '>=18'}
 
-  minimatch@10.2.5:
-    resolution: {integrity: sha512-MULkVLfKGYDFYejP07QOurDLLQpcjk7Fw+7jXS2R2czRQzR56yHRveU5NDJEOviH+hETZKSkIk5c+T23GjFUMg==}
-    engines: {node: 18 || 20 || >=22}
+  minimatch@11.0.22:
+    resolution: {integrity: sha512-1/hfIjxy9W/DwrhEJSixQiEok82IMlLFK8Wsov3AkQrDz4nYD2jkRhSApxw0enJAodDGUf6Z14aS0IFj5f9SxA==}
+    engines: {node: 20 || >=22}
 
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
@@ -6079,8 +6128,8 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
-  path-scurry@2.0.2:
-    resolution: {integrity: sha512-3O/iVVsJAPsOnpwWIeD+d6z/7PmqApyQePUtCndjatj/9I5LylHvt5qluFaBT3I5h3r1ejfR056c+FCv+NnNXg==}
+  path-scurry@3.0.3:
+    resolution: {integrity: sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==}
     engines: {node: 18 || 20 || >=22}
 
   path-to-regexp@8.4.2:
@@ -6292,8 +6341,8 @@ packages:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
     hasBin: true
 
-  semver@7.7.4:
-    resolution: {integrity: sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -6353,8 +6402,8 @@ packages:
   simple-git@4.0.2:
     resolution: {integrity: sha512-l0sIsv9VrPwovKELFDBOj/lhmIcbMvxBk2B+hRhsMM4/VL3gKtuZvYnBNixVo+N/0HnqQx2cBdLvxnAbygHpqA==}
 
-  solid-js@2.0.4:
-    resolution: {integrity: sha512-RaBVDtzYGgQEAcMa9QgyT8UdzOayFgXJ1w1/f8vz7aoeF5tQDZwrHLfM1PDTIuprb8RdMWFGZwwyKCXtXEUX0w==}
+  solid-js@2.0.6:
+    resolution: {integrity: sha512-DhF2/EuNONgW5WLzfqnNC6mdCD5ubSjBZjnj1SW5/8U+B+pPRL6jg6pv82uJHRjtyOT05otgF1vzai9SHk6Lxg==}
     engines: {node: '>=22.12.0'}
 
   solid-sonner@1.0.0:
@@ -6468,11 +6517,6 @@ packages:
 
   terminal-columns@2.0.0:
     resolution: {integrity: sha512-6IByuUjyNZJXUtwDNm+OIe62zgwwaRbH+WMNTcx05O2G5V9WhvluAAHJY8OvUdwmzMPpqAD/7EUpGdI6ae1aiQ==}
-
-  terser@5.48.0:
-    resolution: {integrity: sha512-J/9An6vs9Us6wKRriSFXBWdRZapREHqFzdNUKk0pmu804EMR6dr6winwo7e5JDxN4xahxQsuysyYFwlwj4XN/Q==}
-    engines: {node: '>=10'}
-    hasBin: true
 
   thenify-all@1.6.0:
     resolution: {integrity: sha512-RNxQH/qI8/t3thXJDwcstUO4zeqo64+Uy/+sNVRBx4Xn2OX+OZ9oP+iJnNFqplFra2ZUVeKCSa2oVWi3T4uVmA==}
@@ -7143,7 +7187,7 @@ snapshots:
       debug: 4.4.3(supports-color@8.1.1)
       error-stack-parser: 2.1.4
       figures: 3.2.0
-      glob: 13.0.6
+      glob: 14.0.9
       has-ansi: 4.0.1
       indent-string: 4.0.0
       is-installed-globally: 0.4.0
@@ -7156,7 +7200,7 @@ snapshots:
       mz: 2.7.0
       progress: 2.0.3
       read-package-up: 12.0.0
-      semver: 7.7.4
+      semver: 7.8.6
       string-argv: 0.3.1
       supports-color: 8.1.1
       type-fest: 4.41.0
@@ -7276,10 +7320,10 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@effect/vitest@4.1.5(effect@4.1.5)(vitest@5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)))':
+  '@effect/vitest@4.1.5(effect@4.1.5)(vitest@5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)))':
     dependencies:
       effect: 4.1.5
-      vitest: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+      vitest: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
 
   '@emnapi/core@1.11.3':
     dependencies:
@@ -7404,9 +7448,9 @@ snapshots:
 
   '@floating-ui/utils@0.2.11': {}
 
-  '@hono/node-server@2.1.5(hono@4.13.13)':
+  '@hono/node-server@2.1.13(hono@4.13.28)':
     dependencies:
-      hono: 4.13.13
+      hono: 4.13.28
 
   '@iconify/types@2.0.0': {}
 
@@ -7478,6 +7522,8 @@ snapshots:
   '@img/sharp-win32-x64@0.34.5':
     optional: true
 
+  '@isaacs/nonrecursive-glob-match@1.1.10': {}
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -7489,12 +7535,6 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
 
   '@jridgewell/resolve-uri@3.1.3': {}
-
-  '@jridgewell/source-map@0.3.11':
-    dependencies:
-      '@jridgewell/gen-mapping': 0.3.13
-      '@jridgewell/trace-mapping': 0.3.31
-    optional: true
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
@@ -7517,17 +7557,17 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.5(hono@4.13.13)
+      '@hono/node-server': 2.1.13(hono@4.13.28)
       ajv: 8.18.0
       ajv-formats: 3.0.1(ajv@8.18.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.0.6
       express: 5.2.1
       express-rate-limit: 8.3.2(express@5.2.1)
-      hono: 4.13.13
+      hono: 4.13.28
       jose: 6.2.2
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -7873,57 +7913,68 @@ snapshots:
     dependencies:
       '@simple-git/args-pathspec': 1.0.4
 
-  '@solid-primitives/event-listener@3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/event-listener@3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/media@4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/media@4.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/resize-observer@4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/resize-observer@4.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/rootless@2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/rootless@2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/scheduled@2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/scheduled@2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/static-store@1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/static-store@1.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/storage@5.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/storage@5.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solid-primitives/utils@7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solid-primitives/utils@7.0.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
+
+  '@solid-primitives/utils@7.1.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
+    dependencies:
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
+
+  '@solid-primitives/virtual@1.1.2(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
+    dependencies:
+      '@solid-primitives/utils': 7.1.1(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
   '@solidjs/compiler-darwin-arm64@2.0.3':
     optional: true
@@ -7956,32 +8007,32 @@ snapshots:
       '@solidjs/compiler-wasm32-wasi': 2.0.3
       '@solidjs/compiler-win32-x64-msvc': 2.0.3
 
-  '@solidjs/meta@2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@solidjs/meta@2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)':
     dependencies:
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
-  '@solidjs/signals@2.0.4': {}
+  '@solidjs/signals@2.0.6': {}
 
-  '@solidjs/vite-plugin@3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))':
+  '@solidjs/vite-plugin@3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@solidjs/compiler': 2.0.3
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
       magic-string: 0.30.21
       merge-anything: 5.1.7
-      solid-js: 2.0.4
-      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
-      vitefu: 1.1.2(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+      solid-js: 2.0.6
+      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
+      vitefu: 1.1.2(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
     optionalDependencies:
       '@babel/core': 7.29.7
 
-  '@solidjs/web@2.0.4(solid-js@2.0.4)':
+  '@solidjs/web@2.0.6(solid-js@2.0.6)':
     dependencies:
       csstype: 3.2.3
       seroval: 1.8.2
       seroval-plugins: 1.8.0(seroval@1.8.2)
-      solid-js: 2.0.4
+      solid-js: 2.0.6
 
   '@tailwindcss/node@4.3.5':
     dependencies:
@@ -8044,12 +8095,12 @@ snapshots:
       '@tailwindcss/oxide-win32-arm64-msvc': 4.3.5
       '@tailwindcss/oxide-win32-x64-msvc': 4.3.5
 
-  '@tailwindcss/vite@4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))':
+  '@tailwindcss/vite@4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))':
     dependencies:
       '@tailwindcss/node': 4.3.5
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
-      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   '@teppeis/multimaps@3.0.0': {}
 
@@ -8284,14 +8335,14 @@ snapshots:
       d3-selection: 3.0.1
       d3-transition: 3.0.2(d3-selection@3.0.1)
 
-  '@vitest/mocker@5.1.1(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))':
+  '@vitest/mocker@5.1.1(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.1
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
   '@vitest/spy@5.1.1': {}
 
@@ -8323,9 +8374,6 @@ snapshots:
     dependencies:
       mime-types: 3.0.2
       negotiator: 1.0.0
-
-  acorn@8.19.0:
-    optional: true
 
   ajv-formats@3.0.1(ajv@8.18.0):
     optionalDependencies:
@@ -8503,9 +8551,6 @@ snapshots:
 
   commander@15.1.0: {}
 
-  commander@2.20.3:
-    optional: true
-
   commander@7.2.0: {}
 
   concurrently@9.2.1:
@@ -8526,7 +8571,7 @@ snapshots:
       dot-prop: 10.1.0
       env-paths: 3.0.0
       json-schema-typed: 8.0.2
-      semver: 7.7.4
+      semver: 7.8.6
       uint8array-extras: 1.5.0
 
   content-disposition@1.1.0: {}
@@ -8555,7 +8600,7 @@ snapshots:
     dependencies:
       layout-base: 2.0.1
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -9017,11 +9062,11 @@ snapshots:
 
   github-slugger@2.0.0: {}
 
-  glob@13.0.6:
+  glob@14.0.9:
     dependencies:
-      minimatch: 10.2.5
+      minimatch: 11.0.22
       minipass: 7.1.3
-      path-scurry: 2.0.2
+      path-scurry: 3.0.3
 
   global-dirs@3.0.1:
     dependencies:
@@ -9078,7 +9123,7 @@ snapshots:
 
   help-me@5.0.0: {}
 
-  hono@4.13.13: {}
+  hono@4.13.28: {}
 
   hosted-git-info@9.0.2:
     dependencies:
@@ -9389,8 +9434,9 @@ snapshots:
 
   mimic-function@5.0.1: {}
 
-  minimatch@10.2.5:
+  minimatch@11.0.22:
     dependencies:
+      '@isaacs/nonrecursive-glob-match': 1.1.10
       brace-expansion: 5.0.12
 
   minimist@1.2.8: {}
@@ -9434,7 +9480,7 @@ snapshots:
   normalize-package-data@8.0.0:
     dependencies:
       hosted-git-info: 9.0.2
-      semver: 7.7.4
+      semver: 7.8.6
       validate-npm-package-license: 3.0.4
 
   object-assign@4.1.1: {}
@@ -9487,7 +9533,7 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  path-scurry@2.0.2:
+  path-scurry@3.0.3:
     dependencies:
       lru-cache: 11.5.2
       minipass: 7.1.3
@@ -9742,7 +9788,7 @@ snapshots:
   semver@6.3.2:
     optional: true
 
-  semver@7.7.4: {}
+  semver@7.8.6: {}
 
   send@1.2.1:
     dependencies:
@@ -9834,16 +9880,16 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  solid-js@2.0.4:
+  solid-js@2.0.6:
     dependencies:
-      '@solidjs/signals': 2.0.4
+      '@solidjs/signals': 2.0.6
       seroval: 1.8.2
       seroval-plugins: 1.8.0(seroval@1.8.2)
 
-  solid-sonner@1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
+  solid-sonner@1.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6):
     dependencies:
-      '@solidjs/web': 2.0.4(solid-js@2.0.4)
-      solid-js: 2.0.4
+      '@solidjs/web': 2.0.6(solid-js@2.0.6)
+      solid-js: 2.0.6
 
   sonic-boom@4.2.1:
     dependencies:
@@ -9934,14 +9980,6 @@ snapshots:
   tar-mini@0.2.0: {}
 
   terminal-columns@2.0.0: {}
-
-  terser@5.48.0:
-    dependencies:
-      '@jridgewell/source-map': 0.3.11
-      acorn: 8.19.0
-      commander: 2.20.3
-      source-map-support: 0.5.21
-    optional: true
 
   thenify-all@1.6.0:
     dependencies:
@@ -10119,7 +10157,7 @@ snapshots:
     transitivePeerDependencies:
       - rollup
 
-  vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3):
+  vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.4
@@ -10131,18 +10169,17 @@ snapshots:
       esbuild: 0.28.2
       fsevents: 2.3.3
       jiti: 2.7.0
-      terser: 5.48.0
       tsx: 4.23.15
       yaml: 2.8.3
 
-  vitefu@1.1.2(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)):
+  vitefu@1.1.2(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)):
     optionalDependencies:
-      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
 
-  vitest@5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)):
+  vitest@5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.1(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+      '@vitest/mocker': 5.1.1(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -10153,7 +10190,7 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
+      vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.3)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 22.19.15

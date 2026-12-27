@@ -10,9 +10,13 @@
  *     properties. The Claude Code adapter renders its `AskUserQuestion` tool
  *     into one of these — a titled `oneOf` per single-select question, an array
  *     with a titled `anyOf` per multi-select, and beside each one a free-text
- *     "Other" box marked with a shared `_meta` key — and the answers go back as
- *     that tool's own `updatedInput`. MCP servers attached to the session reach
- *     the same method, with schemas of their own shape.
+ *     "Other" box marked with a `_meta` key naming its question — and the
+ *     answers go back as that tool's own `updatedInput`. Upstream sends that
+ *     marker to JetBrains' client only; kolu's adapter patch
+ *     (`custom-answer-says-its-question`) is what sends it to kolu. An option
+ *     may carry a preview (a mockup or snippet the agent wrote for it), which
+ *     rides along as text on its choice. MCP servers attached to the session
+ *     reach the same method, with schemas of their own shape.
  *   - **`elicitation/create`, URL mode.** No fields at all: a URL, a message,
  *     and a person who is expected to go and do something at the other end
  *     ({@link urlOf}). A device-code sign-in is one, and so is an MCP server's
@@ -135,13 +139,23 @@ export interface Form {
 /**
  * The `_meta` key an agent marks a per-question free-text box with.
  *
- * Deliberately un-namespaced in the adapter that emits it, so that clients can
- * recognise the same marker across the several agents bridging their own
- * "ask the user" tool onto ACP. Read here for one reason: a box that belongs to
- * the question above it is drawn INSIDE that question rather than as a seventh
+ * The root key JetBrains' released client reads: upstream's Claude adapter
+ * sends it to that client only, and kolu's adapter patch
+ * (`custom-answer-says-its-question`) is what sends it to every other client,
+ * kolu's included. Read here for one reason: a box that belongs to the
+ * question above it is drawn INSIDE that question rather than as a seventh
  * field nobody can tell apart from the six real ones.
  */
 const CUSTOM_ANSWER = "_askUserQuestionCustomAnswer";
+
+/**
+ * The `_meta` key the Claude adapter puts an option's `preview` under.
+ *
+ * The key is that adapter's own namespace (`_claude/…`), so no other agent can
+ * mean something else by it — which is why it is read here, as the one
+ * spelling it has, and not through a `Leg` member.
+ */
+const OPTION_META = "_claude/askUserQuestionOption";
 
 // ── elicitation/create, form mode ──────────────────────────────────────
 
@@ -335,6 +349,7 @@ const choicesOf = (
       value: option.const,
       label: textOr(option.title, option.const),
       hint: textOr(option.description, null),
+      preview: previewOf(option._meta),
     }));
   }
   if (Array.isArray(bare) && bare.length > 0) {
@@ -342,9 +357,20 @@ const choicesOf = (
       value: String(value),
       label: String(value),
       hint: null,
+      preview: null,
     }));
   }
   return null;
+};
+
+/** An option's preview, or `null`. `_meta` is the agent's to fill, so every
+ *  step of the path is checked: a `null`, a missing corner, or a corner that
+ *  is not an object reads as "no preview", never a throw. */
+const previewOf = (meta: EnumOption["_meta"]): string | null => {
+  const corner = meta?.[OPTION_META];
+  return typeof corner === "object" && corner !== null && "preview" in corner
+    ? textOr(corner.preview, null)
+    : null;
 };
 
 /** Which field this one is the free-text companion of, if any. */
@@ -391,6 +417,7 @@ export const permissionFormOf = (request: RequestPermissionRequest): Form => ({
           value: option.optionId,
           label: option.name,
           hint: null,
+          preview: null,
         }),
       ),
       required: true,

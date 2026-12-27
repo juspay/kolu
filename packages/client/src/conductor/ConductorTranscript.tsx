@@ -59,6 +59,7 @@ import {
   foldFailureRuns,
   foldNoticeRuns,
   foldToolRuns,
+  keepItems,
   type TranscriptItem,
 } from "./transcript";
 import {
@@ -71,10 +72,10 @@ import {
 } from "./transcriptScroll";
 import type { FileHolders } from "./namedFiles";
 import { chatScope, shownDocument } from "./chatScope";
-import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
+import { markOf, markWords } from "./markWords";
 import { wakeHeadline, wakeWhen } from "./wake";
 import { useFileHolders, useWorkMap } from "./useWorks";
 import WorkChip from "./WorkChip";
@@ -189,9 +190,17 @@ const ConductorTranscript: Component<{
   /** What is DRAWN: a run of identical notices is one row carrying its count
    *  (`foldNoticeRuns`), never eight copies of one fact; the settled tool
    *  calls of a run are one closed "Details" (`foldToolRuns`); and the same
-   *  failure in a row is one line with its count (`foldFailureRuns`). */
-  const items = createMemo(() =>
-    foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
+   *  failure in a row is one line with its count (`foldFailureRuns`).
+   *
+   *  The folds build every item again on every frame, so what they answer is
+   *  run through `keepItems`: an item the frame left saying what it said is
+   *  the object it was, and the keyed list below tells only the items that
+   *  changed. */
+  const items = createMemo((previous: readonly TranscriptItem[] | undefined) =>
+    keepItems(
+      previous ?? [],
+      foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
+    ),
   );
   /** The works themselves, as the re-place trigger below reads them: rows
    *  arriving for a work are a reason to put the scroller back where it was. */
@@ -447,20 +456,6 @@ const ConductorTranscript: Component<{
               const drawn = createMemo(() =>
                 inScope((rowsOf(item())[0] as ConductorRow).id),
               );
-              /** THE ARMS OF THIS ITEM, each gated on what it SAYS. The
-               *  folds run again over the whole conversation on every chunk
-               *  and mint a fresh item — and a fresh list inside it — around
-               *  the same rows, so an ungated `<Match>` would re-run its
-               *  whole arm per chunk, for every row on screen. */
-              const fold = createMemo(() => foldRowsOf(item()), {
-                equals: sameMembers,
-              });
-              const failures = createMemo(() => failuresOf(item()), {
-                equals: sameFailures,
-              });
-              const entry = createMemo(() => entryOf(item()), {
-                equals: sameFields,
-              });
               return (
                 <>
                   {/* HIDDEN, NEVER UNMOUNTED. `display: contents` leaves the
@@ -471,11 +466,18 @@ const ConductorTranscript: Component<{
                     built again when the turns come back. */}
                   <div class={{ contents: drawn(), hidden: !drawn() }}>
                     <TurnHead rows={rowsOf(item())} />
+                    {/* THE ARMS OF THIS ITEM. `items` answers the object an
+                      item was for as long as it says the same thing
+                      (`keepItems`), and that is the gate: an arm is asked
+                      only for an item that changed. Each `when` narrows the
+                      item where the `<Switch>` reads it, and the `<Switch>`
+                      keeps the answer in a memo of its own, so a memo around
+                      the narrowing would be a second node for one value. */}
                     <Switch>
-                      <Match when={fold()}>
+                      <Match when={foldRowsOf(item())}>
                         {(rows) => <TranscriptFold rows={rows()} />}
                       </Match>
-                      <Match when={failures()}>
+                      <Match when={failuresOf(item())}>
                         {(run) => (
                           <TranscriptFailures
                             tool={run().tool}
@@ -484,7 +486,7 @@ const ConductorTranscript: Component<{
                           />
                         )}
                       </Match>
-                      <Match when={entry()}>
+                      <Match when={entryOf(item())}>
                         {(one) => (
                           <TranscriptRow
                             row={one().row}
@@ -524,18 +526,6 @@ const failuresOf = (item: TranscriptItem) =>
   item.kind === "failures" ? item : undefined;
 const entryOf = (item: TranscriptItem) =>
   item.kind === "entry" ? item.entry : undefined;
-/** Two readings of one failure run, by what its line says and which rows it
- *  holds — the run itself is rebuilt by the fold on every chunk. */
-const sameFailures = (
-  a: Extract<TranscriptItem, { kind: "failures" }> | undefined,
-  b: Extract<TranscriptItem, { kind: "failures" }> | undefined,
-): boolean =>
-  a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.tool === b.tool &&
-    a.reason === b.reason &&
-    sameMembers(a.rows, b.rows));
 /** The rows an item draws, in order — what its turn's head is read from. */
 const rowsOf = (item: TranscriptItem): ReadonlyArray<ConductorRow> =>
   item.kind === "entry" ? [item.entry.row] : item.rows;
@@ -757,15 +747,14 @@ function TranscriptRow(props: {
  *  every refinement of the row around it.
  *
  *  The `queued` / `delivery` marks are the user row's, minus the retry: a turn
- *  kolu started can wait behind one, be refused, or go unanswered exactly as a
- *  typed message can. */
+ *  kolu started can wait behind one, be refused, be cancelled while it waited,
+ *  or go unanswered exactly as a typed message can. */
 function WakeRow(props: {
   row: Extract<ConductorRow, { kind: "wake" }>;
   /** The works this wake-up's turn is about, drawn under its line. */
   works: ReadonlyArray<WorkId>;
 }) {
-  const mark = (): "queued" | "refused" | "unanswered" | undefined =>
-    props.row.queued === true ? "queued" : props.row.delivery;
+  const mark = () => markOf(props.row);
   const when = createMemo(() => wakeWhen(props.row.since));
 
   return (
@@ -821,11 +810,7 @@ function WakeRow(props: {
         {(what) => (
           <div class="mt-1 font-mono text-[0.62rem] text-fg-3">
             <span data-testid="conductor-wake-mark" data-mark={what()}>
-              {what() === "queued"
-                ? "queued"
-                : what() === "refused"
-                  ? "not sent"
-                  : "no answer"}
+              {markWords(what())}
             </span>
           </div>
         )}
@@ -838,13 +823,13 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
   const orch = useConductor();
   /** The mark a message wears when it did not simply go.
    *
-   *  `refused` means nothing took it, so *send again* sends it for the FIRST
-   *  time and the retry is honest. `unanswered` means it went out and nothing
-   *  came back — an agent that took it and went silent looks identical to one
-   *  that never took it, so no retry is offered rather than one that might
-   *  double the message. */
-  const mark = (): "queued" | "refused" | "unanswered" | undefined =>
-    props.row.queued === true ? "queued" : props.row.delivery;
+   *  `refused` means nothing took it, and `cancelled` means a cancel ended it
+   *  while it waited at the agent: nothing ran either, so *send again* sends
+   *  it for the FIRST time and the retry is honest. `unanswered` means it went
+   *  out and nothing came back — an agent that took it and went silent looks
+   *  identical to one that never took it, so no retry is offered rather than
+   *  one that might double the message. */
+  const mark = () => markOf(props.row);
   // Always an array on the decoded row — the schema defaults it — so there is
   // no second spelling of "none" to read.
   const attachments = () => props.row.attachments;
@@ -909,15 +894,7 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
               data-mark={what()}
               data-sign-in={what() === "refused" ? props.row.signIn : undefined}
             >
-              {what() === "queued"
-                ? "queued"
-                : what() === "refused"
-                  ? props.row.signIn === "signed-out"
-                    ? "not sent — nobody is signed in"
-                    : props.row.signIn === "account"
-                      ? "not sent — this account cannot run it now"
-                      : "not sent"
-                  : "no answer"}
+              {markWords(what(), props.row.signIn)}
             </span>
             {/* THE DOOR, BESIDE THE FAILURE IT FIXES: a refusal the agent
                 said (in structure, never in prose) an account could clear.
@@ -933,7 +910,7 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
                 sign in again
               </button>
             </Show>
-            <Show when={what() === "refused"}>
+            <Show when={what() === "refused" || what() === "cancelled"}>
               <button
                 type="button"
                 data-testid="conductor-send-again"
@@ -944,9 +921,9 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
                   // root, so a row minted a moment ago and one restored after
                   // a restart send the same message. Only the thumbnail is
                   // this browser's, and no wire ever carried it.
-                  // Never a steer: the turn this message was refused by is
-                  // over, and a retry is the message being sent for the first
-                  // time.
+                  // Never a steer: the turn this message was refused or
+                  // cancelled with is over, and a retry is the message being
+                  // sent for the first time.
                   orch.prompt(
                     props.row.text,
                     props.row.mentions ?? [],

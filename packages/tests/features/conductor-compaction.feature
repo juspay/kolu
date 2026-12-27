@@ -38,8 +38,9 @@ Feature: The Conductor compacts its own conversation
   Scenario: The context meter's tip names where the conversation is compacted
     When I send the conductor the prompt "be 120000 tokens long"
     Then the conductor transcript should show a row of kind "agent" saying "now 120000"
+    And the conductor's context meter should read "120k/200k"
     When I hover the conductor's context meter
-    Then the context meter's tip should say "Claude Code compacts it at about 200k."
+    Then the context meter's tip should say "Claude Code compacts it at about 200k. The model holds 1M."
 
   Scenario: The message sent past the limit carries the rules, and only that one
     When I send the conductor the prompt "be 250000 tokens long"

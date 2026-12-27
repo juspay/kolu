@@ -14,7 +14,7 @@
 
 import { describe, expect, test } from "vitest";
 
-import { MODELS, modelNameIn, modelWindowIn } from "./models.ts";
+import { MODELS, modelNameIn } from "./models.ts";
 
 test("the picker this adapter puts its model in", () => {
   // A bet rather than a protocol fact — ACP's `SessionConfigId` is free-form
@@ -24,7 +24,7 @@ test("the picker this adapter puts its model in", () => {
   // ...and the readings the leg hands over ARE the ones below, rather than
   // second copies of them that could drift.
   expect(MODELS.nameIn).toBe(modelNameIn);
-  expect(MODELS.windowIn).toBe(modelWindowIn);
+  expect(MODELS.windowIn).toBeUndefined();
 });
 
 describe("what the agent calls the model it is running", () => {
@@ -152,46 +152,6 @@ describe("what the agent calls the model it is running", () => {
   });
 });
 
-describe("how big the running model's context is", () => {
-  /** The same captured picker: the window is read off the row the name came
-   *  from, so the cases are the same cases. */
-  const OFFERED = new Map([
-    ["default", "Default (recommended)"],
-    ["opus[1m]", "Opus (1M context)"],
-    ["claude-fable-5[1m]", "Fable"],
-    ["sonnet", "Sonnet"],
-    ["haiku", "Haiku"],
-  ]);
-
-  test("a row with no lane is the window every Claude ships with", () => {
-    expect(modelWindowIn(OFFERED, "sonnet")).toBe(200_000);
-    // ... including through the alias tier, which is how a live id arrives.
-    expect(modelWindowIn(OFFERED, "claude-sonnet-5")).toBe(200_000);
-  });
-
-  test("a row pinned to the million-token lane is that lane", () => {
-    expect(modelWindowIn(OFFERED, "opus[1m]")).toBe(1_000_000);
-    // The adapter's other spelling of the same row, and the live id that is
-    // the same model: one row, one window.
-    expect(modelWindowIn(OFFERED, "claude-fable-5")).toBe(1_000_000);
-  });
-
-  test("a model the picker does not name has no window to report", () => {
-    // The honest `null`: the header draws no number rather than one that is
-    // five times the real size, which is the number a person reads to decide
-    // whether to compact.
-    expect(modelWindowIn(OFFERED, "gpt-5")).toBeNull();
-    expect(modelWindowIn(OFFERED, "claude-opus-4-5-20260101")).toBeNull();
-    // A laneless live id may not borrow the `opus[1m]` row's lane — the whole
-    // reason the name tier refuses it — so there is no row and no window. And
-    // a lane this file has never heard of is a guess it will not make.
-    expect(modelWindowIn(OFFERED, "claude-opus-5")).toBeNull();
-    expect(
-      modelWindowIn(new Map([["opus[3m]", "Opus (3M)"]]), "opus[3m]"),
-    ).toBeNull();
-  });
-});
-
 describe("the version an alias row stands for", () => {
   /** The picker the pinned adapter sends when it drives a signed-out CLI
    *  2.1.325, captured off the wire. Every family row is a bare alias, and the
@@ -217,7 +177,6 @@ describe("the version an alias row stands for", () => {
       "claude-haiku-4-5",
     ]) {
       expect(modelNameIn(PINNED, id)).toBeNull();
-      expect(modelWindowIn(PINNED, id)).toBeNull();
     }
   });
 
@@ -225,12 +184,6 @@ describe("the version an alias row stands for", () => {
     expect(modelNameIn(PINNED, "claude-fable-5-2")).toBe("Fable 5.2");
     expect(modelNameIn(PINNED, "claude-opus-5-5")).toBe("Opus 5.5");
     expect(modelNameIn(PINNED, "claude-sonnet-5-5")).toBe("Sonnet 5.5");
-    for (const id of [
-      "claude-fable-5-2",
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
-    ])
-      expect(modelWindowIn(PINNED, id)).toBe(200_000);
     // A lane spelling is tier 2, which compares ids and not versions.
     expect(modelNameIn(PINNED, "opus[1m]")).toBe("Opus 5.5");
   });
@@ -266,6 +219,5 @@ describe("the version an alias row stands for", () => {
     // answers on family and lane as it always has.
     const lane = new Map([["sonnet[1m]", "Sonnet (1M context)"]]);
     expect(modelNameIn(lane, "claude-sonnet-5-1m")).toBe("Sonnet (1M context)");
-    expect(modelWindowIn(lane, "claude-sonnet-5-1m")).toBe(1_000_000);
   });
 });

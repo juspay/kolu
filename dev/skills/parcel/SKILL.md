@@ -15,9 +15,16 @@ description: >-
 
 `@parcel/watcher` is Kolu's default filesystem watcher. Reach for it instead
 of `chokidar`, raw `fs.watch`, or hand-rolled polling whenever a feature
-needs to observe a directory subtree. Today's only consumer is the
-working-tree watcher (`packages/integrations/git/src/working-tree-watcher.ts`)
-— the git-dir watchers (`head-watcher`, `reflog-watcher`, `index-watcher`)
+needs to observe a directory subtree. It has two consumers, both in
+`packages/integrations/git/src/`: the working-tree watcher
+(`working-tree-watcher.ts`) and the remote-tracking refs watcher
+(`remote-refs-watcher.ts`, the loose refs under `refs/remotes/`). Neither
+calls parcel itself: `createSubtreeSubscription` in `parcel-subtree.ts` owns a
+subscription's whole life — attach, rebuild, retire — and with it the rules
+below (pin the backend, serialize a directory's calls, rebuild on a blind
+subtree, end every attach in a reconciliation tick). A new consumer uses it
+and adds only what is its own.
+The git-dir watchers (`head-watcher`, `reflog-watcher`, `index-watcher`)
 use plain `fs.watch` via `kolu-io`'s `refcounted-dir-watcher.ts` because they
 target a single known file inside `.git/`, where parcel-watcher's recursive
 model would be overkill. New fs-monitoring code should default to parcel-watcher
@@ -29,7 +36,7 @@ Source: `node_modules/.pnpm/@parcel+watcher@2.5.6/node_modules/@parcel/watcher/s
 
 **Kolu pins the OS-native backend explicitly** (`inotify` / `fs-events` /
 `windows`, chosen off `process.platform` — see `PARCEL_BACKEND` in
-`working-tree-watcher.ts`). It does **not** use `backend: "default"`. The pin
+`parcel-subtree.ts`). It does **not** use `backend: "default"`. The pin
 skips the auto-dispatch order below — most importantly the `WatchmanBackend`
 probe, whose per-subscribe `popen` leaks a zombie on watchman-less hosts (see
 next section). If you write a new parcel consumer, pin the backend the same way.
@@ -114,7 +121,9 @@ re-enable watchman deliberately (with a `WATCHMAN_SOCK` that avoids the probe).
 
 ## Kolu's wrapper invariants
 
-`packages/integrations/git/src/working-tree-watcher.ts`:
+The first five are the working tree's own
+(`packages/integrations/git/src/working-tree-watcher.ts`); the last four are
+`createSubtreeSubscription`'s (`parcel-subtree.ts`), for every consumer:
 
 - **No working tree, no watch.** Before installing anything, an entry asks
   git `rev-parse --is-inside-work-tree` once (`isInsideWorkTree` in
@@ -148,18 +157,40 @@ re-enable watchman deliberately (with a `WATCHMAN_SOCK` that avoids the probe).
   git cannot enumerate when an attach runs, that attach makes no parcel call
   and logs `install failed`, and the next successful listing (any ignore-rule
   trigger) rebuilds.
-- **Post-install reconciliation tick** (line 176) — `parcelSubscribe` is
+- **Post-install reconciliation tick** (`onAttached`) — `parcelSubscribe` is
   async. Filesystem mutations between `subscribe()` call and parcel resolving
   are invisible to parcel; the streaming endpoint already yielded its initial
-  snapshot. The reconciliation fires every current listener once parcel is
-  ready, so consumers re-read state and catch the missed window. Without this
-  the client sees a stale view that no future event corrects.
-- **`cancelled` guard** on the `.then` — if the last subscriber unsubscribed
-  before parcel resolved, late-unsubscribe the AsyncSubscription instead of
-  storing it.
-- **Per-`repoRoot` call chain** (`parcelCallChains`) — every `subscribe` and
-  `unsubscribe` for a repo runs one at a time, in issue order. **Never let two
-  parcel calls for the same directory overlap**; see the hazard below.
+  snapshot. Every attach ends by calling the consumer's `onAttached`, which
+  fires its listeners, so consumers re-read state and catch the missed window.
+  Without this the client sees a stale view that no future event corrects.
+- **Retired guard** — if the last subscriber left before parcel resolved, the
+  fresh subscription is unsubscribed inline, in the same queued call, instead
+  of being stored.
+- **Per-directory call chain** (`sequenceParcelCall`, keyed by the directory
+  handed to parcel) — every `subscribe` and `unsubscribe` for a directory runs
+  one at a time, in issue order: a rebuild's teardown and fresh subscribe are
+  one queued call, and a retirement is queued before the consumer drops its
+  registry entry. **Never let two parcel calls for the same directory
+  overlap**; see the hazard below.
+- **Blind-subtree rebuild** (`hasPreexistingEntries`) — parcel watches a
+  directory it sees created but never scans it, so a created directory that
+  already holds an entry rebuilds the subscription.
+
+## The remote-tracking refs consumer
+
+`remote-refs-watcher.ts` subscribes to `<common git dir>/refs` and keeps only
+events at or under `refs/remotes`. It is rooted one level above its subject on
+purpose: a remote that was never fetched has no `refs/remotes/`, and the first
+fetch creating it must be an event. That filter (`within`) and its listeners
+are all it adds to `createSubtreeSubscription`: it ignores nothing, and is
+shared per common git dir (one subscription for all of a repo's worktrees). A
+first fetch creates `remotes/` and `remotes/origin/` back to back, which is the
+blind-subtree rebuild. Its reconciliation tick fires at once, not through its
+150 ms window: an attach has no burst to settle, and sent late it could start
+a pulse of its own at open. A listener that joins a live watch gets a tick of
+its own, also at once. Its rows come from
+`listRemoteRefsWatcherRows()`, and its log lines are the shared ones under
+`git: remote-refs`.
 
 ## What Kolu logs
 
@@ -259,7 +290,10 @@ debounce path swallows event paths silently.
 
 - Backend dispatch: `node_modules/.pnpm/@parcel+watcher@2.5.6/node_modules/@parcel/watcher/src/Backend.cc:30`
 - Watchman invocation: `node_modules/.pnpm/@parcel+watcher@2.5.6/node_modules/@parcel/watcher/src/watchman/WatchmanBackend.cc:43`
-- Kolu wrapper: `packages/integrations/git/src/working-tree-watcher.ts`
+- Kolu wrappers: `packages/integrations/git/src/working-tree-watcher.ts`,
+  `packages/integrations/git/src/remote-refs-watcher.ts`
+- The subscription's life (`createSubtreeSubscription`):
+  `packages/integrations/git/src/parcel-subtree.ts`
 - Composed watcher API: `packages/integrations/git/src/repo-change.ts`
 - Watchman integration issue: juspay/kolu#788
 - Streaming endpoints that consume the watcher: `packages/server/src/router.ts`

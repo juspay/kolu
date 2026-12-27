@@ -78,6 +78,8 @@ function mount(hostKey: HostKey): HTMLElement {
         segments={[{ text: "tidepool", hit: false }]}
         showKindTag={false}
         drillable={false}
+        setSize={1}
+        posInSet={1}
         onSelect={() => {}}
         onHover={() => {}}
       />
@@ -128,6 +130,8 @@ describe("a row's keybind rail", () => {
           segments={[{ text: "Open palette", hit: false }]}
           showKindTag={false}
           drillable={false}
+          setSize={1}
+          posInSet={1}
           onSelect={() => {}}
           onHover={() => {}}
         />
@@ -171,6 +175,8 @@ describe("a row's kind tag", () => {
           segments={[{ text: "tidepool", hit: false }]}
           showKindTag={true}
           drillable={false}
+          setSize={1}
+          posInSet={1}
           onSelect={() => {}}
           onHover={() => {}}
         />
@@ -226,6 +232,8 @@ describe("a terminal row's repo identity", () => {
           segments={[{ text: "tidepool", hit: false }]}
           showKindTag={false}
           drillable={false}
+          setSize={1}
+          posInSet={1}
           onSelect={() => {}}
           onHover={() => {}}
         />

@@ -6,6 +6,16 @@
  *  tables, task lists, strikethrough, autolinks — plus the inline HTML a
  *  README leans on, all behind a sanitizer.
  *
+ *  A DOCUMENT IS DRAWN UNIT BY UNIT. The parse is cut into its top-level
+ *  blocks (`renderMarkdownUnits`), and each unit is sanitized, decorated and
+ *  turned into DOM nodes on its own, remembered by its raw HTML. So a unit
+ *  whose raw HTML did not change is not sanitized again, is decorated again
+ *  only when what the host answers for its code spans changed, and keeps its
+ *  nodes: a piece of a streaming answer rewrites the paragraph it lands in.
+ *  No element is added for a unit — the container's children are the blocks
+ *  themselves, as one `innerHTML` write of the whole document would make
+ *  them.
+ *
  *  Styling lives in ./markdown.css, scoped to `.kolu-md`. It paints with
  *  `currentColor` and `color-mix` derivations so it adapts to any host
  *  surface, and reads the app's `--color-accent` for links — so the preview
@@ -34,18 +44,15 @@ import {
   createDeferred,
   createEffect,
   createMemo,
+  mapArray,
   onCleanup,
   untrack,
 } from "solid-js";
 import { type Diagram, diagrams as diagramCache } from "./diagram";
 import { highlightCode, loadHighlighter } from "./highlight";
 import { decorateInlineCode, type InlineCodeAction } from "./inlineCode";
-import {
-  DIAGRAM_LANG,
-  mermaidSources,
-  renderMarkdownToRawHtml,
-} from "./render";
-import { sanitizeHtml } from "./sanitize";
+import { DIAGRAM_LANG, mermaidSources, renderMarkdownUnits } from "./render";
+import { type SanitizeOptions, sanitizeHtml } from "./sanitize";
 
 export type MarkdownVariant = "inline" | "compact" | "document";
 
@@ -55,11 +62,21 @@ const NO_SOURCES: readonly string[] = [];
  *  value, so the first paint is never held for a drawing. */
 const NO_DIAGRAMS: ReadonlyMap<string, Diagram> = new Map();
 
-/** Two diagram source lists are the same when they hold the same texts in the
- *  same order — what keeps the diagram node from re-asking on every streamed
- *  piece. */
-function sameSources(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((source, i) => source === b[i]);
+/** Two lists are the same when they hold the same members in the same order.
+ *  What keeps the diagram node from re-asking on every streamed piece (the
+ *  sources), the units from being mapped again for a text that cut the same
+ *  way (their raw HTML), and the container from being written when no unit's
+ *  nodes changed (the nodes). */
+function sameList<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((member, i) => member === b[i]);
+}
+
+/** One unit's markup as DOM nodes, parsed the way a write of it to the
+ *  container's `innerHTML` would parse it. */
+function nodesOf(html: string): readonly Node[] {
+  const holder = document.createElement("div");
+  holder.innerHTML = html;
+  return [...holder.childNodes];
 }
 
 /** Copy a code block's text to the clipboard and flash the button. */
@@ -283,12 +300,13 @@ export const Markdown: Component<{
     readonly action: (text: string) => InlineCodeAction | undefined;
     readonly onPress: (text: string, anchor: HTMLElement) => void;
   };
-  /** Called after EVERY write of rendered HTML into the container — the first
+  /** Called once per update in which any unit's DOM was written — the first
    *  paint, a text change, and a re-render with the same text (a diagram
    *  landing, the highlighter warming up). This is where a host re-applies its
-   *  own passes over the rendered DOM: each write replaces everything inside
-   *  the container. Runs after the DOM is in place, in the same update,
-   *  untracked. */
+   *  own passes over the rendered DOM. A write replaces the nodes of the units
+   *  that changed and leaves the rest as they were, so a pass must be one that
+   *  can run again over nodes it has already visited. Runs after the DOM is in
+   *  place, in the same update, untracked. */
   onRendered?: () => void;
   /** The text is still arriving (a chat answer mid-stream): a table whose
    *  delimiter row is not complete is held back until it is, so it never
@@ -296,20 +314,17 @@ export const Markdown: Component<{
   streaming?: boolean;
 }> = (props) => {
   const variant = (): MarkdownVariant => props.variant ?? "document";
-  const isDocument = () => variant() === "document";
-  // Links default on for block variants, off for inline — an inline slot's own
-  // click handler (open editor / open palette) must win over a nested anchor.
-  const links = () => props.links ?? variant() !== "inline";
 
   // Lazily load the Shiki highlighter for the document preview; `highlighter()`
-  // flips from undefined → ready, re-running the html memo so code re-paints.
+  // flips from undefined → ready, which moves the sanitize `policy`, so every
+  // unit is cleaned again and code re-paints.
   // `loadingValue: undefined` is what keeps the preview un-held: the node
   // never suspends, so the document paints at once with plain code and
   // re-paints when the highlighter lands — no `<Loading>` boundary in the
   // preview path, and nothing else on screen waits for a syntax theme.
   // Swallow a load failure (e.g. the lazy `shiki` chunk fails on a flaky
   // network — the very case this lazy-load tolerates) and resolve to null:
-  // an errored read inside the `html` memo would throw to the nearest
+  // an errored read inside the `policy` memo would throw to the nearest
   // `Errored` boundary and, with none in the preview path, blank the whole
   // preview. Null keeps `highlighter() != null` false so code renders plain,
   // matching highlight.ts's per-block fallback.
@@ -320,7 +335,7 @@ export const Markdown: Component<{
   const hasCodeFence = () => /^[ \t]{0,3}(?:```|~~~)/m.test(props.markdown);
   const highlighter = createDeferred<Highlighter | null | undefined>(
     () =>
-      isDocument() && hasCodeFence()
+      variant() === "document" && hasCodeFence()
         ? loadHighlighter().catch((err) => {
             console.warn(
               "markdown: shiki highlighter failed to load; code renders plain",
@@ -340,7 +355,7 @@ export const Markdown: Component<{
       variant() === "inline" || !props.markdown.includes(DIAGRAM_LANG)
         ? NO_SOURCES
         : mermaidSources(props.markdown),
-    { equals: sameSources },
+    { equals: sameList },
   );
   // Source → drawn diagram (or why not) for the current blocks. When every one
   // was drawn earlier in this tab, the map is returned synchronously, so the
@@ -364,50 +379,97 @@ export const Markdown: Component<{
     { loadingValue: NO_DIAGRAMS },
   );
 
-  const html = createMemo(() => {
-    const drawn = diagrams();
-    const sanitized = sanitizeHtml(
-      renderMarkdownToRawHtml(props.markdown, {
-        inline: variant() === "inline",
+  /** THE DOCUMENT'S UNITS, as raw (untrusted) HTML — by value, so a text that
+   *  cuts into the same units as the one before (a blank line more, a piece
+   *  that changed no block's markup) maps nothing again. */
+  const units = createMemo(
+    (): readonly string[] => {
+      const kind = variant();
+      const preview = kind === "document";
+      return renderMarkdownUnits(props.markdown, {
+        inline: kind === "inline",
         // GitHub folds a single newline to a space; chat/dock want it as a
         // break. Document → faithful (false); compact/inline → break (true).
-        breaks: !isDocument(),
+        breaks: !preview,
         // Only the document preview admits a README's raw HTML; the compact/
         // inline intent slots (user/agent strings) escape it to literal text.
-        rawHtml: isDocument(),
+        rawHtml: preview,
         // Likewise, only the document preview surfaces YAML front-matter as a
         // metadata table; the compact intent slot drops it (a chat row that
         // opens with `---` is not a document).
-        frontMatter: isDocument(),
+        frontMatter: preview,
         streaming: props.streaming,
-      }),
-      {
-        links: links(),
-        // Only the full-pane document preview is a *document*: it gets the
-        // README inline-HTML + image surface, GitHub-faithful soft breaks, and
-        // code highlighting. The compact/inline intent slots keep the stricter
-        // scope.
-        richHtml: isDocument(),
-        resolveImageSrc: props.resolveImageSrc,
-        highlightCode:
-          isDocument() && highlighter() != null ? highlightCode : undefined,
-        diagram: (source) => drawn.get(source),
-      },
-    );
-    const inlineCode = props.inlineCode;
-    return inlineCode === undefined
-      ? sanitized
-      : decorateInlineCode(sanitized, inlineCode.action);
-  });
+      });
+    },
+    { equals: sameList },
+  );
 
-  // A user effect, so it runs after the `innerHTML` render effect of the same
-  // update: the host is told once the DOM it hears about is in place. The
-  // callback itself is read in the compute with `untrack` — the effect phase
-  // is a strict-read window, and a tracked read of `props.onRendered` would
-  // make a host that rebuilds its prop object re-notify with no new DOM.
+  /** THE SANITIZE POLICY EVERY UNIT IS CLEANED UNDER, as one value: a unit
+   *  reads this and nothing else of it, and is cleaned again when it changes —
+   *  a diagram landing, the highlighter warming up, the variant or the links
+   *  switch moving. */
+  const policy = createMemo((): SanitizeOptions => {
+    const figures = diagrams();
+    const kind = variant();
+    const preview = kind === "document";
+    return {
+      // Links default on for block variants, off for inline — an inline
+      // slot's own click handler (open editor / open palette) must win over
+      // a nested anchor.
+      links: props.links ?? kind !== "inline",
+      // Only the full-pane document preview is a *document*: it gets the
+      // README inline-HTML + image surface, GitHub-faithful soft breaks, and
+      // code highlighting. The compact/inline intent slots keep the stricter
+      // scope.
+      richHtml: preview,
+      resolveImageSrc: props.resolveImageSrc,
+      highlightCode:
+        preview && highlighter() != null ? highlightCode : undefined,
+      diagram: (source) => figures.get(source),
+    };
+  });
+  /** What the host answers code spans with, read once for every unit. */
+  const inlineCode = createMemo(() => props.inlineCode);
+
+  /** EACH UNIT'S NODES, kept by the unit's raw HTML (and, for two units that
+   *  say the same thing, by which of them it is): the mapping runs once per
+   *  unit, so a unit that is still in the document after a change keeps its
+   *  three memos and what they hold.
+   *
+   *   - cleaned under the policy: again only when the policy changes;
+   *   - decorated with the host's answers: again only when the cleaned markup
+   *     or an answer the host gave for one of ITS spans changes — `action` is
+   *     called here, so what it reads is this unit's dependency and no other
+   *     unit's;
+   *   - parsed into nodes: again only when the decorated markup changes, so
+   *     a unit cleaned again to the same markup keeps its nodes. */
+  const unitNodes = mapArray(units, (raw) => {
+    const cleaned = createMemo(() => sanitizeHtml(raw, policy()));
+    const decorated = createMemo(() => {
+      const html = cleaned();
+      const host = inlineCode();
+      return host === undefined ? html : decorateInlineCode(html, host.action);
+    });
+    const nodes = createMemo(() => nodesOf(decorated()));
+    return nodes;
+  });
+  /** The container's children: every unit's nodes, in order. The same list
+   *  when no unit's nodes changed, which is what "nothing was written" means
+   *  to the effect below. */
+  const drawn = createMemo(
+    (): readonly Node[] => unitNodes().flatMap((nodes) => nodes()),
+    { equals: sameList },
+  );
+
+  // A user effect, so it runs after the render effect that places the nodes
+  // in the same update: the host is told once the DOM it hears about is in
+  // place. The callback itself is read in the compute with `untrack` — the
+  // effect phase is a strict-read window, and a tracked read of
+  // `props.onRendered` would make a host that rebuilds its prop object
+  // re-notify with no new DOM.
   createEffect(
     () => {
-      html();
+      drawn();
       return untrack(() => props.onRendered);
     },
     (onRendered) => {
@@ -447,7 +509,8 @@ export const Markdown: Component<{
       }}
       class="kolu-md"
       data-md-variant={variant()}
-      innerHTML={html()}
-    />
+    >
+      {drawn()}
+    </Host>
   );
 };

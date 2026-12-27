@@ -40,6 +40,7 @@ import {
   createEventListener,
   makeEventListener,
 } from "@solid-primitives/event-listener";
+import { RetainedHost } from "@kolu/solid-retained";
 import { type Component, createMemo, createSignal, Show } from "solid-js";
 import { useDialogStack } from "../ui/useDialogStack";
 import { attachDroppedFiles } from "./attachFiles";
@@ -70,7 +71,7 @@ import { revealTranscriptRow } from "./transcriptScroll";
 import WorkReader from "./reader/WorkReader";
 import ReaderChrome from "./reader/ReaderChrome";
 import { openReader, readerFilled, readerTarget } from "./reader/useReader";
-import { chatTurns, turnWorks } from "./turnWorks";
+import { chatTurns, sameTurns, turnWorks } from "./turnWorks";
 import {
   finishedReplyOf,
   provideTypedReply,
@@ -90,7 +91,9 @@ const ConductorPane: Component<{
    *  both read this. */
   const workMap = useWorkMap();
   const joins = useJoins();
-  const turns = createMemo(() => turnWorks(feed.rows(), workMap(), joins()));
+  const turns = createMemo(() => turnWorks(feed.rows(), workMap(), joins()), {
+    equals: sameTurns,
+  });
   /** THE ROWS IN THE ORDER THE CHAT IS DRAWN: turn by turn, each turn's rows
    *  under its message — so a message sent while a reply is still being
    *  written waits below the whole of that reply. Read by the two that draw
@@ -297,10 +300,10 @@ const ConductorPane: Component<{
                 panel. A FILE OPEN takes the works' track, and the
                 conversation stays where it is; filling the screen with the
                 file puts the conversation aside too. Everything that gives
-                way stays MOUNTED at zero width — `content-visibility: hidden`
-                and `inert`, the same trick `App.tsx` retains this whole pane
-                with — so "← Work" is a width changing back, not a list of
-                works and a transcript being built again. */}
+                way stays MOUNTED at zero width — a `RetainedHost`, as
+                `App.tsx` retains this whole pane — so "← Work" is a width
+                changing back, not a list of works and a transcript being
+                built again. */}
             <div
               data-testid="conductor-frame"
               data-reading={reading() ? "" : undefined}
@@ -317,20 +320,17 @@ const ConductorPane: Component<{
                   {/* The works scroll inside the column (its
                     `data-works-scroll`), beside a sidebar that stays put;
                     this side itself never scrolls. */}
-                  <aside
+                  <RetainedHost
+                    shown={!reading()}
+                    role="complementary"
                     data-testid="conductor-side"
-                    style={{
-                      "content-visibility": reading() ? "hidden" : "visible",
-                    }}
-                    inert={reading()}
-                    aria-hidden={reading() ? "true" : undefined}
                     class={[
                       "flex min-h-0 min-w-0 flex-col overflow-hidden",
                       { "w-0": reading() },
                     ]}
                   >
                     <WorkColumn />
-                  </aside>
+                  </RetainedHost>
                 </Shown>
               </Show>
               {/* ON A PHONE the works are a view of their own, drawn while
@@ -373,13 +373,9 @@ const ConductorPane: Component<{
                   press away, with the half-typed message and the scroll
                   position still in it. */}
               <Shown value={chatShown}>
-                <div
+                <RetainedHost
+                  shown={!chatAside()}
                   data-testid="conductor-chat"
-                  style={{
-                    "content-visibility": chatAside() ? "hidden" : "visible",
-                  }}
-                  inert={chatAside()}
-                  aria-hidden={chatAside() ? "true" : undefined}
                   class={[
                     "flex min-h-0 w-full min-w-0 flex-col overflow-hidden",
                     chatAside()
@@ -427,7 +423,7 @@ const ConductorPane: Component<{
                   >
                     <ConductorRefusal state={state()} />
                   </Show>
-                </div>
+                </RetainedHost>
               </Shown>
             </div>
             <Show when={phone()}>

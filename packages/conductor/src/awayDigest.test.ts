@@ -41,6 +41,7 @@ const question = (
   question: `${header}?`,
   header: { kind: "header", text: header },
   options: ["Approve", "Change it", "Fix the test"],
+  descriptions: {},
   multiple: false,
   file: { kind: "none" },
   whenAway,

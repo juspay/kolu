@@ -205,24 +205,50 @@ describe("buildDockTree", () => {
     ]);
   });
 
-  it("projects visible entry cardinality and rail splits without widening shortcuts", () => {
+  it("counts a section's terminals as its rows plus their splits, without widening shortcuts", () => {
     const parent = row("a", "idle", 100);
     parent.subRows = [shellSubRow("a-shell"), agentSubRow("a-agent")];
+    const lone = row("b", "idle", 200);
     const tree = buildDockTree(
-      [parent],
-      makeGetInfo({ a: { group: "kolu", color: "#aaa" } }),
+      [parent, lone],
+      makeGetInfo({
+        a: { group: "kolu", color: "#aaa" },
+        b: { group: "kolu", color: "#aaa" },
+      }),
       false,
     );
 
-    expect(tree.groups[0]?.railEntries).toHaveLength(3);
+    // Two tiles and the two splits under one of them.
+    expect(tree.groups[0]?.terminalCount).toBe(4);
+    // The same rows the rail walks: each tile, then its own splits.
     expect(
-      tree.groups[0]?.railEntries.map((entry) => [entry.kind, entry.row.id]),
+      tree.groups[0]?.topRows.map((top) => [
+        top.id,
+        top.subRows.map((sub) => sub.id),
+      ]),
     ).toEqual([
-      ["top", "a"],
-      ["split", "a-shell"],
-      ["split", "a-agent"],
+      ["a", ["a-shell", "a-agent"]],
+      ["b", []],
     ]);
-    expect(tree.flatShortcutRows.map((entry) => entry.id)).toEqual(["a"]);
+    expect(tree.flatShortcutRows.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+
+  it("counts only the terminals the ☾ toggle leaves on screen", () => {
+    const parent = row("a", "idle", 100);
+    parent.subRows = [shellSubRow("a-shell"), sleepingSubRow("a-asleep")];
+    const asleep = row("b", "sleeping", 200);
+    const getInfo = makeGetInfo({
+      a: { group: "kolu", color: "#aaa" },
+      b: { group: "kolu", color: "#aaa" },
+    });
+    // Shown: both tiles and both splits.
+    expect(
+      buildDockTree([parent, asleep], getInfo, false).groups[0]?.terminalCount,
+    ).toBe(4);
+    // Hidden: the sleeping tile and the sleeping split leave the count.
+    expect(
+      buildDockTree([parent, asleep], getInfo, true).groups[0]?.terminalCount,
+    ).toBe(2);
   });
 
   // The sibling of the guard above, covering the leg it cannot reach: the row
@@ -634,6 +660,56 @@ describe("buildDockTree", () => {
     ]);
     expect(hidden.sleepingCount).toBe(1);
     expect(hidden.hiddenCount).toBe(1);
+  });
+});
+
+// A ROW THE REBUILD DID NOT TOUCH IS THE ROW IT WAS HANDED. The rank memos
+// upstream keep an untouched tile's row object, and the dock's lists are keyed
+// by id with the row as the item — so a tree that hands back a COPY of every
+// visible row rewrites every row's item on every rebuild, and one agent's
+// change re-runs the whole dock.
+describe("buildDockTree — row identity", () => {
+  const getInfo = makeGetInfo({
+    a: { group: "kolu", color: "#aaa", label: "one" },
+    b: { group: "kolu", color: "#aaa", label: "two" },
+    c: { group: "pierre", color: "#bbb" },
+  });
+
+  it("hands back the same row object for every row a rebuild did not change", () => {
+    const a = row("a", "idle", 1);
+    const b = { ...row("b", "idle", 2), subRows: [shellSubRow("b-split")] };
+    const c = row("c", "idle", 3);
+    const first = buildDockTree([a, b, c], getInfo, false);
+    // One agent starts working: its row is a new object, the others are not.
+    const moved = row("a", "working", 4);
+    const second = buildDockTree([moved, b, c], getInfo, false);
+
+    for (const tree of [first, second]) {
+      const lead = tree === first ? a : moved;
+      expect(tree.groups[0]?.clusters[0]?.rows[0]).toBe(lead);
+      expect(tree.groups[0]?.clusters[1]?.rows[0]).toBe(b);
+      expect(tree.groups[1]?.clusters[0]?.rows[0]).toBe(c);
+      expect(tree.groups[0]?.topRows[0]).toBe(lead);
+      expect(tree.groups[0]?.topRows[1]).toBe(b);
+      expect(tree.groups[1]?.topRows[0]).toBe(c);
+      expect(tree.flatShortcutRows[1]).toBe(b);
+      expect(tree.flatShortcutRows[2]).toBe(c);
+    }
+  });
+
+  it("copies only a row that loses a split to the ☾ toggle", () => {
+    const whole = { ...row("a", "idle", 1), subRows: [shellSubRow("a-split")] };
+    const trimmed = {
+      ...row("b", "idle", 2),
+      subRows: [shellSubRow("b-awake"), sleepingSubRow("b-asleep")],
+    };
+    const tree = buildDockTree([whole, trimmed], getInfo, true);
+    expect(tree.groups[0]?.topRows[0]).toBe(whole);
+    // The one row whose rendered splits differ from what it was handed.
+    expect(tree.groups[0]?.topRows[1]).not.toBe(trimmed);
+    expect(tree.groups[0]?.topRows[1]?.subRows.map((s) => s.id)).toEqual([
+      "b-awake",
+    ]);
   });
 });
 

@@ -119,6 +119,7 @@ const asked = (
       ? { kind: "none" }
       : { kind: "header", text: over.header },
   options: over.options ?? ["Approve", "Ask for changes"],
+  descriptions: {},
   multiple: over.multiple ?? false,
   file:
     over.file === undefined

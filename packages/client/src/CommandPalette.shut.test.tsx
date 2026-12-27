@@ -12,15 +12,19 @@
  *    re-ran `filtered` → `displayed` → `keyedDisplay` for an empty list.
  *  - OPEN WITH NO MATCHES: a query nobody matches makes the same three memos
  *    mint a fresh empty array per keystroke.
+ *  - SHUT ON A ROOT SEARCH: a shut palette keeps its query, and a root search
+ *    flattens the tree by calling every group's `children()` — functions that
+ *    read live state themselves, past the frozen tree. So each move of that
+ *    state ranked the whole tree again for a list nobody is looking at.
  *
- *  Both assert the diagnostics are EMPTY, advisory relay tears included, so a
+ *  All three assert the diagnostics are EMPTY, advisory relay tears included, so a
  *  republish fails at its first sighting rather than at the threshold the
  *  dev-lane judge escalates on. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, OBSERVE } from "solid-js";
 import { render } from "@solidjs/web";
 import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
@@ -62,6 +66,17 @@ vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 installComputedAnimationName();
 
 const { default: CommandPalette } = await import("./CommandPalette");
+
+/** HOW MANY TIMES A NAMED MEMO HAS RUN — the engine's own `rerun` record,
+ *  the census `CommandPalette.equalWrite.test.tsx` takes. Subscribed at
+ *  module load, so no run is missed. */
+const runs = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
+});
+const ranFor = (name: string): number => runs.get(name) ?? 0;
 
 /** The rows the palette ranks: three tiles on the canvas host, plus plain
  *  commands. A TERMINAL row is what `currentSelection` is read for — the
@@ -158,6 +173,58 @@ it("stays silent while shut, and opens knowing which tile the user is on", () =>
     "tile t3",
   ]);
   expect(highlighted()).toBe("tile t1");
+});
+
+it("ranks nothing while shut on a root search, and opens on the fresh tree", () => {
+  // A group whose children are a FUNCTION OF LIVE STATE, as the app's are
+  // (recent repositories, hosts, the active terminal's theme).
+  const [recent, setRecent] = createSignal("alpha");
+  const [commands] = createSignal<PaletteItem[]>([
+    { kind: "action", name: "toggle split", onSelect: () => {} },
+    {
+      kind: "group",
+      name: "recent",
+      children: () => [
+        { kind: "action", name: `repo ${recent()}`, onSelect: () => {} },
+      ],
+    },
+  ]);
+  const [open, setOpen] = createSignal(true);
+  dispose = render(
+    () => (
+      <CommandPalette
+        commands={commands}
+        open={open()}
+        onOpenChange={() => {}}
+      />
+    ),
+    document.body,
+  );
+  flush();
+  // A root search: the tree is flattened, so the group's children are read.
+  typeQuery("toggle");
+  expect(optionNames()).toEqual(["toggle split"]);
+  setOpen(false);
+  flush();
+  takeSolidDiagnostics();
+
+  const before = ranFor("filtered");
+  for (const name of ["beta", "gamma", "delta", "epsilon"]) {
+    setRecent(name);
+    flush();
+  }
+
+  expect(ranFor("filtered") - before, "rankings while shut").toBe(0);
+  expect(takeSolidDiagnostics().map((e) => `${e.code} ${e.message}`)).toEqual(
+    [],
+  );
+
+  // A shut palette drops the DEPENDENCY, not the tree: the open edge ranks
+  // again, against the state as it is now.
+  setOpen(true);
+  flush();
+  typeQuery("epsilon");
+  expect(optionNames()).toEqual(["repo epsilon"]);
 });
 
 it("stays silent while open on a query nothing matches, and paints a match", () => {

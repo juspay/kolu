@@ -83,9 +83,10 @@ export interface Subscription<T> extends Accessor<T | undefined> {
    *  {@link updated}, fired at the same moments, but without the payload.
    *
    *  The distinction is not stylistic and it is not a mode: `updated` must hand
-   *  its handlers a COPY, because the store ADOPTS a frame as its own backing, so
-   *  a retained `{prev, next}` would alias live store state and a consumer poking
-   *  at it would be writing into the store behind the store's back. That copy is
+   *  its handlers a COPY, because the store holds a frame's own objects as the
+   *  raws behind its proxies, so a retained `{prev, next}` would alias live store
+   *  state and a consumer poking at it would be writing into the store behind the
+   *  store's back (see {@link createUpdatedTracker}). That copy is
    *  two `structuredClone`s of a whole frame, and it is the price of the payload.
    *  A consumer that only wants to know THAT something arrived — a frame counter,
    *  a re-ask trigger, an invalidation — was paying it
@@ -194,16 +195,16 @@ export interface SubscriptionOptions<T, R = T> {
  *
  *  EVERY own symbol is content, with no exception carved out for the store, and
  *  that is a fact about Solid 2 rather than a relaxation: a store neither stamps
- *  nor mutates a value it is handed. It ADOPTS a frame as its own backing by a
- *  pointer swap (`@solidjs/signals` 2.0.4 `dist/dev.js` `adoptPB` :4364), tracks
- *  the wrapping in a private lookup rather than on the object, and CLONES before
- *  a draft write touches anything — so an object a consumer has read through a
- *  store proxy carries exactly the own symbols it arrived with (probed: a frame
- *  adopted, wrapped, read through, and written over still answers
- *  `Object.getOwnPropertySymbols(frame)` with `[]`). There is no store tag to
- *  exempt, so the "never claim an equality we can't prove" contract is total:
- *  an own symbol here is frame content, and content this comparator cannot read
- *  through `getOwnPropertyNames` makes the two frames unequal.
+ *  nor mutates a value it is handed. `@solidjs/signals` 2.0.6 tracks the wrapping
+ *  in private lookups rather than on the object (`const targets = new
+ *  WeakMap();`, `const rawValues = new WeakSet();`), and keeps each written leaf
+ *  in its own node rather than in the frame (`write$1`; a frame merged over is
+ *  left as it was, pinned by `collectionDeltasStore.test.ts`). So an object a
+ *  consumer has read through a store proxy carries exactly the own symbols it
+ *  arrived with. There is no store tag to exempt, so the "never claim an
+ *  equality we can't prove" contract is total: an own symbol here is frame
+ *  content, and content this comparator cannot read through
+ *  `getOwnPropertyNames` makes the two frames unequal.
  *
  *  Why hand-rolled and not `dequal` / `fast-deep-equal` (both already in the
  *  lockfile): a deep-equal here MUST be cycle-safe (a `directDispatch` frame can be
@@ -358,8 +359,8 @@ function notifyAll<A extends unknown[]>(
  *   - `changed(handler)` — subscribe to the FACT alone.
  *
  *  ONE law, two subscriber sets, and the split is exactly the copy: `prev` and
- *  `next` must be CLONED before they are handed out, because the store ADOPTS a
- *  frame as its own backing. Nothing else needs cloning, so a
+ *  `next` must be CLONED before they are handed out, because the store holds a
+ *  frame's own objects. Nothing else needs cloning, so a
  *  frame with only `changed` subscribers takes none — the deep compare that
  *  decides whether to fire at all still runs, and must, since it is what keeps an
  *  equal reconnect snapshot silent. */
@@ -395,13 +396,17 @@ export function createUpdatedTracker<V>(): {
       if (framesEqual(lastSeen.value, next)) return; // equal reconnect snapshot: silent
       const prev = lastSeen.value;
       lastSeen = { kind: "seen", value: next };
-      // Hand payload consumers a COPY: the store ADOPTS these frames — a written
-      // frame IS the store's backing, not a copy of it (`writeValue.ts`) — so a
-      // retained `{prev, next}` would alias live store state, and a consumer that
-      // poked at its payload would be writing into the store behind the store's
-      // back (no node notified, no fold run). Clone only when somebody is actually
-      // going to READ the payload: a frame watched only by `changed` subscribers
-      // pays nothing here, which is the whole reason that channel exists.
+      // Hand payload consumers a COPY: the store copies nothing on the way in. A
+      // frame written by assignment, and every subtree a merge swaps in whole
+      // ("the slot takes the new raw whole", `@solidjs/signals` 2.0.6
+      // `merge$1`), becomes the raw behind the store's proxies, and the store
+      // reads a key no write has moved straight from that raw (`curOf`: "the
+      // raw's while no write moved it"). So a retained `{prev, next}` would alias
+      // live store state, and a consumer that poked at its payload would be
+      // writing into the store behind the store's back (no node notified, no
+      // fold run). Clone only when somebody is actually going to READ the
+      // payload: a frame watched only by `changed` subscribers pays nothing
+      // here, which is the whole reason that channel exists.
       if (handlers.size > 0) {
         notifyAll(
           handlers,

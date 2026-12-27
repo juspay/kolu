@@ -6,7 +6,7 @@
  *  component takes segments, never a query: a list of rows must not put one
  *  subscriber per row on the query signal. */
 
-import { type Component, createMemo, For } from "solid-js";
+import { type Component, createMemo, For, Show } from "solid-js";
 import { sameEach } from "../sameItems";
 import { tokenize } from "../search";
 
@@ -55,8 +55,8 @@ export function highlightSegments(text: string, query: string): Segment[] {
 
 /** Whether two segment lists are the same text split the same way. Every
  *  recompute mints fresh segment objects — a palette row republished with the
- *  same text and query produces an equal list — so without this the `<For>`
- *  below would dispose and rebuild every segment node per tick. */
+ *  same text and query produces an equal list — so this gate keeps an equal
+ *  republish from reaching the segments at all. */
 export const sameSegments = sameEach<Segment>(
   (one, other) => one.text === other.text && one.hit === other.hit,
 );
@@ -65,9 +65,17 @@ const HighlightedText: Component<{ segments: readonly Segment[] }> = (
   props,
 ) => {
   const segments = createMemo(() => props.segments, { equals: sameSegments });
+  // `keyed={false}`: a segment is a fresh object on every split, so its
+  // POSITION is its identity. A key that moves one boundary then rewrites
+  // the segments in place; keyed by object, every segment of the row would
+  // be disposed and rebuilt per key, the equal ones too.
   return (
-    <For each={segments()}>
-      {(seg) => (seg.hit ? <b class="font-semibold">{seg.text}</b> : seg.text)}
+    <For each={segments()} keyed={false}>
+      {(seg) => (
+        <Show when={seg().hit} fallback={seg().text}>
+          <b class="font-semibold">{seg().text}</b>
+        </Show>
+      )}
     </For>
   );
 };

@@ -18,7 +18,7 @@ const choice: AskField = {
   label: null,
   hint: null,
   kind: "choice",
-  choices: [{ value: "oak", label: "oak", hint: null }],
+  choices: [{ value: "oak", label: "oak", hint: null, preview: null }],
   required: false,
   attachedTo: null,
 };

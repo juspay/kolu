@@ -138,10 +138,10 @@ Feature: A program is told a new size only when its box moved
 
   # E2 — the same question down the PRODUCT's own create path (⌘⏎), from a
   # tile the user has resized: the new tile then inherits that size
-  # (`usePendingLayouts.takeNextDefaultSize`) instead of opening at the canvas
-  # default. Production saw a new terminal told two widths ~240 ms apart and
-  # CI did not; a remembered size is the first thing production had that the
-  # measurement lacked.
+  # (`setNextDefaultSize` on the shown canvas's pending layouts) instead of
+  # opening at the canvas default. Production saw a new terminal told two
+  # widths ~240 ms apart and CI did not; a remembered size is the first thing
+  # production had that the measurement lacked.
   @retina
   Scenario: A second terminal is created with the keyboard from a resized tile
     When a size recorder is running in every pane on screen

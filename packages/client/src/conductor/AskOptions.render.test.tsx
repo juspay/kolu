@@ -22,7 +22,8 @@ const VALUES = ["Approve", "Ask for changes"] as const;
 
 /** The options as a question hands them over: read again, so new objects
  *  around the same two values. */
-const offered = (): ReadonlyArray<AskOption> => VALUES.map(askOption);
+const offered = (): ReadonlyArray<AskOption> =>
+  VALUES.map((value) => askOption(value));
 
 let dispose: (() => void) | undefined;
 let root: HTMLElement | undefined;

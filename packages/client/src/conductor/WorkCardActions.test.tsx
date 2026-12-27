@@ -88,6 +88,7 @@ const decide = (id: string): AboutWorkQuestion => ({
   question: `Question ${id}?`,
   header: { kind: "header", text: `Header ${id}` },
   options: ["Approve", "Change it"],
+  descriptions: {},
   multiple: false,
   file: { kind: "none" },
   whenAway: { kind: "decide", picked: ["Approve"], because: "Fine." },

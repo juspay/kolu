@@ -6,7 +6,14 @@
 
 import { Effect } from "effect";
 import type { StreamingProcedure } from "@kolu/surface/solid";
-import { createRoot, createSignal } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createPolledQuery } from "./createPolledQuery";
 
@@ -18,6 +25,11 @@ const pulseCtl = vi.hoisted(() => ({
   latest: null as null | {
     emit: (e: { frame: true } | { err: Error }) => void;
   },
+  /** How many pulse streams have been opened. */
+  opened: 0,
+  /** Yield a frame the moment a stream is opened, as a real pulse stream
+   *  yields its snapshot frame: an opened stream then IS a read. */
+  snapshotOnOpen: false,
 }));
 vi.mock("@kolu/surface/client", async () => {
   // The SHARED controllable stream mock; this fixture tracks a single `latest` emitter.
@@ -26,6 +38,8 @@ vi.mock("@kolu/surface/client", async () => {
     unenrolledStreamCall: (_proc: unknown, _input: unknown) => {
       const { stream, push } = makeControllableStream();
       pulseCtl.latest = { emit: push };
+      pulseCtl.opened += 1;
+      if (pulseCtl.snapshotOnOpen) push({ frame: true });
       return stream;
     },
   };
@@ -79,6 +93,22 @@ function fakeStream(liveAtFirst = true) {
   };
 }
 
+/** WHAT THE ENGINE RECORDED OF A NAMED SCOPE: how many times it has re-run,
+ *  and how wide it stood after its last run (`depCount`, the number of
+ *  subscriptions it holds — the figure Solid's wide-scope check judges).
+ *  Subscribed at module load, so no run is missed. */
+const reruns = new Map<string, number>();
+const widthOf = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("create", (event) => {
+  widthOf.set(event.nodeName, event.depCount);
+});
+OBSERVE.records.subscribe("rerun", (event) => {
+  reruns.set(event.nodeName, (reruns.get(event.nodeName) ?? 0) + 1);
+  widthOf.set(event.nodeName, event.depCount);
+});
+
 describe("createPolledQuery", () => {
   it("idle input: no pulse subscription, no query, pending", async () => {
     let calls = 0;
@@ -99,7 +129,7 @@ describe("createPolledQuery", () => {
           await settle();
           pulse(); // no subscription installed while idle — a no-op
           await settle();
-          resolve({ v: q(), pending: q.pending() });
+          resolve({ v: q().value, pending: q().pending });
           dispose();
         });
       },
@@ -128,7 +158,7 @@ describe("createPolledQuery", () => {
           await settle();
           pulse(); // initial snapshot frame
           await settle();
-          resolve({ v: q(), calls, p: q.pending() });
+          resolve({ v: q().value, calls, p: q().pending });
           dispose();
         });
       },
@@ -159,7 +189,7 @@ describe("createPolledQuery", () => {
           await settle();
           pulse(); // an on-disk change (or a reconnect's fresh frame)
           await settle();
-          resolve({ v: q(), calls, p: q.pending() });
+          resolve({ v: q().value, calls, p: q().pending });
           dispose();
         });
       },
@@ -193,13 +223,13 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        const before = q();
+        const before = q().value;
 
         setRepo("B");
         await settle();
         pulse(); // the re-subscribed pulse's first frame, now keyed on B
         await settle();
-        const after = q();
+        const after = q().value;
 
         resolve({ before, after, calls });
         dispose();
@@ -214,7 +244,7 @@ describe("createPolledQuery", () => {
     // The one behaviour difference from master. The answer's stamp moves only on a
     // landing, so A → B → A with no landing for B returns to A's OWN answer:
     // value held, `pending()` false, refreshed in place by the pulse's first frame.
-    // Master reset the faces on every active run of the poll effect, so the way
+    // Master reset the reading on every active run of the poll effect, so the way
     // back blanked and showed a "Loading…" frame before re-answering the same bytes.
     const res = await new Promise<{
       onB: { v: unknown; pending: boolean };
@@ -244,16 +274,16 @@ describe("createPolledQuery", () => {
         // answer, so it is blank and pending — the unchanged half of the rule.
         setRepo("B");
         await settle();
-        const onB = { v: q(), pending: q.pending() };
+        const onB = { v: q().value, pending: q().pending };
 
         // …and BACK to A, whose answer is still the one being held.
         setRepo("A");
         await settle();
-        const backAtA = { v: q(), pending: q.pending() };
+        const backAtA = { v: q().value, pending: q().pending };
 
         pulse(); // the re-subscribed pulse's first frame refreshes it in place
         await settle();
-        resolve({ onB, backAtA, afterRefresh: q(), calls });
+        resolve({ onB, backAtA, afterRefresh: q().value, calls });
         dispose();
       });
     });
@@ -283,7 +313,7 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        resolve(q.error()?.message ?? "");
+        resolve(q().error?.message ?? "");
         dispose();
       });
     });
@@ -315,7 +345,7 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        resolve(q.error()?.message);
+        resolve(q().error?.message);
         dispose();
       });
     });
@@ -346,7 +376,7 @@ describe("createPolledQuery", () => {
         await settle();
         failPulse(new Error("ENOSPC")); // the watcher install fails after subscribe
         await settle();
-        resolve({ err: q.error()?.message, pending: q.pending() });
+        resolve({ err: q().error?.message, pending: q().pending });
         dispose();
       });
     });
@@ -387,13 +417,100 @@ describe("createPolledQuery", () => {
         await settle();
         pulse(); // file deleted → requery throws NOT_FOUND → swallowed
         await settle();
-        resolve({ err: q.error()?.message, v: q(), seen });
+        resolve({ err: q().error?.message, v: q().value, seen });
         dispose();
       });
     });
     expect(res.err).toBeUndefined(); // swallowed — no error panel
     expect(res.v).toBe("content"); // last content retained
     expect(res.seen).toEqual([]); // no toast
+  });
+
+  it("swallowError does not hide a failure before the first value lands (no stuck Loading…)", async () => {
+    // A file deleted before its first frame: the very first read fails with the
+    // caller's "benign" error. With no value to keep, swallowing it would leave
+    // the query pending forever, so it must surface like any other error.
+    const seen: string[] = [];
+    const res = await new Promise<{
+      err: string | undefined;
+      pending: boolean;
+      v: unknown;
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        const { live, pulseProc, pulse } = fakeStream();
+        const q = createPolledQuery({
+          input: () => ({ repoPath: "A" }),
+          live,
+          pulseProc,
+          pulseInput: (i) => ({ repoPath: i.repoPath }),
+          query: asEffect(async (): Promise<string> => {
+            throw new Error("NOT_FOUND: file gone");
+          }),
+          onError: (err) => seen.push(err.message),
+          swallowError: (err) => /NOT_FOUND/.test(err.message),
+        });
+        await settle();
+        pulse(); // first read → throws NOT_FOUND before any value landed
+        await settle();
+        const r = q();
+        resolve({ err: r.error?.message, pending: r.pending, v: r.value });
+        dispose();
+      });
+    });
+    expect(res.err).toBe("NOT_FOUND: file gone"); // error panel, not "Loading…"
+    expect(res.pending).toBe(false); // stayed true before the fix
+    expect(res.v).toBeUndefined();
+    expect(seen).toEqual(["NOT_FOUND: file gone"]); // one toast
+  });
+
+  it("swallowError does not keep another input's value when the new input's first read fails", async () => {
+    const seen: string[] = [];
+    const res = await new Promise<{
+      before: unknown;
+      blanked: { v: unknown; pending: boolean };
+      after: { v: unknown; pending: boolean; err: string | undefined };
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        const [repo, setRepo] = createSignal("A");
+        const { live, pulseProc, pulse } = fakeStream();
+        const q = createPolledQuery({
+          input: () => ({ repoPath: repo() }),
+          live,
+          pulseProc,
+          pulseInput: (i) => ({ repoPath: i.repoPath }),
+          query: asEffect(async (i) => {
+            if (i.repoPath === "A") return "A content";
+            throw new Error("NOT_FOUND: B file gone");
+          }),
+          onError: (err) => seen.push(err.message),
+          swallowError: (err) => /NOT_FOUND/.test(err.message),
+        });
+        await settle();
+        pulse();
+        await settle();
+        const before = q().value;
+        setRepo("B");
+        await settle();
+        const blanked = { v: q().value, pending: q().pending };
+        pulse(); // B's first read → NOT_FOUND, while A's value is still held
+        await settle();
+        const r = q();
+        resolve({
+          before,
+          blanked,
+          after: { v: r.value, pending: r.pending, err: r.error?.message },
+        });
+        dispose();
+      });
+    });
+    expect(res.before).toBe("A content");
+    expect(res.blanked).toEqual({ v: undefined, pending: true });
+    expect(res.after).toEqual({
+      v: undefined,
+      pending: false,
+      err: "NOT_FOUND: B file gone",
+    });
+    expect(seen).toEqual(["NOT_FOUND: B file gone"]);
   });
 
   it("a fresh-reference-but-equal-value input does NOT blank or re-query (the #1714 contract)", async () => {
@@ -436,7 +553,7 @@ describe("createPolledQuery", () => {
         // An upstream reference tick: `input()` re-evals to a NEW object, same value.
         setTick(1);
         await settle();
-        resolve({ v: q(), calls, pending: q.pending() });
+        resolve({ v: q().value, calls, pending: q().pending });
         dispose();
       });
     });
@@ -474,14 +591,14 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        const before = q();
+        const before = q().value;
 
         setHost("host-2");
         await settle();
-        const afterSwitch = { v: q(), pending: q.pending() };
+        const afterSwitch = { v: q().value, pending: q().pending };
         pulse(); // the re-subscribed pulse's first frame, now keyed on host-2
         await settle();
-        const after = q();
+        const after = q().value;
 
         resolve({ before, afterSwitch, after, calls });
         dispose();
@@ -524,7 +641,7 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        const shown = q(); // "A#1"
+        const shown = q().value; // "A#1"
 
         // PAUSE (host backgrounded): value held, pulse torn down. A pulse frame while
         // paused hits the aborted stream and must NOT requery.
@@ -532,16 +649,16 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        const whilePaused = { v: q(), pending: q.pending(), calls };
+        const whilePaused = { v: q().value, pending: q().pending, calls };
 
         // RESUME (switch-BACK) with unchanged input: NO blank (value held), then the
         // re-subscribed pulse's first frame refreshes it immediately.
         setActive(true);
         await settle();
-        const onResume = { v: q(), pending: q.pending() };
+        const onResume = { v: q().value, pending: q().pending };
         pulse();
         await settle();
-        const afterResume = q(); // "A#2"
+        const afterResume = q().value; // "A#2"
 
         resolve({ shown, whilePaused, onResume, afterResume });
         dispose();
@@ -590,7 +707,7 @@ describe("createPolledQuery", () => {
         await settle();
         pulse();
         await settle();
-        const shownA = q(); // "A#1"
+        const shownA = q().value; // "A#1"
 
         // Pause, then change the input WHILE paused (the effect no-ops while inactive,
         // so the held value stays put — it does not blank yet).
@@ -598,15 +715,15 @@ describe("createPolledQuery", () => {
         await settle();
         setInput({ repoPath: "B" });
         await settle();
-        const whilePaused = { v: q(), pending: q.pending() };
+        const whilePaused = { v: q().value, pending: q().pending };
 
         // Resume: the key changed (B ≠ the shown A), so it blanks + re-queries.
         setActive(true);
         await settle();
-        const onResume = { v: q(), pending: q.pending() };
+        const onResume = { v: q().value, pending: q().pending };
         pulse();
         await settle();
-        const afterResume = q(); // "B#2"
+        const afterResume = q().value; // "B#2"
 
         resolve({ shownA, whilePaused, onResume, afterResume });
         dispose();
@@ -665,12 +782,12 @@ describe("createPolledQuery", () => {
         // Pause BEFORE query#2 resolves — it must be aborted, not left running.
         setActive(false);
         await settle();
-        const paused = q();
+        const paused = q().value;
 
         // Let the in-flight query resolve; it lands AFTER the pause.
         deferred.release?.();
         await settle();
-        const afterLateResolve = q();
+        const afterLateResolve = q().value;
 
         resolve({ paused, afterLateResolve });
         dispose();
@@ -681,12 +798,12 @@ describe("createPolledQuery", () => {
   });
 
   it("a STANDING failure fires onError once, not again on every pause/resume (one toast per failure)", async () => {
-    // The faces are derived through `shownKey()`, which reads `active()` and the
+    // The reading is derived through `shownKey()`, which reads the gate and the
     // standing input key — and an effect's apply arm runs on every re-run of its
     // compute, equal value or not. Wiring `onError` to `error()` therefore raised
     // a fresh toast on every mode switch once a read had failed, forever: the
     // failure here stands for the key this query pauses on, so BOTH the pause
-    // and the resume of each away-and-back switch re-ran the face. It is wired
+    // and the resume of each away-and-back switch re-ran it. It is wired
     // to the failure itself, so the callback moves only when a read fails or a
     // landing retires it.
     const seen: string[] = [];
@@ -718,13 +835,13 @@ describe("createPolledQuery", () => {
             setActive(true);
             await settle();
           }
-          resolve(q.error()?.message);
+          resolve(q().error?.message);
           dispose();
         });
       },
     );
     expect(seen).toEqual(["boom"]); // ONE call — three before the fix
-    expect(errAfterSwitches).toBe("boom"); // the face still stands for the key
+    expect(errAfterSwitches).toBe("boom"); // the failure still stands for the key
   });
 
   it("active pause gate: a key whose only answer FAILED keeps that failure while paused", async () => {
@@ -755,15 +872,15 @@ describe("createPolledQuery", () => {
         await settle();
         pulse(); // the one read, and it fails
         await settle();
-        const beforePause = { err: q.error()?.message, pending: q.pending() };
+        const beforePause = { err: q().error?.message, pending: q().pending };
 
         setActive(false);
         await settle();
-        const whilePaused = { err: q.error()?.message, pending: q.pending() };
+        const whilePaused = { err: q().error?.message, pending: q().pending };
 
         setActive(true);
         await settle();
-        const onResume = { err: q.error()?.message, pending: q.pending() };
+        const onResume = { err: q().error?.message, pending: q().pending };
 
         resolve({ beforePause, whilePaused, onResume });
         dispose();
@@ -774,5 +891,133 @@ describe("createPolledQuery", () => {
     // this query is paused on.
     expect(res.whilePaused).toEqual({ err: "boom", pending: false });
     expect(res.onResume).toEqual({ err: "boom", pending: false });
+  });
+
+  // WHAT A QUERY ANSWERS IS ONE VALUE. It is worked out from the query's gate
+  // and its input, and the gate is other people's state: the Code view's is
+  // "this host is the shown one, and some view holds a lease", and the mode.
+  // Answered through a face per field, a reader that needed the value and its
+  // readiness read the query at two places, and held two subscriptions (the
+  // shown key and the answer; with the gate walked in its own scope before
+  // that, four). As one reading the reader holds one, whatever it uses of it.
+  it("is one subscription to a reader of its value and its readiness, and tells it nothing when the gate is re-answered the same way", async () => {
+    const res = await new Promise<{
+      shown: { value: unknown; pending: boolean };
+      rerunsOnSecondLease: number;
+      width: number | undefined;
+      afterBothGone: { value: unknown; pending: boolean };
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        // Shown while EITHER of two views holds a lease.
+        const [first, setFirst] = createSignal(true);
+        const [second, setSecond] = createSignal(false);
+        const { live, pulseProc, pulse } = fakeStream();
+        const q = createPolledQuery({
+          input: () => ({ repoPath: "A" }),
+          live,
+          pulseProc,
+          pulseInput: (i) => ({ repoPath: i.repoPath }),
+          query: asEffect(async (i) => `${i.repoPath}#1`),
+          active: () => {
+            const held = [first(), second()];
+            return held.includes(true);
+          },
+        });
+        const probe = createMemo(
+          () => {
+            const now = q();
+            return { value: now.value, pending: now.pending };
+          },
+          { name: "readingProbe" },
+        );
+        let seen = probe();
+        createEffect(probe, (read) => {
+          seen = read;
+        });
+        await settle();
+        pulse();
+        await settle();
+        flush();
+        const shown = seen;
+
+        // THE SECOND LEASE IS TAKEN: the gate is asked again and answers as
+        // it did, so the shown key is the key it was.
+        const before = reruns.get("readingProbe") ?? 0;
+        setSecond(true);
+        flush();
+        await settle();
+        const rerunsOnSecondLease = (reruns.get("readingProbe") ?? 0) - before;
+        const width = widthOf.get("readingProbe");
+
+        // And the gate still reaches the reading when its answer DOES change:
+        // both leases gone pauses the query, which holds what it had.
+        setFirst(false);
+        setSecond(false);
+        flush();
+        await settle();
+        const afterBothGone = seen;
+
+        resolve({ shown, rerunsOnSecondLease, width, afterBothGone });
+        dispose();
+      });
+    });
+    expect(res.shown).toEqual({ value: "A#1", pending: false });
+    // Not woken by the second lease, and ONE subscription wide: the reading.
+    expect({
+      reruns: res.rerunsOnSecondLease,
+      width: res.width,
+    }).toEqual({ reruns: 0, width: 1 });
+    expect(res.afterBothGone).toEqual({ value: "A#1", pending: false });
+  });
+
+  // A GATE SOURCE THAT MOVES WHILE THE GATE STILL ANSWERS THE SAME is no
+  // reason to read again. An effect's apply half runs on every run of its
+  // compute, so a poll effect that walked the gate itself tore its pulse down
+  // and opened it again whenever a second view took a lease — and an opened
+  // pulse yields its snapshot frame, which is a read from the server.
+  it("opens no pulse and issues no read when a gate source moves and the gate answers the same", async () => {
+    pulseCtl.snapshotOnOpen = true;
+    try {
+      const res = await new Promise<{
+        before: { opened: number; calls: number };
+        after: { opened: number; calls: number };
+      }>((resolve) => {
+        createRoot(async (dispose) => {
+          let calls = 0;
+          const [first] = createSignal(true);
+          const [second, setSecond] = createSignal(false);
+          const { live, pulseProc } = fakeStream();
+          const openedAtStart = pulseCtl.opened;
+          createPolledQuery({
+            input: () => ({ repoPath: "A" }),
+            live,
+            pulseProc,
+            pulseInput: (i) => ({ repoPath: i.repoPath }),
+            query: asEffect(async (i) => {
+              calls += 1;
+              return `${i.repoPath}#${calls}`;
+            }),
+            active: () => {
+              const held = [first(), second()];
+              return held.includes(true);
+            },
+          });
+          await settle();
+          const before = { opened: pulseCtl.opened - openedAtStart, calls };
+
+          setSecond(true);
+          flush();
+          await settle();
+          const after = { opened: pulseCtl.opened - openedAtStart, calls };
+
+          resolve({ before, after });
+          dispose();
+        });
+      });
+      expect(res.before).toEqual({ opened: 1, calls: 1 });
+      expect(res.after).toEqual({ opened: 1, calls: 1 });
+    } finally {
+      pulseCtl.snapshotOnOpen = false;
+    }
   });
 });

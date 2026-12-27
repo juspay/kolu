@@ -98,7 +98,7 @@
  * {@link ConductorDeps.fleetMcp}.
  */
 
-import type { NotHere } from "@kolu/acp/engine";
+import { compactionDue, type NotHere } from "@kolu/acp/engine";
 import type { AgentModelLaunch } from "@kolu/agent-distro/models";
 import {
   type Compaction,
@@ -577,6 +577,9 @@ export interface ConductorHost {
       readonly header: Header;
       readonly question: string;
       readonly options: ReadonlyArray<string>;
+      /** What picking each option means, by its label — drawn under it on
+       *  every face. */
+      readonly descriptions: Readonly<Record<string, string>>;
       readonly multiple: boolean;
       /** The worktree-relative file the question is about — a plan to
        *  approve, a diff to look at — or none. */
@@ -902,8 +905,8 @@ export interface ConductorDeps {
    *  failed for the life of the conversation. */
   readonly fleetMcp: () => FleetMcpEndpoint | null;
   /** WHERE THE CONVERSATION IS COMPACTED — the person's choice, owned by the
-   *  host's preferences: a number of tokens, or Model limit, where kolu sends
-   *  no setting and the person's own Claude Code settings decide.
+   *  host's preferences: a number of tokens, or Model limit, which compacts as
+   *  late as the model allows.
    *
    *  A THUNK, read at each bring-up of the agent and nowhere else: the agent
    *  reads the setting only when it opens or loads a session, so a value read
@@ -1098,11 +1101,11 @@ const sentenceOf = (err: unknown): string => {
  *  ladder to carry a value every existing record already implies.
  *
  *  A turn is a prompt that WENT — a person's line or a wake, unless it was
- *  `refused` (nothing took it) — OR anything only a turn produces: the
- *  agent's prose, a plan, a tool call, a question, a compaction. The second half is not
- *  redundant: the record is capped from the OLD end (`persisted.ts`'s
- *  `ROW_CAP`), and a
- *  turn long enough to push its own prompt out must still count as one. */
+ *  `refused` or `cancelled` (nothing ran it) — OR anything only a turn
+ *  produces: the agent's prose, a plan, a tool call, a question, a
+ *  compaction. The second half is not redundant: the record is capped from the
+ *  OLD end (`persisted.ts`'s `ROW_CAP`), and a turn long enough to push its own
+ *  prompt out must still count as one. */
 const hadATurn = (rows: ReadonlyArray<ConductorRow>): boolean => {
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at];
@@ -1111,7 +1114,8 @@ const hadATurn = (rows: ReadonlyArray<ConductorRow>): boolean => {
         return false;
       case "user":
       case "wake":
-        if (row.delivery !== "refused") return true;
+        if (row.delivery !== "refused" && row.delivery !== "cancelled")
+          return true;
         break;
       case "agent":
       case "plan":
@@ -2150,11 +2154,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     generation += 1;
     const mine = generation;
     // WHERE THIS SPAWN COMPACTS ({@link ConductorDeps.compactsAt}), read once
-    // and built by one call, so its three readers cannot disagree: the leg the
-    // agent opens its sessions with, the point the harness sends the rules
-    // again at (none on Model limit), and the choice the header says.
-    const choice = compactsAt();
-    const { leg, compacts } = conductorCompactingAt(choice);
+    // and built by one call, so its readers cannot disagree: the leg the agent
+    // opens its sessions with, the point the harness sends the rules again at,
+    // and the cell's `compactsAt`.
+    const { leg, compacts } = conductorCompactingAt(compactsAt());
     // THE WHOLE BRING-UP IS ONE PROMISE, assigned to `starting` on the line
     // after it is made and never awaited before then — so two readers arriving
     // in the same tick share it rather than spawning two adapters. It has to
@@ -2231,7 +2234,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         numbering: "continues",
         whenLoadRefused: "fresh",
         whenReplayed: "drop",
-        ...(compacts === undefined ? {} : { compacts: compacts.due }),
+        compacts: (usage) => compactionDue(compacts, usage),
         onCompaction: (compaction) => {
           if (disposed || mine !== generation) return;
           sayCompaction(compaction);
@@ -2276,7 +2279,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
               steers: change.state.steers,
               busySince: change.state.busySince,
               ...serverAuthored,
-              compactsAt: choice,
+              compactsAt:
+                change.state.usage === null
+                  ? null
+                  : compacts.at(change.state.usage.size),
               fleet: [...fleet.ids()],
             };
             // A DIFFERENT CONVERSATION TAKES THE FLEET WITH IT: the terminals
@@ -2756,6 +2762,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         header: one.header,
         question: one.question,
         options: one.options,
+        descriptions: one.descriptions,
         multiple: one.multiple,
         file: one.file,
         whenAway: one.whenAway,

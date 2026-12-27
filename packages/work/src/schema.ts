@@ -737,13 +737,21 @@ export const TypedSchema = Schema.String.check(
   Schema.isMinLength(1),
 );
 
-/** ... ON ONE LINE: the one rule a reason the Conductor decides by adds to
- *  typed words. `work_ask`'s input applies it after its own description
- *  (a filter takes the annotation before it with it), and the record
- *  refuses a reason that breaks it (`./record.ts`'s `whenAwayFaults`). */
-export const AWAY_REASON_ONE_LINE = Schema.makeFilter((text: string) =>
-  /[\r\n]/.test(text) ? "a reason is one line" : undefined,
-);
+/** ... ON ONE LINE: the rule typed words take where they are drawn in a row
+ *  of their own — a reason beside a decision, a description under an option.
+ *  ONE test, so every such rule is the same rule; `what` is only the noun its
+ *  refusal names ("a reason is one line"). Named as the schema's own filters
+ *  are (`isTrimmed`, `isMinLength`). */
+export const isOneLine = (what: string) =>
+  Schema.makeFilter((text: string) =>
+    /[\r\n]/.test(text) ? `${what} is one line` : undefined,
+  );
+
+/** The one rule a reason the Conductor decides by adds to typed words.
+ *  `work_ask`'s input applies it after its own description (a filter takes
+ *  the annotation before it with it), and the record refuses a reason that
+ *  breaks it (`./record.ts`'s `whenAwayFaults`). */
+export const AWAY_REASON_ONE_LINE = isOneLine("a reason");
 
 /** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
  *  it must be said: typed words ({@link TypedSchema}) on one line. */
@@ -913,6 +921,14 @@ const aboutWorkFields = {
   topic: Schema.Literal("work"),
   header: HeaderSchema,
   options: Schema.Array(Schema.String),
+  /** WHAT PICKING EACH OPTION MEANS, by the option — the line its asker
+   *  wrote for it, drawn under it wherever the question is. A question saved
+   *  before options carried one omits the key and decodes as none: its
+   *  options say nothing more than their names. Read through
+   *  {@link optionDescription}. */
+  descriptions: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({})),
+  ),
   /** Whether more than one option may be picked. */
   multiple: Schema.Boolean,
   file: QuestionFileSchema,

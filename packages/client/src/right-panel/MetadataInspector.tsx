@@ -88,6 +88,13 @@ const MetadataInspector: Component<{
          *  at nothing, with nothing to paint. The `<Show>` owns its lifetime:
          *  no subject, no subscription. */
         const odu = useOduLink(activeHost);
+        /** The pane's foreground process, read where each part is painted.
+         *  The row below is gated on whether there IS one, never on the
+         *  record: two panes running the same program hold equal but
+         *  distinct records, so a gate holding the record is handed a
+         *  new-but-equal object on every switch between them and redraws
+         *  the row for a name that did not change. */
+        const foreground = () => activeArm(meta())?.foreground;
         return (
           <div
             class="overflow-y-auto overflow-x-hidden h-full"
@@ -166,15 +173,13 @@ const MetadataInspector: Component<{
             {/* Footer meta — facts you rarely act on: the foreground process and
              *  the theme, one quiet mono row instead of two sections. */}
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5 font-mono text-[10px] text-fg-3">
-              <Show when={activeArm(meta())?.foreground}>
-                {(fg) => (
-                  <span
-                    data-testid="inspector-foreground"
-                    title={fg().title ?? undefined}
-                  >
-                    fg <span class="text-fg-2">{fg().name}</span>
-                  </span>
-                )}
+              <Show when={foreground() != null}>
+                <span
+                  data-testid="inspector-foreground"
+                  title={foreground()?.title ?? undefined}
+                >
+                  fg <span class="text-fg-2">{foreground()?.name}</span>
+                </span>
               </Show>
               <Show when={props.themeName}>
                 {(name) => (

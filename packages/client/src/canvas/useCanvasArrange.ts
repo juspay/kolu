@@ -22,13 +22,12 @@ import {
   DEFAULT_TILE_W,
   findFreeTilePosition,
 } from "./tilePlacement";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { shownPendingLayouts } from "./pendingLayouts";
 import { useCanvasViewport } from "./viewport/useCanvasViewport";
 
 export function useCanvasArrange() {
   const store = useTerminalStore();
   const tileStore = useTileStore();
-  const pendingLayouts = usePendingLayouts();
   const viewport = useCanvasViewport();
 
   function repoIslandTileFor(
@@ -46,7 +45,9 @@ export function useCanvasArrange() {
    *  write seam — so the registry, not arrange, owns where layout lands. */
   function applyLayoutBatch(layouts: Map<TileId, TileLayout>) {
     if (layouts.size === 0) return;
-    pendingLayouts.applyMany(layouts, (id) => tileStore.getLayout(id));
+    // No canvas shown: no local override to draw ahead of the server; the
+    // writes below still go out.
+    shownPendingLayouts()?.applyMany(layouts, (id) => tileStore.getLayout(id));
     for (const [id, layout] of layouts) {
       const prev = tileStore.getLayout(id);
       if (!prev || !layoutsEqual(prev, layout)) {
@@ -115,8 +116,11 @@ export function useCanvasArrange() {
     // as foreign, which snaps the reset back. `resolveShownLayout` is the
     // canvas's `layoutOf` from out here — the same base its other three
     // gesture sites (drag-end, resize, minimap) mint against.
-    const base = pendingLayouts.resolveShownLayout(id, tileStore.getLayout(id));
-    pendingLayouts.setOne(id, layout, base);
+    // No canvas shown means no tile on screen to reset.
+    const pending = shownPendingLayouts();
+    if (!pending) return;
+    const base = pending.resolveShownLayout(id, tileStore.getLayout(id));
+    pending.setOne(id, layout, base);
     tileStore.setLayout(id, layout);
     tileStore.activateVisiblePane(id);
   }

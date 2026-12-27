@@ -6,6 +6,7 @@
 
 export {
   createDirFilenameWatcher,
+  DIR_FILENAME_POLL_MS,
   type DirFilenameWatcher,
   type DirFilenameWatcherConfig,
   type DirWatcherRow,

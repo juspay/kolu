@@ -25,7 +25,16 @@
  *  own words replaces the pick, and picking replaces the words. The card that
  *  read `IMPL HARNESS — OpenCode · omp` — an option pressed AND a name typed —
  *  told the agent two things and made it ask again. A `choices` question is a
- *  list by definition and keeps both. */
+ *  list by definition and keeps both.
+ *
+ *  AN OPTION SAYS WHAT IT MEANS. The description the agent sent with an
+ *  option is drawn under its label ({@link AskChip}), always on screen, and a
+ *  question with any described option lists its options one per row.
+ *
+ *  AN OPTION MAY CARRY A PREVIEW, and a question shows one under its options,
+ *  the one {@link askPreview} picks. Drawn as the agent wrote it — fixed-width,
+ *  spacing kept, as text. Focus is this form's own UI state; a settled card is
+ *  the record and shows none. */
 
 import {
   type AskAnswer,
@@ -33,7 +42,17 @@ import {
   type ConductorAskRow,
   YES_NO,
 } from "kolu-common/conductor";
-import { type Component, createMemo, For, Match, Show, Switch } from "solid-js";
+import {
+  type Component,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  Show,
+  Switch,
+} from "solid-js";
+import AskChip, { askChipListClass } from "./AskChip";
+import { askPreview } from "./askPreview";
 import { askLead, askQuestions, askRecord } from "./askRecord";
 import QuestionBlock from "./QuestionBlock";
 import {
@@ -43,11 +62,6 @@ import {
   toggleAskDraft,
 } from "./drafts";
 import { useConductor } from "./useConductor";
-
-/** One option chip. The SELECTED state is layered on through the `class`
- *  object, so the shape of a chip is written once and only the two colours
- *  branch. */
-const OPTION_CLASS = "rounded-md border px-2.5 py-1 text-fg cursor-pointer";
 
 /** Does this question hold exactly ONE answer? A `choice` offers one of its
  *  options and a `boolean` is yes or no; only `choices` is a list. The "Other"
@@ -74,6 +88,16 @@ const ConductorAsk: Component<{
    *  option chip asks, of itself, to colour and mark itself. */
   const picked = (key: string, value: string): boolean =>
     askDraft(props.row.id, key).includes(value);
+  /** The option chip that has keyboard focus, if any — what a person is
+   *  looking at before they pick, so its preview is the one shown. */
+  const [focused, setFocused] = createSignal<{
+    readonly field: string;
+    readonly value: string;
+  } | null>(null);
+  const focusedIn = (key: string): string | null => {
+    const now = focused();
+    return now !== null && now.field === key ? now.value : null;
+  };
 
   /**
    * WHAT IS SENT, derived from the draft in one place.
@@ -234,63 +258,78 @@ const ConductorAsk: Component<{
                 <Match
                   when={field.kind === "choice" || field.kind === "choices"}
                 >
-                  <div class="mt-1.5 flex flex-wrap gap-1.5">
+                  <div
+                    class={askChipListClass(
+                      field.choices.map((choice) => choice.hint ?? ""),
+                    )}
+                  >
                     <For each={field.choices}>
-                      {(choice) => {
-                        const on = () => picked(field.key, choice.value);
-                        return (
-                          <button
-                            type="button"
-                            data-testid="conductor-ask-option"
-                            data-field={field.key}
-                            data-value={choice.value}
-                            data-active={on() ? "" : undefined}
-                            title={choice.hint ?? undefined}
-                            class={[
-                              OPTION_CLASS,
-                              {
-                                "border-accent bg-accent/15": on(),
-                                "border-edge-bright bg-surface-2": !on(),
-                              },
-                            ]}
-                            onClick={() => pick(field, choice.value)}
-                          >
-                            {choice.label}
-                          </button>
-                        );
-                      }}
+                      {(choice) => (
+                        <AskChip
+                          field={field.key}
+                          value={choice.value}
+                          label={choice.label}
+                          note=""
+                          description={choice.hint ?? ""}
+                          active={picked(field.key, choice.value)}
+                          onPick={() => pick(field, choice.value)}
+                          onFocus={() =>
+                            setFocused({
+                              field: field.key,
+                              value: choice.value,
+                            })
+                          }
+                          onBlur={() => setFocused(null)}
+                        />
+                      )}
                     </For>
                   </div>
                 </Match>
                 <Match when={field.kind === "boolean"}>
-                  <div class="mt-1.5 flex gap-1.5">
+                  <div class={askChipListClass([])}>
                     <For each={[YES_NO.yes, YES_NO.no]}>
-                      {(value) => {
-                        const on = () => picked(field.key, value);
-                        return (
-                          <button
-                            type="button"
-                            data-testid="conductor-ask-option"
-                            data-field={field.key}
-                            data-value={value}
-                            data-active={on() ? "" : undefined}
-                            class={[
-                              OPTION_CLASS,
-                              {
-                                "border-accent bg-accent/15": on(),
-                                "border-edge-bright bg-surface-2": !on(),
-                              },
-                            ]}
-                            onClick={() => pick(field, value)}
-                          >
-                            {value === YES_NO.yes ? "Yes" : "No"}
-                          </button>
-                        );
-                      }}
+                      {(value) => (
+                        <AskChip
+                          field={field.key}
+                          value={value}
+                          label={value === YES_NO.yes ? "Yes" : "No"}
+                          note=""
+                          description=""
+                          active={picked(field.key, value)}
+                          onPick={() => pick(field, value)}
+                        />
+                      )}
                     </For>
                   </div>
                 </Match>
               </Switch>
+              {/* The option's preview, under the options and above the
+                  "Other" box. The text is a text node in a `pre-wrap` block:
+                  never markdown, never HTML. */}
+              <Show
+                when={askPreview(
+                  field,
+                  askDraft(props.row.id, field.key),
+                  focusedIn(field.key),
+                )}
+              >
+                {(preview) => (
+                  <figure
+                    data-testid="conductor-ask-preview"
+                    data-field={field.key}
+                    data-value={preview().value}
+                    aria-label={`Preview: ${preview().label}`}
+                    class="mt-1.5 mb-0 mx-0 rounded-md border border-edge-bright bg-surface-0"
+                  >
+                    <figcaption class="px-2 pt-1 text-[0.66rem] text-fg-2">
+                      {preview().label}
+                    </figcaption>
+                    <pre class="m-0 max-h-56 overflow-auto px-2 pt-0.5 pb-1.5 font-mono text-[0.7rem] leading-snug text-fg whitespace-pre-wrap break-words">
+                      {preview().text}
+                    </pre>
+                  </figure>
+                )}
+              </Show>
               {/* The CLI's per-question "Other" box, drawn inside the block it
                   extends because that is the question it answers. */}
               <Show when={otherFor(field.key)}>

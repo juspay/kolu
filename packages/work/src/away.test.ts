@@ -103,6 +103,7 @@ const question = (
   question: `Question ${id}?`,
   header: { kind: "header", text: `Header ${id}` },
   options: ["Approve", "Change it"],
+  descriptions: {},
   multiple,
   file: { kind: "none" },
   whenAway,

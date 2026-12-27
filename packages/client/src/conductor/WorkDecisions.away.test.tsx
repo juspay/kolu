@@ -84,6 +84,7 @@ const plan: AboutWorkQuestion = {
   question: "Approve the plan?",
   header: { kind: "header", text: "Plan approval" },
   options: ["Approve", "Change it"],
+  descriptions: {},
   multiple: false,
   file: { kind: "none" },
   whenAway: {

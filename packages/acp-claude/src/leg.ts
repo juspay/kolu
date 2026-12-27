@@ -1009,17 +1009,27 @@ export const CLAUDE: Leg = {
  * 198k and 201k. On a model whose own window is smaller than the one given,
  * that smaller window is the one it fires under. On adapter 0.117.1 with
  * claude-code 2.1.335, `compaction.live.test.ts` still holds it: a window of
- * 233k does not compact at 190k and does at 205k.
+ * 233k does not compact at 190k and does at 205k. It is Claude Code's own
+ * 20,000 output reserve plus 13,000 buffer.
  */
 const COMPACT_RESERVE = 33_000;
 
+/** The window sent for the model's limit: Claude Code takes any whole number
+ *  of at least 100,000 and uses the smaller of it and the model's own window
+ *  (read in claude-code 2.1.335; held by `compaction.live.test.ts`). */
+const WIDEST_WINDOW = Number.MAX_SAFE_INTEGER;
+
 /**
  * {@link CLAUDE}, asking for the protocol's compaction reports and opening
- * every session with auto-compaction forced on to fire at `tokens` — and the
- * point it fires at, read off the same number, so the two cannot be built
- * apart: `due` is whether a session so opened compacts before it reads the
- * next message, at `tokens` or sooner on a model whose own window puts the
- * line lower.
+ * every session with auto-compaction forced on at the window `at` names —
+ * together with the point it compacts at, read off the same number, so the
+ * two cannot be built apart.
+ *
+ * A number is a point in tokens: the window sent is that number plus
+ * {@link COMPACT_RESERVE}, and the point is the smaller of that window and
+ * the model's own window, less the reserve. `"model-limit"` sends the widest
+ * window Claude Code takes ({@link WIDEST_WINDOW}), so Claude Code compacts
+ * only when the model's own window is nearly full.
  *
  * The settings ride the open's `_meta` beside the raw-message subscription
  * (`claudeCode.options.settings`, which the adapter hands the CLI as the
@@ -1044,42 +1054,32 @@ const COMPACT_RESERVE = 33_000;
  * so this wins over its default.
  */
 export const compactingAt = (
-  tokens: number,
-): { readonly leg: Leg; readonly compacts: CompactionPoint } => ({
-  leg: {
-    ...CLAUDE,
-    compaction: true,
-    rawMessages: {
-      ...RAW_MESSAGES,
-      openMeta: {
-        ...OPEN_SESSION_META,
-        claudeCode: {
-          ...OPEN_SESSION_META.claudeCode,
-          options: {
-            settings: {
-              autoCompactEnabled: true,
-              autoCompactWindow: tokens + COMPACT_RESERVE,
+  at: number | "model-limit",
+): { readonly leg: Leg; readonly compacts: CompactionPoint } => {
+  // THE ONE NUMBER: the window Claude Code is given. The setting below and the
+  // point both read it.
+  const window = at === "model-limit" ? WIDEST_WINDOW : at + COMPACT_RESERVE;
+  return {
+    leg: {
+      ...CLAUDE,
+      compaction: true,
+      rawMessages: {
+        ...RAW_MESSAGES,
+        openMeta: {
+          ...OPEN_SESSION_META,
+          claudeCode: {
+            ...OPEN_SESSION_META.claudeCode,
+            options: {
+              settings: {
+                autoCompactEnabled: true,
+                autoCompactWindow: window,
+              },
+              settingsDelivery: "argv",
             },
-            settingsDelivery: "argv",
           },
         },
       },
     },
-  },
-  compacts: {
-    at: tokens,
-    due: (usage) =>
-      usage.used >= Math.min(tokens, usage.size - COMPACT_RESERVE),
-  },
-});
-
-/**
- * {@link CLAUDE}, asking for the protocol's compaction reports and setting
- * nothing else — the open's `_meta` is {@link OPEN_SESSION_META} as it is, with
- * no session settings. For a product that leaves WHEN the CLI compacts to the
- * person's own Claude Code settings (including whether it compacts at all) and
- * still wants each compaction reported. The reports are a client capability,
- * not a Claude Code setting: they change how a compaction is told, not when one
- * happens. There is no point to read off it, so it comes with no `compacts`.
- */
-export const REPORTING_COMPACTION: Leg = { ...CLAUDE, compaction: true };
+    compacts: { at: (size) => Math.min(window, size) - COMPACT_RESERVE },
+  };
+};

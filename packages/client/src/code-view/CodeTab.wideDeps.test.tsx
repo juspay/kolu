@@ -26,10 +26,16 @@ import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { GitChangeStatus } from "kolu-git/schemas";
 import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
-import { createSignal, flush } from "solid-js";
+import {
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
-import type { CodeQueries } from "./codeQueries";
+import type { CodeQueries, CodeReads } from "./codeQueries";
 import type { CodeSubject } from "./codeSubject";
 import { codeOwner } from "./codeTabOpenController";
 import type { CodeDoor } from "./codeDoor";
@@ -48,6 +54,8 @@ const h = vi.hoisted(() => ({
   branch: [] as Array<{ path: string; status: string }>,
   /** `fs.listDirectory` at the root — the level a folder git cannot list. */
   diskRoot: [] as string[],
+  /** `fs.readFile` — the picked file's text. */
+  fileBody: "",
   /** Every `git.getDiff` input, in call order. */
   diffInputs: [] as Array<{ filePath: string; mode: string }>,
   /** Every pulse stream opened, as its frame pusher. */
@@ -55,7 +63,28 @@ const h = vi.hoisted(() => ({
   /** What `<FileTree>` was last handed on each channel. */
   paths: undefined as unknown,
   gitStatus: undefined as unknown,
+  /** The facts the mounted view hands its open controller, as it reads
+   *  them — the one seam the inventory's stamp is published through. */
+  snapshot: undefined as
+    | (() => { inventoryScope: { owner: string } | null })
+    | undefined,
 }));
+
+// The REAL open controller, with the snapshot the view hands it kept so a
+// case can read which owner the inventory is stamped for.
+vi.mock("./codeTabOpenController", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./codeTabOpenController")>();
+  return {
+    ...actual,
+    createCodeTabOpenController: (
+      options: Parameters<typeof actual.createCodeTabOpenController>[0],
+    ) => {
+      h.snapshot = options.snapshot;
+      actual.createCodeTabOpenController(options);
+    },
+  };
+});
 
 vi.mock("@kolu/surface/client", async () => {
   const { makeControllableStream } = await import("./streamMock.testlib");
@@ -97,7 +126,7 @@ vi.mock("../wire", async () => {
         Effect.succeed({
           paths: input.dirPath === "" ? [...h.diskRoot] : [],
         }),
-      readFile: () => Effect.succeed({ content: "", truncated: false }),
+      readFile: () => Effect.succeed({ content: h.fileBody, truncated: false }),
       filePreviewTag: () => Effect.succeed("tag"),
     },
     git: {
@@ -178,7 +207,7 @@ vi.mock("solid-sonner", () => ({
 
 import CodeTab from "./CodeTab";
 import { buildCodeQueries, createCodeListings } from "./codeQueries";
-import { setShowIgnoredFiles } from "./showIgnoredFiles";
+import { setShowIgnoredFiles, showIgnoredFiles } from "./showIgnoredFiles";
 
 const ROOT = "/srv/code/kestrel/.worktrees/export";
 
@@ -230,13 +259,17 @@ const decorations = (
 };
 
 const [codeMode, setCodeMode] = createSignal<CodeTabView>("browse");
-/** The pick of the DIFF modes — browse keeps none, so the file-content read
- *  stays idle and only the diff query's own input is exercised. */
+/** The pick of the DIFF modes — browse keeps none unless a case gives it one
+ *  below, so the file-content read stays idle and only the diff query's own
+ *  input is exercised. */
 const [pick, setPick] = createSignal<string | null>(null);
+/** The pick of the browse mode: with one, the file-content read runs (the
+ *  view shows the pick, so the harness's `showsPick` answers for it). */
+const [browsePick, setBrowsePick] = createSignal<string | null>(null);
 const place: CodeViewState = {
   codeMode,
   setCodeMode,
-  selectedFile: (mode) => (mode === "browse" ? null : pick()),
+  selectedFile: (mode) => (mode === "browse" ? browsePick() : pick()),
   planSelectedFile: () => () => {},
   planNavigation: () => () => {},
   navigateBack: () => null,
@@ -255,7 +288,9 @@ const subjectListedBy = (lister: "git" | "disk"): CodeSubject => ({
   comments: null,
 });
 
-let subject: CodeSubject = subjectListedBy("git");
+/** A signal, as the subject is in the app: the Right panel's is a memo that
+ *  re-answers when focus moves, so a case can move it under a mounted view. */
+const [subject, setSubject] = createSignal<CodeSubject>(subjectListedBy("git"));
 
 const door: CodeDoor = {
   pending: () => null,
@@ -265,7 +300,59 @@ const door: CodeDoor = {
 
 let dispose: (() => void) | undefined;
 
+/** The query set the mounted view reads, so a case can read the same queries
+ *  from outside it. */
+let mounted: CodeReads | undefined;
+
+/** HOW WIDE EVERY SCOPE STOOD AFTER EACH OF ITS RUNS — `depCount` off the
+ *  engine's own `create` and `rerun` records, creation first, kept per scope:
+ *  its name, then its node id (a `<For>` over the three modes mints three
+ *  scopes of one name). It is the figure `WIDE_SCOPE_DEPS` judges: a count of
+ *  SUBSCRIPTIONS, so a source a scope reads at two places can be in it twice.
+ *  Subscribed at module load, so no run is missed. */
+const series = new Map<string, Map<number, number[]>>();
+/** The scopes that write a `RetainedHost`'s element. The engine names every
+ *  element written through a spread `div.spread`, so one is told from another
+ *  by the owner it was made under. */
+const retainedHostScopes = new Set<number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+const observe = OBSERVE;
+for (const record of ["create", "rerun"] as const)
+  observe.records.subscribe(record, (event, node) => {
+    if (
+      record === "create" &&
+      observe.ownerPath(node)?.at(-2) === "<RetainedHost>"
+    )
+      retainedHostScopes.add(event.nodeId);
+    let named = series.get(event.nodeName);
+    if (named === undefined) {
+      named = new Map();
+      series.set(event.nodeName, named);
+    }
+    const runs = named.get(event.nodeId);
+    if (runs === undefined) named.set(event.nodeId, [event.depCount]);
+    else runs.push(event.depCount);
+  });
+/** Each scope of `name`, as its widths in run order; the scopes in the order
+ *  they were created. */
+const widthsOf = (name: string): number[][] =>
+  [...(series.get(name) ?? [])]
+    .sort(([a], [b]) => a - b)
+    .map(([, runs]) => runs);
+/** `treeInventory`'s widths: the view mints one. */
+const inventoryWidths = (): number[] => widthsOf("treeInventory")[0] ?? [];
+/** How many times the scopes of `name` have run, creation included. */
+const runsOf = (name: string): number => widthsOf(name).flat().length;
+
+/** Readers a case stood up outside the view, to be let go with it. */
+const outsiders: Array<() => void> = [];
+
 afterEach(() => {
+  for (const letGo of outsiders.splice(0)) letGo();
+  mounted = undefined;
+  series.clear();
+  retainedHostScopes.clear();
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
@@ -274,13 +361,16 @@ afterEach(() => {
   h.local = [];
   h.branch = [];
   h.diskRoot = [];
+  h.fileBody = "";
   h.diffInputs.length = 0;
   h.pulses.length = 0;
   h.paths = undefined;
   h.gitStatus = undefined;
+  h.snapshot = undefined;
   setCodeMode("browse");
   setPick(null);
-  subject = subjectListedBy("git");
+  setBrowsePick(null);
+  setSubject(subjectListedBy("git"));
   setShowIgnoredFiles(false);
   localStorage.clear();
 });
@@ -292,12 +382,13 @@ const mount = (): void => {
   dispose = render(() => {
     const listings = createCodeListings();
     const built = buildCodeQueries({
-      subject: () => subject,
+      subject,
       state: place,
-      active: () => true,
-      showsPick: () => false,
+      // The view shows whatever browse pick a case gave it.
+      leases: { shown: () => true, showsPick: (shown) => shown !== null },
       onListing: listings.notify,
     });
+    mounted = built;
     const queries: CodeQueries = {
       ...built,
       lease: () => {},
@@ -306,7 +397,7 @@ const mount = (): void => {
     return (
       <Shown value={() => true}>
         <CodeTab
-          subject={subject}
+          subject={subject()}
           state={place}
           queries={queries}
           door={door}
@@ -433,7 +524,7 @@ it("lists 400 changed files in each diff mode, decorated from that mode's layer"
 it("lists a 400-entry root level for a folder git cannot list", async () => {
   // A bare repository's folder: no `git ls-files`, so the tree's one level
   // comes off the disk, and every folder in it is a lazy directory.
-  subject = subjectListedBy("disk");
+  setSubject(subjectListedBy("disk"));
   h.diskRoot = [
     ...Array.from(
       { length: 300 },
@@ -505,4 +596,369 @@ it("finds the picked file in a 400-row status to key the diff read", async () =>
     mode: "local",
     oldPath: "src/mod-03/old-name.ts",
   });
+});
+
+/** A NEW READER OF WHAT THE VIEW'S SCOPES READ, from outside the view and
+ *  through the same public doors: the place's mode and its browse pick, the
+ *  subject, every read of the set, and the show-ignored preference. The app
+ *  is full of these — the
+ *  mode buttons, the status badges, the tree's own decoration — and each one
+ *  that subscribes after the inventory did becomes the newest subscriber of
+ *  those sources. */
+const newOutsideReader = (): void => {
+  const queries = mounted;
+  if (queries === undefined) throw new Error("no view is mounted");
+  outsiders.push(
+    createRoot((letGo) => {
+      createEffect(
+        () => {
+          place.codeMode();
+          place.selectedFile("browse");
+          subject();
+          for (const read of [
+            queries.allPaths,
+            queries.ignoredPaths,
+            queries.diskRootLevel,
+            queries.activeStatus,
+            queries.localStatus,
+            queries.branchStatus,
+            queries.fileContent,
+          ])
+            read();
+          showIgnoredFiles();
+        },
+        () => {},
+      );
+      return letGo;
+    }),
+  );
+  flush();
+};
+
+// A SCOPE'S WIDTH IS A FACT ABOUT ITS CODE, NOT ABOUT ITS NEIGHBOURS.
+//
+// Solid gives a scope a second subscription to a source it reads again later
+// in the same run, unless its own subscription is still that source's newest.
+// So a scope that reads one source at several places gains a subscription per
+// re-run for as long as other scopes keep subscribing in between, and its
+// width climbs with how busy the page is: in the browser the inventory went
+// 39, 47, 56, 79 ... 183 over one scenario and crossed Solid's 200 bar on a
+// slow run, and the tree's frame and its host element's effect stood at 17
+// and 19 for ten and three things read. A scope that reads each source at ONE
+// place can never be counted twice, whoever else is mounted and however often
+// it re-runs: its width IS the number of things it reads.
+//
+// So each scope below is held to the sources NAMED here, in words, for the
+// arm it runs in — one width over every run it makes, equal to the count of
+// those names. Each arm, eight rounds: a new outside reader, then one thing
+// the view really depends on changes.
+
+/** The tree's frame for one mode: frozen while its host is not live, it asks
+ *  for the posture alone; live, it asks for everything the tree is handed. */
+const FRAME_FROZEN = ["its host's posture"];
+const FRAME_LIVE = [
+  "its host's posture",
+  "the search projection",
+  "the git decoration",
+  "the shown file",
+  "the folder reveal",
+  "the inventory",
+  "the repo slot",
+  "the shadow sheet",
+];
+/** The effect that writes one mode's host element (a `RetainedHost`): whether
+ *  it is shown, whether it is out of reach and its dim class all ask for the
+ *  posture, back to back — one subscription. */
+const HOST_EFFECT = ["its posture"];
+/** The shown file. (The door's pending request is a fifth in the app; this
+ *  harness's door answers a constant.) */
+const SHOWN_SELECTION = [
+  "the repo slot",
+  "the stored pick of the shown mode",
+  "the pin a fresh read left",
+  "the inventory",
+];
+/** The picked file as the viewer takes it, and why it is not drawn: a text
+ *  file needs no terminal, so where its bytes belong is not asked. */
+const BROWSE_FILE = ["the file-content read", "the browse pick"];
+const BROWSE_ERROR = ["the file-content read", "the browse pick"];
+
+for (const arm of [
+  {
+    name: "a git-listed tree with the gitignored overlay on",
+    inventory: [
+      "the mode",
+      "whether the disk lists the root",
+      "the tracked listing",
+      "the gitignored listing",
+      "the show-ignored preference",
+      "the folder levels opened by hand",
+    ],
+    prepare: () => {
+      setShowIgnoredFiles(true);
+      h.tracked = trackedPaths(40);
+      h.ignored = ["out/one.log", "out/two.log"];
+      setBrowsePick(h.tracked[3] as string);
+    },
+    // A file added and the picked file rewritten on the odd rounds, the
+    // overlay flipped on the even ones (off, on, off, on — so it ends on).
+    change: async (round: number) => {
+      if (round % 2 === 1) {
+        h.tracked = [...h.tracked, `src/added-${round}.ts`];
+        h.fileBody = `written in round ${round}`;
+        await pump();
+      } else {
+        setShowIgnoredFiles(round % 4 === 0);
+        flush();
+      }
+    },
+    shown: () => [...h.tracked, ...h.ignored],
+  },
+  {
+    name: "a folder only the disk can list",
+    inventory: [
+      "the mode",
+      "whether the disk lists the root",
+      "the root level read from disk",
+      "the folder levels opened by hand",
+    ],
+    prepare: () => {
+      setSubject(subjectListedBy("disk"));
+      h.diskRoot = ["blob-000", "blob-001", "sub-000/"];
+      setBrowsePick("blob-001");
+    },
+    change: async (round: number) => {
+      h.diskRoot = [...h.diskRoot, `blob-added-${round}`];
+      h.fileBody = `written in round ${round}`;
+      await pump();
+    },
+    shown: () => h.diskRoot,
+  },
+  {
+    name: "a diff mode",
+    inventory: ["the mode", "the changed-file status"],
+    prepare: () => {
+      h.tracked = trackedPaths(40);
+      h.local = changed(h.tracked.slice(0, 5), "M");
+      setCodeMode("local");
+      setBrowsePick(h.tracked[3] as string);
+    },
+    change: async (round: number) => {
+      h.local = [...h.local, { path: `notes/added-${round}.md`, status: "?" }];
+      await pump();
+    },
+    shown: () => h.local.map((f) => f.path),
+  },
+])
+  it(`keeps every scope as wide as what it reads over eight busy rounds: ${arm.name}`, async () => {
+    arm.prepare();
+    // The mode is a signal write, and the view must be born in that mode.
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    const settled = inventoryWidths().length;
+
+    for (let round = 1; round <= 8; round++) {
+      newOutsideReader();
+      await arm.change(round);
+    }
+
+    // Once per round: each change is one the inventory depends on, and none
+    // of them is told to it twice.
+    expect(
+      inventoryWidths().length - settled,
+      "runs over the eight rounds",
+    ).toBe(8);
+    // ONE SCOPE OF THE NAME, the same width after every run it has ever
+    // made, creation included — and that width is the count of its sources.
+    for (const [name, sources] of [
+      ["treeInventory", arm.inventory],
+      ["codeTabShownSelection.shownSelection", SHOWN_SELECTION],
+      ["browseFile", BROWSE_FILE],
+      ["browseError", BROWSE_ERROR],
+    ] as const) {
+      const scopes = widthsOf(name);
+      expect(scopes, `scopes named ${name}`).toHaveLength(1);
+      expect(
+        [...new Set(scopes[0])],
+        `${name}'s widths, in order: ${scopes[0]?.join(", ")}`,
+      ).toEqual([sources.length]);
+    }
+    // THE THREE MODES' FRAMES: every run of each is as wide as a frozen
+    // frame or as a live one, and exactly one mode's frame ends live.
+    const frames = widthsOf("codeTreeFrame");
+    expect(frames, "frames").toHaveLength(3);
+    for (const runs of frames)
+      expect(
+        runs.filter(
+          (width) =>
+            width !== FRAME_FROZEN.length && width !== FRAME_LIVE.length,
+        ),
+        `a frame's widths, in order: ${runs.join(", ")}`,
+      ).toEqual([]);
+    expect(
+      frames.filter((runs) => runs.at(-1) === FRAME_LIVE.length),
+      "live frames",
+    ).toHaveLength(1);
+    // THE HOSTS' EFFECTS — a mode has a host once its frame has thawed, so
+    // one here — each one subscription wide at every run.
+    const hosts = [...(series.get("div.spread") ?? [])]
+      .filter(([id]) => retainedHostScopes.has(id))
+      .map(([, runs]) => runs);
+    expect(hosts, "host effects").toHaveLength(1);
+    for (const runs of hosts)
+      expect(
+        [...new Set(runs)],
+        `a host effect's widths, in order: ${runs.join(", ")}`,
+      ).toEqual([HOST_EFFECT.length]);
+    expect(h.paths).toEqual(arm.shown());
+    expect(findings()).toEqual([]);
+  });
+
+// THE LIST DOES NOT KNOW WHOSE VIEW IT IS IN. What the tree lists is a fact
+// about the repository and the mode; who owns the view is only what the list
+// is STAMPED with, for an open to check before it trusts it. A list that
+// carried its stamp would be a function of the owner: focus moving between
+// two panes of one repository would merge the listing again, make the search
+// projection compare it path by path, and rebuild the shadow sheet, for a
+// list that had not changed. So the stamp is a value of its own, and it is
+// the only thing a new owner moves.
+const STAMPED = [
+  "treeInventory",
+  "codeTabTreeSearch",
+  "treeShadowCss",
+  "codeTab.inventoryStamp",
+] as const;
+const runsOfStamped = (): Record<(typeof STAMPED)[number], number> => ({
+  treeInventory: runsOf("treeInventory"),
+  codeTabTreeSearch: runsOf("codeTabTreeSearch"),
+  treeShadowCss: runsOf("treeShadowCss"),
+  "codeTab.inventoryStamp": runsOf("codeTab.inventoryStamp"),
+});
+/** The runs since `before`, per scope. */
+const runsSince = (
+  before: Record<(typeof STAMPED)[number], number>,
+): Record<(typeof STAMPED)[number], number> => {
+  const now = runsOfStamped();
+  return {
+    treeInventory: now.treeInventory - before.treeInventory,
+    codeTabTreeSearch: now.codeTabTreeSearch - before.codeTabTreeSearch,
+    treeShadowCss: now.treeShadowCss - before.treeShadowCss,
+    "codeTab.inventoryStamp":
+      now["codeTab.inventoryStamp"] - before["codeTab.inventoryStamp"],
+  };
+};
+/** The owner the inventory is stamped for, as the open controller is told. */
+const stampedOwner = (): string | undefined =>
+  h.snapshot?.().inventoryScope?.owner;
+
+for (const arm of [
+  {
+    name: "a git-listed tree with the gitignored overlay on",
+    prepare: () => {
+      setShowIgnoredFiles(true);
+      h.tracked = trackedPaths(40);
+      h.ignored = ["out/one.log", "out/two.log"];
+    },
+    shown: () => [...h.tracked, ...h.ignored],
+  },
+  {
+    name: "a folder only the disk can list",
+    prepare: () => {
+      setSubject(subjectListedBy("disk"));
+      h.diskRoot = ["blob-000", "blob-001", "sub-000/"];
+    },
+    shown: () => h.diskRoot,
+  },
+]) {
+  it(`re-stamps a browse list, and rebuilds nothing, when only the view's owner changes: ${arm.name}`, async () => {
+    arm.prepare();
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    expect(stampedOwner()).toBe(codeOwner("test-view", "export"));
+    const handed = h.paths;
+    const before = runsOfStamped();
+
+    // Another pane of the same repository takes the view.
+    const otherPane = codeOwner("test-view", "other-pane");
+    setSubject({ ...subject(), owner: otherPane });
+    flush();
+
+    expect(runsSince(before)).toEqual({
+      treeInventory: 0,
+      codeTabTreeSearch: 0,
+      treeShadowCss: 0,
+      "codeTab.inventoryStamp": 1,
+    });
+    expect(stampedOwner()).toBe(otherPane);
+    expect(h.paths).toBe(handed);
+    expect(findings()).toEqual([]);
+  });
+
+  it(`runs nothing when the subject is re-emitted saying the same thing: ${arm.name}`, async () => {
+    arm.prepare();
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    const handed = h.paths;
+    const before = runsOfStamped();
+
+    // The same owner, host and terminal around an EQUAL git reading in a new
+    // object — what the caller's subject is whenever anything else about the
+    // focused pane's record moves.
+    const standing = subject();
+    setSubject({ ...standing, git: { ...standing.git } });
+    flush();
+
+    expect(runsSince(before)).toEqual({
+      treeInventory: 0,
+      codeTabTreeSearch: 0,
+      treeShadowCss: 0,
+      "codeTab.inventoryStamp": 0,
+    });
+    expect(h.paths).toBe(handed);
+    expect(findings()).toEqual([]);
+  });
+}
+
+// THE SAME IN A DIFF MODE, where the list is not stamped at all: the diff
+// modes list changed files, so who owns the view is no part of their answer
+// or of anything beside it. Focus moving between two panes of one
+// repository changes the owner and nothing the diff lists: read up front, the
+// scope re-ran the inventory for that, and made the search projection compare
+// the whole list again path by path. The tree itself was never handed a new
+// array (that comparison keeps the one it holds), so the array check below is
+// a guard, not what failed first.
+it("does not rebuild a diff mode's list when only the view's owner changes", async () => {
+  h.tracked = trackedPaths(40);
+  h.local = changed(h.tracked.slice(0, 5), "M");
+  setCodeMode("local");
+  flush();
+  mount();
+  await pump();
+  expect(h.paths).toEqual(h.local.map((f) => f.path));
+  findings();
+  const width = inventoryWidths().at(-1);
+  const runsBefore = inventoryWidths().length;
+  const handed = h.paths;
+
+  // Another pane of the same repository takes the view.
+  setSubject({ ...subject(), owner: codeOwner("test-view", "other-pane") });
+  flush();
+
+  // Two subscriptions, the mode and the status; no run for the owner alone;
+  // and the tree holds the array it held.
+  expect({
+    width,
+    runsForTheOwnerAlone: inventoryWidths().length - runsBefore,
+    sameArrayHanded: h.paths === handed,
+  }).toEqual({ width: 2, runsForTheOwnerAlone: 0, sameArrayHanded: true });
+  expect(findings()).toEqual([]);
 });

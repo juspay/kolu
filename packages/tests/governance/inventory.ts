@@ -44,7 +44,7 @@ export interface SuiteCensus {
   darwinDefault: number;
 }
 
-interface ParsedSuite {
+export interface ParsedSuite {
   records: ScenarioRevision[];
   pickles: Pickle[];
   featureFiles: number;
@@ -271,6 +271,7 @@ function isDefaultPickle(
   return (
     !tags.has("@skip") &&
     !tags.has("@recording") &&
+    !tags.has("@recompute") &&
     (platform !== "darwin" || !tags.has("@skip-darwin"))
   );
 }

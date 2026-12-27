@@ -62,7 +62,6 @@
  *  affordance. App.tsx mounts it (desktop only) inside the empty-state
  *  canvas as well as the populated one. */
 
-import type { DockRailEntry } from "./dockTree";
 import { activeArm } from "@kolu/padi-client/surface";
 
 import {
@@ -80,6 +79,7 @@ import {
   transformStyle,
 } from "../../dnd";
 import { AttentionTriplet } from "@kolu/solid-statepip";
+import { sameMembers } from "@kolu/surface/solid";
 import type { TerminalId } from "kolu-common/surface";
 import {
   type Component,
@@ -336,12 +336,19 @@ const RailOrCards: Component<{
   announceTip(CONTEXTUAL_TIPS.dockRehome, () =>
     rehomePairPossible(props.tree, store.liveTileIds()),
   );
+  // The dock-wide row order as ids. The tree is rebuilt for any row's change,
+  // almost always with every row where it was, so this is where that stops:
+  // the same ids in the same order are the same order.
+  const flatIds = createMemo(
+    () => props.tree.flatShortcutRows.map((r) => r.id),
+    { equals: sameMembers },
+  );
   // Pre-built `id → flat position` map. RepoSection used to compute
   // each row's flat index via `findIndex` over `flatShortcutRows`, costing
-  // O(rows²) per render. The map is rebuilt only when the tree
+  // O(rows²) per render. The map is rebuilt only when the order
   // changes (one O(n) pass) and every row reads its position in O(1).
   const flatIndexOf = createMemo(
-    () => new Map(props.tree.flatShortcutRows.map((r, i) => [r.id, i])),
+    () => new Map(flatIds().map((id, i) => [id, i])),
   );
   // Drag ends by writing the FULL effective order (`tree.order`): every
   // visible slot plus every still-pinned hidden one — the verbs in
@@ -412,30 +419,24 @@ const RailOrCards: Component<{
             {(group) => (
               <>
                 <RailSectionMark color={group().color} name={group().name} />
-                <For each={group().railEntries} keyed={(entry) => entry.row.id}>
-                  {(entry) => (
-                    <Show
-                      when={entry().kind === "top"}
-                      fallback={
-                        <RailSubChip
-                          row={
-                            (
-                              entry() as Extract<
-                                DockRailEntry,
-                                { kind: "split" }
-                              >
-                            ).row
-                          }
-                          repoColor={group().color}
-                        />
-                      }
-                    >
+                {/* The same two lists the cards walk — each tile, then its
+                 *  own splits — keyed by id with the row as the item. A row
+                 *  the tree handed back untouched is then the same item
+                 *  here, and its chip is left alone. */}
+                <For each={group().topRows} keyed={(row) => row.id}>
+                  {(row) => (
+                    <>
                       <RailChip
-                        id={entry().row.id}
-                        pip={entry().row.pip}
-                        flatIndex={flatIndexOf().get(entry().row.id) ?? -1}
+                        id={row().id}
+                        pip={row().pip}
+                        flatIndex={flatIndexOf().get(row().id) ?? -1}
                       />
-                    </Show>
+                      <For each={row().subRows} keyed={(sub) => sub.id}>
+                        {(sub) => (
+                          <RailSubChip row={sub()} repoColor={group().color} />
+                        )}
+                      </For>
+                    </>
                   )}
                 </For>
               </>
@@ -825,9 +826,9 @@ const RepoSection: Component<{
                 </span>
                 <span
                   class="dock-cards-section-count font-mono text-[0.6rem]"
-                  title={`${props.group.railEntries.length} terminals`}
+                  title={`${props.group.terminalCount} terminals`}
                 >
-                  {props.group.railEntries.length}
+                  {props.group.terminalCount}
                 </span>
               </span>
               <AttentionTriplet
@@ -1027,7 +1028,7 @@ const RailSectionMark: Component<{ color: string; name: string }> = (props) => (
  * Exported for the shell-pip contract test (`RailSubChip.test.tsx`), which pins
  * that fold. */
 export const RailSubChip: Component<{
-  row: Extract<DockGroup["railEntries"][number], { kind: "split" }>["row"];
+  row: RankedDockRow["subRows"][number];
   repoColor: string;
 }> = (props) => {
   const store = useTerminalStore();

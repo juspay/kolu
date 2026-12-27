@@ -18,7 +18,7 @@
 import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
 import { createEffect, createSignal, flush } from "solid-js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { TileLayout } from "./TileLayout";
 
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -52,7 +52,7 @@ vi.mock("./viewport/useCanvasViewport", () => ({
 }));
 
 import CanvasMinimap from "./CanvasMinimap";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { createPendingLayouts, showPendingLayouts } from "./pendingLayouts";
 
 const ID = "tile-1" as TerminalId;
 const SAVED: TileLayout = { x: 0, y: 0, w: 300, h: 200 };
@@ -60,16 +60,20 @@ const MOVED: TileLayout = { x: 500, y: 400, w: 300, h: 200 };
 const DRAGGED: TileLayout = { x: 900, y: 700, w: 300, h: 200 };
 
 let dispose: (() => void) | undefined;
-beforeEach(() => usePendingLayouts().clear());
+let takeBack: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  takeBack?.();
+  takeBack = undefined;
 });
 
 /** The minimap over the canvas's layout resolution, with the canvas's
  *  dead-tile hygiene pass alongside it. */
 function mountMinimap() {
-  const pending = usePendingLayouts();
+  // No canvas here: the case makes the instance a canvas would, and shows it.
+  const pending = createPendingLayouts();
+  takeBack = showPendingLayouts(pending);
   const [saved, setSaved] = createSignal<TileLayout>(SAVED);
   let reads = 0;
   const host = document.createElement("div");

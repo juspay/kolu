@@ -221,10 +221,11 @@ export type ConductorSignInReason = typeof ConductorSignInReasonSchema.Type;
 /** What a person typed. Never markdown — it is quoted, not rendered.
  *
  *  THE SHARED FIELDS ARE `@kolu/acp/wire`'S, spread here rather than re-typed:
- *  the head, the kind, the text, and the two marks a delivery puts on a row
- *  (`queued`, `delivery`). kolu's own follow — what the message was ABOUT, which
- *  sign-in would fix a refusal, and what rode along with it — and they follow the
- *  shared ones because the shared ones are the vocabulary both chat UIs speak. */
+ *  the head, the kind, the text, and the two fields that say what became of a
+ *  message (`queued`, `delivery`). kolu's own follow — what the message was
+ *  ABOUT, which sign-in would fix a refusal, and what rode along with it — and
+ *  they follow the shared ones because the shared ones are the vocabulary both
+ *  chat UIs speak. */
 export const ConductorUserRowSchema = Schema.Struct({
   ...userRowFields,
   mentions: Schema.optionalKey(Schema.Array(ConductorMentionSchema)),
@@ -672,7 +673,7 @@ export type ConductorWakeEvent = typeof ConductorWakeEventSchema.Type;
  *
  *  `queued` and `delivery` are the user row's own two facts, because a turn
  *  kolu started is a turn like any other — it can wait behind one, be
- *  refused, or go unanswered. */
+ *  refused, be cancelled while it waited, or go unanswered. */
 export const ConductorWakeRowSchema = Schema.Struct({
   ...rowHead,
   kind: Schema.Literal("wake"),
@@ -847,20 +848,15 @@ export const CONDUCTOR_COMPACTS_AT_DEFAULT = 200_000;
  *  - The floor is the lowest point kolu has offered. It sends the CLI a window
  *    of 133,000, inside what kolu measured (windows of 100k, 200k and 233k,
  *    `@kolu/acp-claude`'s `leg.ts`).
- *  - The ceiling is a second spelling of the largest window in
- *    `@kolu/acp-claude`'s model table (`models.ts`, the `1m` lane), which this
- *    package does not depend on. The point in force is the smaller of this
- *    number and the model's window less a reserve, so a larger number would
- *    mean nothing.
+ *  - The ceiling is the largest number the field takes. Model limit is the
+ *    choice past it.
  *
  *  Whole thousands only: the Settings field types thousands and the header
  *  shows thousands. */
 export const CONDUCTOR_COMPACTS_AT_MIN = 100_000;
 export const CONDUCTOR_COMPACTS_AT_MAX = 1_000_000;
 
-/** The choice that sends no compaction setting at all: the person's own
- *  Claude Code settings decide when the conversation is compacted, and
- *  whether it is. */
+/** The choice that compacts as late as the model allows. */
 export const CONDUCTOR_MODEL_LIMIT = "model-limit";
 
 /** Where the Conductor compacts its conversation: {@link CONDUCTOR_MODEL_LIMIT},
@@ -913,12 +909,11 @@ export const ConductorStateSchema = Schema.Struct({
    *  nothing, which is different from a conversation that has spent nothing
    *  (`{used: 0, size: 200000}`). */
   usage: Schema.NullOr(Usage),
-  /** Where the running agent compacts the conversation — the choice as it
-   *  stood when that agent was started ({@link ConductorCompactsAtSchema}): a
-   *  number of tokens, or {@link CONDUCTOR_MODEL_LIMIT} when kolu sent no
-   *  setting and the person's own Claude Code settings decide. Said by this
-   *  server. `null` until this server has started the agent. */
-  compactsAt: Schema.NullOr(ConductorCompactsAtSchema),
+  /** The token count at which the running agent compacts this conversation on
+   *  the model it is on (the person's choice, or less when the model holds
+   *  less). Worked out by this server with the same function that built the
+   *  agent's settings; `null` until the agent has reported a usage. */
+  compactsAt: Schema.NullOr(Schema.Int),
   /** Whether this agent kept a memory of its own that the person can bring
    *  over once into kolu's — what draws "Bring over from Claude Code". */
   ownMemory: Schema.Boolean,

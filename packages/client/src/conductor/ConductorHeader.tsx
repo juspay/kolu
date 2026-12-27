@@ -3,11 +3,11 @@
  *  else it can be asked. What it is DOING is not here; it is the status line
  *  above the composer.
  *
- *  The context meter draws a FRACTION — `148k/1M` — never a percentage. A
- *  window is not a constant (200k and 1M are both ordinary, and a session moves
- *  between them when the model does), so "80%" would read the same either way
- *  while meaning quite different amounts of work left. The denominator is the
- *  half you act on.
+ *  The context meter draws a FRACTION — `148k/200k` — never a percentage. The
+ *  denominator is the compaction point, which is not a constant (200k and 1M
+ *  are both ordinary, and it moves when the model does), so "80%" would read
+ *  the same either way while meaning quite different amounts of work left.
+ *  The denominator is the half you act on; the model's size is in the hover.
  *
  *  TWO POPOVERS, two triggers, two subjects: the model name opens the
  *  ADAPTER'S settings (every row there is an option the agent advertised),
@@ -74,7 +74,15 @@ const ConductorHeader: Component<{
   const [menuOpen, setMenuOpen] = createSignal<boolean>(
     (prev) => shown() && (prev ?? false),
   );
-  const usage = () => props.state.usage;
+  /** The context meter, only when both facts it draws are here: how full the
+   *  conversation is, and where it is compacted. */
+  const meter = () => {
+    const usage = props.state.usage;
+    const compactsAt = props.state.compactsAt;
+    return usage === null || compactsAt === null
+      ? null
+      : { used: usage.used, size: usage.size, compactsAt };
+  };
   const identity = () => props.state.identity;
   const conductor = useConductor();
   /** Away, as this row draws it — off the state the pane already hands in,
@@ -253,22 +261,19 @@ const ConductorHeader: Component<{
         testIdPrefix="conductor-away"
       />
       <MemoryChip />
-      <Show when={usage()}>
-        {(u) => (
+      <Show when={meter()}>
+        {(m) => (
           <Tip
             class="flex items-center"
             label={
               <>
                 <span class="block">
-                  Context used — tokens in the window, and how many fit.
+                  Context used — tokens in the conversation, and where it is
+                  compacted.
                 </span>
-                <Show when={props.state.compactsAt}>
-                  {(at) => (
-                    <span class="block" data-testid="conductor-usage-compacts">
-                      {compactsTip(props.state.agentName, at())}
-                    </span>
-                  )}
-                </Show>
+                <span class="block" data-testid="conductor-usage-compacts">
+                  {compactsTip(props.state.agentName, m().compactsAt, m().size)}
+                </span>
               </>
             }
           >
@@ -280,12 +285,12 @@ const ConductorHeader: Component<{
                 <span
                   class="block h-full bg-accent"
                   style={{
-                    width: `${Math.min(100, Math.round((u().used / u().size) * 100))}%`,
+                    width: `${Math.min(100, Math.round((m().used / m().compactsAt) * 100))}%`,
                   }}
                 />
               </span>
               <span class="text-fg-3">
-                {tokens(u().used)}/{tokens(u().size)}
+                {tokens(m().used)}/{tokens(m().compactsAt)}
               </span>
             </span>
           </Tip>

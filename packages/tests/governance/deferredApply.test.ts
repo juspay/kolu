@@ -164,7 +164,8 @@ test("does NOT flag the ban NAMED in prose or quoted in a message", () => {
 });
 
 test("`runWithOwner(null, () => createRoot(…))` is the one allowed detach", () => {
-  // `detachedRoot.ts:17`, and the block-bodied spelling of the same thing.
+  // `detachedRoot.ts`'s `moduleHome` and `appCell`, and the block-bodied
+  // spelling of the same thing.
   assert.deepEqual(
     hits(withImport("runWithOwner(null, () => createRoot(fn));")),
     [],

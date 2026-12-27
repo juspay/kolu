@@ -3533,7 +3533,7 @@ retirements:
     defectSurface: [conductor, attention-alerts]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-d85ddd057cb13def6b8e]
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
     sameCodePathEvidence:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
@@ -3684,7 +3684,7 @@ retirements:
     defectSurface: [conductor, attention-alerts]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-d85ddd057cb13def6b8e]
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
     sameCodePathEvidence:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
@@ -3827,7 +3827,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-d85ddd057cb13def6b8e]
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
     sameCodePathEvidence:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
@@ -3840,7 +3840,7 @@ retirements:
     defectSurface: [conductor, attention-alerts]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-d85ddd057cb13def6b8e]
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
     sameCodePathEvidence:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
@@ -4100,7 +4100,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-d85ddd057cb13def6b8e]
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
     sameCodePathEvidence:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
@@ -4401,7 +4401,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4414,7 +4414,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4674,7 +4674,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4700,7 +4700,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4809,6 +4809,19 @@ retirements:
       file: packages/tests/features/conductor-compaction.feature
       symbol: "Scenario: The message sent past the limit carries the rules, and only that one"
       test: Every step of this revision is still asserted on the same journey. The survivor expects the carried blocks to name the memory block after the rules, and still expects the next message to carry nothing.
+  - id: revise-7bbf56ac16f991ee3801
+    revisionId: revision-7bbf56ac16f991ee3801
+    action: revised
+    status: landed
+    promise: The context meter's tip names where the conversation is compacted
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d2e559de75a87a59bb05]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: The context meter's tip names where the conversation is compacted"
+      test: Every step of this revision is still asserted on the same journey. The meter's own reading is asserted, and the tip also names the model's size.
 
   - id: revise-7f8803aff90bdc7d78df
     revisionId: revision-7f8803aff90bdc7d78df
@@ -5092,7 +5105,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-dadfb02b66f1d37def38]
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-needs-you.feature
       symbol: "Scenario: A question about a work chimes wherever you are"
@@ -5352,7 +5365,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -6002,8 +6015,125 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-e68b7088668f6f28761e]
+    survivorRevisionIds: [revision-241a849917b1405e63d8]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-turns.feature
       symbol: "Scenario: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn"
       test: "The same journey up to Stop. From adapter 0.86.0 (upstream PR 1228) a cancel also ends the message waiting at the agent (measured: at 0.81.2 it still ran after the cancel; at 0.117.1, by stopAndClear.live.test.ts, it does not), and the fixture agent now does the same, so the old last step (the waiting message answered after Stop) asserted the older adapter. The revision asserts that the waiting message is never answered and that the next one gets its own reply under it."
+  - id: revise-e68b7088668f6f28761e
+    revisionId: revision-e68b7088668f6f28761e
+    action: revised
+    status: landed
+    promise: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-241a849917b1405e63d8]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-turns.feature
+      symbol: "Scenario: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn"
+      test: "The same journey, every step kept. One step is added right after Stop: the message that waited is marked cancelled, since a cancel that ends a message before the agent took it up now says so on its row."
+  - id: revise-d85ddd057cb13def6b8e
+    revisionId: revision-d85ddd057cb13def6b8e
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: "The same elicitation round trip, answered the same way, with the same badge and record assertions. One step is added: a question whose options carry no preview draws no preview box."
+  - id: revise-08675e56184820c461d6
+    revisionId: revision-08675e56184820c461d6
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act with the same keys: open the palette, type t, e, r, m, Escape. The one typing step became four, one per key, so the recompute tally records each key on its own line."
+  - id: revise-d6d27c3d7d1191fd7b3d
+    revisionId: revision-d6d27c3d7d1191fd7b3d
+    action: revised
+    status: landed
+    promise: An option's preview is shown under the question, and its Other box is part of it
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-998ab3aba7859250b07a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An option's preview is shown under the question, and its Other box is part of it"
+      test: "The same single-select form, the same walk through which preview is shown, the same Other box and record assertions. Three steps are added while the form waits: it says the question's own sentence, the option that came with a description shows it, and an option that came with none shows none."
+  - id: revise-dadfb02b66f1d37def38
+    revisionId: revision-dadfb02b66f1d37def38
+    action: revised
+    status: landed
+    promise: A question about a work chimes wherever you are
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: A question about a work chimes wherever you are"
+      test: "The same three questions and the same three sound counts. Three steps are added after the last count: back in the Conductor, the card of the work that was asked about draws under each option of its question the description it was asked with."
+  - id: revise-33c64733f9510d65e213
+    revisionId: revision-33c64733f9510d65e213
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: "The same journey from the request to the merge, every step kept. Three steps are added while the setup question waits: the card's copy of it draws under `merge` and under `hand-over` the line that says what picking it does, and the form is captured for evidence."
+  - id: revise-edc815cc07f5beb25e1a
+    revisionId: revision-edc815cc07f5beb25e1a
+    action: revised
+    status: landed
+    promise: A shut palette keeps its list's size and scroll position
+    defectSurface: [command-palette, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c296f229395da262d769]
+    sameCodePathEvidence:
+      file: packages/tests/features/command-palette.feature
+      symbol: "Scenario: A shut palette keeps its list's size and scroll position"
+      test: "The same watcher and the same while-shut step, unchanged. The list is now shut at its far end (Shift+Tab to the last row) instead of after its first few pixels of scroll, so that reopening has to move it; the last step then asserts that the list is no longer where it was shut and that the watcher heard where it went, where it used to pass on a position heard before the shut."
+  - id: revise-3cdcfa5cd14506697bf8
+    revisionId: revision-3cdcfa5cd14506697bf8
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act, every step kept: open the palette, type t, e, r, m one key a step, Escape. Four steps are added after it: the palette is opened a second time in the same page and shut again, so the tally records an open that is not the page's first."
+  - id: revise-d4daa7a0ea50e6841927
+    revisionId: revision-d4daa7a0ea50e6841927
+    action: revised
+    status: landed
+    promise: Fetching the missing base branch clears the Branch view's error
+    defectSurface: [code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-19ac1505b94bd3c791f7]
+    sameCodePathEvidence:
+      file: packages/tests/features/code-tab.feature
+      symbol: "Scenario: Fetching the missing base branch clears the Branch view's error"
+      test: "The same journey and the same ending: the Branch view shows the missing-base error, `git fetch origin` runs in the terminal, and the changed file is listed with no error and no click. The two-second pause and its re-check are gone. The arrangement that was one typed line is now one write a step, each seen on screen before the next: the file is listed in the Local view, the commit takes it off that list, and the remote added brings the error up in the Branch view."

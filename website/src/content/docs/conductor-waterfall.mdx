@@ -20,7 +20,7 @@ The steps run in order, and none is skipped.
 
 <Steps>
 
-1. **Setup.** Every waterfall asks its own, as one form: the host, the mode, what to do on green, and the harness and model per agent.
+1. **Setup.** Every waterfall asks its own, as one form: the host, the mode, what to do on green, and the harness and model per agent. Under each mode and each on-green choice, the form says what it does.
 2. **Plan** (full only). A planner opens in a fresh worktree, writes `.waterfall/plan.md` for you (one screen, plain words) and `.waterfall/brief.md` for the implementor, then stops.
 3. **Approve** (full only). The Conductor shows you a summary. You approve, or say what to change.
 4. **Implement.** The implementor opens with the brief in `.waterfall/brief.md` (full), or with your request (trivial), and stops when its PR is open. A doubt it stops on is answered from the brief, the request or the planner; only your own decisions come to you.

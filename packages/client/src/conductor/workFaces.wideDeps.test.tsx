@@ -213,6 +213,7 @@ const askOf = (ask: number, i: number): Question => ({
   topic: "work",
   header: { kind: "header", text: `form ${ask}` },
   options: ["yes", "no"],
+  descriptions: {},
   multiple: false,
   file: { kind: "none" },
   whenAway: { kind: "hold", why: "only-you" },

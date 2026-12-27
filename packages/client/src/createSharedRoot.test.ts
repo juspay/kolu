@@ -1,7 +1,7 @@
 /** A SHARED VALUE IS BUILT WHEREVER IT IS FIRST ASKED FOR.
  *
- *  `createSharedRoot` builds its value on the first read, inside a
- *  {@link detachedRoot} — and `runWithOwner(null, () => createRoot(…))` is
+ *  `createSharedRoot` builds its value on the first read, under a home owner
+ *  of its own ({@link moduleHome}) — and `runWithOwner(null, () => createRoot(…))` is
  *  refused inside an effect's callback: Solid raises
  *  `PRIMITIVE_IN_EFFECT_CALLBACK` and throws, because a root with NO owner
  *  created there has nothing to tie it to. The first reader of an app
@@ -23,7 +23,7 @@ import {
 } from "solid-js";
 import { afterEach, expect, it } from "vitest";
 import { createSharedRoot } from "./createSharedRoot";
-import { detachedRoot } from "./detachedRoot";
+import { moduleHome } from "./detachedRoot";
 
 const diagnostics = (): string[] =>
   takeSolidDiagnostics().map(
@@ -83,12 +83,13 @@ it("builds on a first read made from an effect's callback", () => {
   expect(diagnostics()).toEqual([]);
 });
 
-it("keeps a detached root alive past the owner that first built it", () => {
+it("keeps a root built under a module home alive past the owner that first built it", () => {
   expect(diagnostics()).toEqual([]);
+  const build = moduleHome();
   const [source, setSource] = createSignal(1);
   let doubled!: () => number;
   const dispose = createRoot((disposeRoot) => {
-    doubled = detachedRoot(() => createMemo(() => source() * 2));
+    doubled = build(() => createMemo(() => source() * 2));
     return disposeRoot;
   });
   flush();

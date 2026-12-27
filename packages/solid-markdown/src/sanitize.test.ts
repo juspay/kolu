@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Diagram } from "./diagram";
-import { renderMarkdownToRawHtml } from "./render";
 import { sanitizeHtml } from "./sanitize";
+// The package's own function, with every text it is given here also held to
+// the unit property when this file's tests are over (`units.testlib.ts`).
+import { renderMarkdownToRawHtml } from "./units.testlib";
 
 const documentOptions = { links: true, richHtml: true } as const;
 

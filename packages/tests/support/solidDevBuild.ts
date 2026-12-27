@@ -158,8 +158,15 @@ export interface PageDiagnostic {
  * not written yet: it OWNS the global instead, and subscribes the moment the
  * client assigns it. Written as source text, never a compiled function — tsx's
  * esbuild would wrap a named function in a `__name(…)` the page does not have.
+ *
+ * `extra` is the source text of one more `function (observe) { … }`, called
+ * with the same `OBSERVE` right after the diagnostics subscription: the global
+ * has one setter, so a second reader of the channel rides this one (the
+ * recompute tally, `recomputeTally.ts`). Without it the script is the same
+ * text, byte for byte.
  */
-export function solidObserveInitScript(): string {
+export function solidObserveInitScript(extra?: string): string {
+  const alsoCall = extra === undefined ? "" : ` (${extra})(value);`;
   return `(function () {
   var subscribe = function (observe) {
     if (!observe || !observe.diagnostics) return;
@@ -183,7 +190,7 @@ export function solidObserveInitScript(): string {
   Object.defineProperty(window, ${JSON.stringify(OBSERVE_GLOBAL)}, {
     configurable: true,
     get: function () { return held; },
-    set: function (value) { held = value; subscribe(value); },
+    set: function (value) { held = value; subscribe(value);${alsoCall} },
   });
 })();`;
 }

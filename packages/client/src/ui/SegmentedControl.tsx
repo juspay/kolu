@@ -206,12 +206,17 @@ export default function SegmentedControl<T extends string>(props: {
               // `<For>` item callback is a strict-read window, and the ref and
               // the key handler are built there, not re-built per read.
               const value = untrack(() => opt().value);
+              // Whether THIS option is the pressed one, as one value of the
+              // row's own: its bindings ask it, never the shared `value` at
+              // several places, and the row re-paints only when its own
+              // answer moves.
+              const pressed = createMemo(() => props.value === value);
               return (
                 <button
                   type="button"
                   ref={keep(value)}
                   data-testid={`${props.testIdPrefix}-${value}`}
-                  aria-pressed={props.value === value ? "true" : "false"}
+                  aria-pressed={pressed() ? "true" : "false"}
                   tabindex={tabIndexOf(value)}
                   onFocus={() => focusOn(value)}
                   onFocusOut={onFocusOut}
@@ -219,11 +224,9 @@ export default function SegmentedControl<T extends string>(props: {
                   title={opt().hint}
                   class={[
                     "px-2 py-0.5 text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50",
-                    {
-                      "bg-accent text-surface-0": props.value === value,
-                      "bg-surface-2 text-fg-2 hover:text-fg":
-                        props.value !== value,
-                    },
+                    pressed()
+                      ? "bg-accent text-surface-0"
+                      : "bg-surface-2 text-fg-2 hover:text-fg",
                   ]}
                   onClick={() => props.onChange(value)}
                 >
@@ -248,6 +251,9 @@ export default function SegmentedControl<T extends string>(props: {
             // Keyed by `value`: this row's value is fixed for its lifetime, and
             // the item callback's top level is a strict-read window.
             const value = untrack(() => opt().value);
+            // Whether THIS option is the pressed one, as one value of the
+            // row's own (see the plain variant above).
+            const pressed = createMemo(() => props.value === value);
             return (
               <>
                 <Show when={opt().dividerBefore}>
@@ -260,12 +266,12 @@ export default function SegmentedControl<T extends string>(props: {
                   type="button"
                   ref={keep(value)}
                   data-testid={`${props.testIdPrefix}-${value}`}
-                  aria-pressed={props.value === value ? "true" : "false"}
+                  aria-pressed={pressed() ? "true" : "false"}
+                  data-active={pressed() ? "" : undefined}
                   tabindex={tabIndexOf(value)}
                   onFocus={() => focusOn(value)}
                   onFocusOut={onFocusOut}
                   onKeyDown={onKeyDown(value)}
-                  data-active={props.value === value ? "" : undefined}
                   data-mode={value}
                   title={opt().hint}
                   data-touch={props.touch}

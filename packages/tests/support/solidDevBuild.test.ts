@@ -220,6 +220,63 @@ test("the init script subscribes the moment the client hands OBSERVE over", () =
   assert.match(String(stack), /solidDevBuild\.test\.ts/);
 });
 
+// THE SCRIPT EVERY DEV-RUNTIME RUN INSTALLS, PINNED WHOLE. A second reader of
+// the channel is opt-in (`solidObserveInitScript(extra)`), so a run that asks
+// for none must get exactly this text.
+test("with no extra reader the init script is the same text as before", () => {
+  assert.equal(
+    solidObserveInitScript(),
+    `(function () {
+  var subscribe = function (observe) {
+    if (!observe || !observe.diagnostics) return;
+    observe.diagnostics.subscribe(function (event) {
+      var data;
+      try { data = JSON.parse(JSON.stringify(event.data)); } catch (e) { data = undefined; }
+      window["__koluSolidDiagnostic"]({
+        code: event.code,
+        loc: event.loc,
+        ownerPath: event.ownerPath,
+        message: event.message,
+        severity: event.severity,
+        kind: event.kind,
+        nodeName: event.nodeName,
+        data: data,
+        stack: new Error().stack,
+      });
+    });
+  };
+  var held;
+  Object.defineProperty(window, "__SOLID_OBSERVE__", {
+    configurable: true,
+    get: function () { return held; },
+    set: function (value) { held = value; subscribe(value); },
+  });
+})();`,
+  );
+});
+
+test("an extra reader is called with the same OBSERVE, after the diagnostics subscription", () => {
+  const order: string[] = [];
+  const window: Record<string, unknown> = {
+    seen: (observe: unknown) => {
+      order.push("extra");
+      window.handed = observe;
+    },
+  };
+  new Function(
+    "window",
+    solidObserveInitScript("function (observe) { window.seen(observe); }"),
+  )(window);
+  assert.deepEqual(order, []);
+  const observe = {
+    diagnostics: { subscribe: () => order.push("diagnostics") },
+  };
+  window.__SOLID_OBSERVE__ = observe;
+  assert.deepEqual(order, ["diagnostics", "extra"]);
+  assert.equal(window.handed, observe);
+  assert.equal(window.__SOLID_OBSERVE__, observe);
+});
+
 test("the verdict names each diagnostic, where it was and what threw", () => {
   const verdict = solidDiagnosticVerdict({
     events: [

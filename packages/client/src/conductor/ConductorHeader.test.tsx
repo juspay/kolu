@@ -357,13 +357,26 @@ describe("the header's popovers anchor to their triggers", () => {
 });
 
 describe("the context meter's line about compaction", () => {
-  it("names the point for a number, and hands it to the person's settings on Model limit", () => {
-    expect(compactsTip("Claude Code", 200_000)).toBe(
-      "Claude Code compacts it at about 200k.",
+  it("names the point and the model's size", () => {
+    expect(compactsTip("Claude Code", 200_000, 1_000_000)).toBe(
+      "Claude Code compacts it at about 200k. The model holds 1M.",
     );
-    expect(compactsTip("Claude Code", "model-limit")).toBe(
-      "Your Claude Code settings decide when it is compacted.",
-    );
+  });
+
+  it("reads tokens used against the compaction point", () => {
+    const { at } = mount({
+      usage: { used: 148_000, size: 1_000_000 },
+      compactsAt: 200_000,
+    });
+    expect(at("conductor-usage")?.textContent).toBe("148k/200k");
+  });
+
+  it("draws no meter without a compaction point, rather than falling back to the model's size", () => {
+    const { at } = mount({
+      usage: { used: 148_000, size: 1_000_000 },
+      compactsAt: null,
+    });
+    expect(at("conductor-usage")).toBeUndefined();
   });
 });
 

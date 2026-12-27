@@ -7,7 +7,7 @@
  *  `useTileStore.planSetLayout` → `persistCanvasLayout` → the RPC. That send is
  *  ALL its apply arm does besides its own bookkeeping and the centering
  *  request: the default the tile paints from is the placement MEMO (lent to
- *  `usePendingLayouts` as a read), and the pass no longer re-lands the tile
+ *  the canvas's pending layouts as a read), and the pass no longer re-lands the tile
  *  that is already active — a landing whose only remaining effect was the pane
  *  chrome's refocus nonce, written from the arm into a store a tile's content
  *  reads beside the WebGL gate `useTerminalStore`'s `webglTileBudget` answers.
@@ -241,7 +241,6 @@ import { useSubPanel } from "../terminal/useSubPanel";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { useTileStore } from "../tile/useTileStore";
 import TerminalCanvas from "./TerminalCanvas";
-import { usePendingLayouts } from "./usePendingLayouts";
 
 const A = "tile-a" as TerminalId;
 const B = "tile-b" as TerminalId;
@@ -287,8 +286,6 @@ afterEach(() => {
   disposeProbe = undefined;
   dispose?.();
   dispose = undefined;
-  // Both are module singletons.
-  usePendingLayouts().clear();
   document.body.replaceChildren();
 });
 

@@ -315,7 +315,14 @@ it offers.
 `work_ask { work, questions }` is every other question about a work — the ask
 NAMES the work, so the answer lands on it as a decision instead of being
 inferred from timing; a question about no work is the agent's own question
-tool and stays the conversation's alone. EVERY question carries `whenAway`,
+tool and stays the conversation's alone. A question's `options` are
+`[{ label, description }]`, at least one: the label is what the human presses
+and what an answer and a `decide` name, and the description is one line on
+what picking it means, drawn under the label on every face. An option with no
+description, a description of more than one line, or two options under one
+label is refused by the schema and records nothing. The tool splits them at
+its edge: what it hands `FleetWorks.ask` is `options` (the labels) and
+`descriptions` (label to description). EVERY question carries `whenAway`,
 either `{ decide, because }` — what the Conductor would pick, from that
 question's own `options` (several only with `multiple`), and why in one line
 — or `{ hold }`, the reason only the human may decide it (`AWAY_HOLDS`). It

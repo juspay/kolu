@@ -48,6 +48,9 @@ export interface MadeForYou {
   readonly question: string;
   /** The options it offered. */
   readonly options: ReadonlyArray<string>;
+  /** What picking each of them meant, by the option
+   *  ({@link optionDescription}). */
+  readonly descriptions: Readonly<Record<string, string>>;
   /** What was picked, AS PICKED — a face joins them in the words it says
    *  them with, and marks its options against this list. */
   readonly picked: ReadonlyArray<string>;
@@ -84,6 +87,7 @@ const itemOf = (id: WorkId, record: Work, one: OwnDecision): MadeForYou => {
     label: questionLabel(one),
     question: one.question,
     options: one.options,
+    descriptions: one.descriptions,
     picked: said.kind === "typed" ? [said.text] : [...said.picked],
     because:
       said.kind === "picked-and-typed" ? Option.some(said.text) : Option.none(),

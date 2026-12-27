@@ -444,9 +444,10 @@ When(
     // The PRODUCT's own create path (⌘⏎ → `handleCreate`), which the RPC
     // create above deliberately skips. It is a different path for sizing: it
     // arms the one-shot "inherit the active tile's size" slot
-    // (`usePendingLayouts.takeNextDefaultSize`), so the new tile opens at the
-    // size of the tile it was made from rather than the canvas default — the
-    // shape production had and the first measurement run did not.
+    // (`setNextDefaultSize` on the shown canvas's pending layouts), so the
+    // new tile opens at the size of the tile it was made from rather than the
+    // canvas default — the shape production had and the first measurement
+    // run did not.
     const id = await this.createTerminal();
     this.createdTerminalIds.push(id);
     const start = await startRecorder(id);

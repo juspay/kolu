@@ -224,7 +224,7 @@ import { createSignal, flush } from "solid-js";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { useTileStore } from "../tile/useTileStore";
 import TerminalCanvas from "./TerminalCanvas";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { shownPendingLayouts } from "./pendingLayouts";
 
 const A = "tile-a" as TerminalId;
 const B = "tile-b" as TerminalId;
@@ -277,7 +277,6 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
-  usePendingLayouts().clear();
   document.body.replaceChildren();
 });
 
@@ -299,7 +298,10 @@ async function create(
   inherit: { w: number; h: number } | null,
 ): Promise<void> {
   bag.saved.length = 0;
-  usePendingLayouts().setNextDefaultSize(inherit);
+  // `handleCreate` arms the size on the canvas on screen, read when it runs.
+  const pending = shownPendingLayouts();
+  if (!pending) throw new Error("create: no canvas is shown");
+  pending.setNextDefaultSize(inherit);
   // The resolved call lands the selection FIRST: the id is the caller's a
   // daemon round trip before any member carries it.
   useTerminalStore().setActiveSilently(id);

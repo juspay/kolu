@@ -507,8 +507,8 @@ describe("fold — a fold is seeded with the STORE's objects, whenever it regist
       expect(aKey).toBe("a");
       expect(aValue).toBe(firstConnect); // the store's object, kept across the flap
       expect(aValue).not.toBe(reSerialized); // NOT the copy the store discarded
-      // The entry the flap really did change is the wire's new object — because the
-      // store adopted it. Same rule, not an exception to it.
+      // The entry the flap really did change is the wire's new object, which is
+      // what the store's snapshot answers for it. Same rule, not an exception to it.
       for (const [k, v] of seeds[1] ?? []) expect(v).toBe(heldValue(view, k));
     });
   });

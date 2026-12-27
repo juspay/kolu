@@ -51,30 +51,35 @@ export const askQuestions = (row: ConductorAskRow): ReadonlyArray<AskField> =>
 /**
  * THE ASK'S OWN SENTENCE, when it is worth printing, else `null`.
  *
- * Agents bridging an "ask the user" tool onto ACP send a wrapper line with the
- * form — Claude Code's is `Please answer the following questions.` — which is
- * not a question and not context: it is the adapter saying what the fields
- * already are. Printed above a card that leads with `Mode` and `Implementor`
- * it is noise, and it was the whole of what a settled card used to show.
+ * It is withheld in one case only: there is at least one question and EVERY
+ * question carries its own sentence (its `hint`). In every other case it is
+ * the row's text.
  *
- * So the message is drawn when it CARRIES the question and withheld when the
- * fields do:
- *   - no fields at all (a permission request, a sign-in link) — the message is
- *     the entire ask, and this is the case the rule must not break;
- *   - a question field with no label — a single question travels as the ask's
- *     message with an unlabelled field under it ({@link AskField}'s `label`),
- *     so withholding it would leave a box with nothing asked above it.
- * Every field labelled means the card can say what was asked without it.
+ * The reason is the two shapes the Claude Code adapter sends an
+ * `AskUserQuestion` in (`askUserQuestionsToCreateRequest`):
+ *   - ONE question: its sentence is the form's message, and its field carries
+ *     only the header as its label, with no hint. The message IS the
+ *     question, so a form that dropped it would show a one-word header over a
+ *     row of options and never say what was asked.
+ *   - SEVERAL questions: each field carries its header as its label and its
+ *     own sentence as its hint, and the message is the adapter's filler,
+ *     `Please answer the following questions.`. Every question is already
+ *     said in its own block, so the filler is noise above them.
+ * An ask with no fields at all (a permission request, a sign-in link) has
+ * nothing but its message, and a field with neither label nor hint has
+ * nothing but the message to be asked by. Both print it.
  */
 export const askLead = (row: ConductorAskRow): string | null => {
   const questions = askQuestions(row);
-  if (questions.length === 0) return row.text;
-  return questions.some((field) => field.label === null) ? row.text : null;
+  return questions.length > 0 && questions.every((field) => field.hint !== null)
+    ? null
+    : row.text;
 };
 
-/** What to call one question on its line. Its label, or — for the single
- *  unlabelled field whose question IS the ask's message — that message. A key
- *  is the last resort rather than the first: `question_0` says nothing. */
+/** What to call one question on its line. Its label (the header the agent
+ *  gave it), or — for a single unlabelled field, whose only words are the
+ *  ask's message — that message. A key is the last resort rather than the
+ *  first: `question_0` says nothing. */
 const questionText = (
   row: ConductorAskRow,
   field: AskField,

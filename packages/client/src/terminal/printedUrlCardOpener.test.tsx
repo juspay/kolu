@@ -134,3 +134,39 @@ it("draws the card for a loopback URL and refuses anything else", () => {
   expect(drawn(), "unmounted").toEqual([]);
   expect(printedUrlCardTarget(), "and the singleton with it").toBe(null);
 });
+
+it("the terminal a target names is the one that closes it when it goes", () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  const OTHER = "t-2" as never;
+  const first = document.createElement("div");
+  const second = document.createElement("div");
+  host.append(first, second);
+  const disposeFirst = render(
+    () => <PrintedUrlCardMount terminalId={TERMINAL} />,
+    first,
+  );
+  const disposeSecond = render(
+    () => <PrintedUrlCardMount terminalId={OTHER} />,
+    second,
+  );
+  dispose = () => {
+    disposeFirst();
+    disposeSecond();
+  };
+  flush();
+
+  openPrintedUrlCard(at("http://localhost:5173/", 5173));
+  flush();
+  expect(printedUrlCardTarget()?.terminalId).toBe(TERMINAL);
+
+  disposeSecond();
+  flush();
+  expect(printedUrlCardTarget()?.port, "another terminal going").toBe(5173);
+
+  disposeFirst();
+  dispose = undefined;
+  flush();
+  expect(printedUrlCardTarget(), "its own terminal going").toBe(null);
+  expect(findings()).toEqual([]);
+});

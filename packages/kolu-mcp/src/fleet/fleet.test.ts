@@ -1673,6 +1673,10 @@ describe("the conductor's pieces of work", () => {
       ["R60", "work_ask", /any of them settles/],
       ["R62", "work_ask", /reasoning about the choice in your PROSE/],
       ["R63", "work_ask", /`header` of two or three words/],
+      // What an option's two fields are for, and where the second is drawn —
+      // the script says only that an option's meaning goes on the option.
+      ["#2505", "work_ask", /`label`.*`description`/],
+      ["#2505", "work_ask", /under its label on every face/],
       // What `whenAway` is and what the tool does with it — the script
       // says only the reasons ("While the human is away").
       ["R113", "work_ask", /EVERY QUESTION CARRIES `whenAway`/],
@@ -2530,7 +2534,13 @@ describe("the conductor's pieces of work", () => {
           {
             header: "Plan approval",
             question: "Approve the plan?",
-            options: ["approve", "revise"],
+            options: [
+              { label: "approve", description: "The implementor starts now." },
+              {
+                label: "revise",
+                description: "The planner gets your notes first.",
+              },
+            ],
             file: ".waterfall/plan.md",
             whenAway: {
               decide: ["approve"],
@@ -2552,7 +2562,8 @@ describe("the conductor's pieces of work", () => {
     expect(asked).not.toHaveProperty("answers");
     // ... and what reached the record: the ARMS. The tool's wire leaves out
     // what it was not told (`multiple`, `file`), and the question put on the
-    // work says which of the two it is instead.
+    // work says which of the two it is instead. The options arrive SPLIT: the
+    // labels, which an answer and a `decide` name, and what each one means.
     expect(works.asks).toEqual([
       {
         work: "work:1",
@@ -2561,6 +2572,10 @@ describe("the conductor's pieces of work", () => {
             header: { kind: "header", text: "Plan approval" },
             question: "Approve the plan?",
             options: ["approve", "revise"],
+            descriptions: {
+              approve: "The implementor starts now.",
+              revise: "The planner gets your notes first.",
+            },
             multiple: false,
             file: { kind: "file", path: ".waterfall/plan.md" },
             whenAway: {
@@ -2588,7 +2603,10 @@ describe("the conductor's pieces of work", () => {
           {
             header: "Failing check",
             question: "What now?",
-            options: ["retry", "revert"],
+            options: [
+              { label: "retry", description: "Run the same check again." },
+              { label: "revert", description: "Take the last commit back." },
+            ],
             multiple: true,
             whenAway: { hold: "spend" },
           },
@@ -2601,6 +2619,10 @@ describe("the conductor's pieces of work", () => {
         header: { kind: "header", text: "Failing check" },
         question: "What now?",
         options: ["retry", "revert"],
+        descriptions: {
+          retry: "Run the same check again.",
+          revert: "Take the last commit back.",
+        },
         multiple: true,
         file: { kind: "none" },
         whenAway: { kind: "hold", why: "spend" },
@@ -2608,11 +2630,71 @@ describe("the conductor's pieces of work", () => {
     ]);
   });
 
+  describe("`work_ask`'s options", () => {
+    const APPROVE = {
+      label: "approve",
+      description: "The implementor starts now.",
+    };
+    const REVISE = {
+      label: "revise",
+      description: "The planner gets your notes first.",
+    };
+
+    it.each([
+      [
+        "with an option that has no description",
+        [APPROVE, { label: "revise" }],
+      ],
+      [
+        "with an option whose description is empty",
+        [APPROVE, { label: "revise", description: "" }],
+      ],
+      [
+        "with a description of two lines",
+        [APPROVE, { label: "revise", description: "One\ntwo" }],
+      ],
+      [
+        "with an option that has no label",
+        [APPROVE, { label: "", description: "The planner gets your notes." }],
+      ],
+      [
+        "with two options under one label",
+        [APPROVE, REVISE, { label: "approve", description: "Start at once." }],
+      ],
+      ["with options that are bare words", ["approve", "revise"]],
+      ["with no options", []],
+    ])("refuses a question %s, and asks nothing", async (_, options) => {
+      const { fleet } = twoHostFleet();
+      const works = fakeWorks();
+      works.seed("work:1");
+      const mcp = await servedFleet(fleet.hosts, works);
+      const res = await mcp.callTool({
+        name: "work_ask",
+        arguments: {
+          work: "work:1",
+          questions: [
+            {
+              header: "Plan approval",
+              question: "Approve the plan?",
+              options,
+              whenAway: { hold: "only-you" },
+            },
+          ],
+        },
+      });
+      expect(res.isError).toBe(true);
+      expect(works.asks).toEqual([]);
+    });
+  });
+
   describe("`work_ask`'s whenAway", () => {
     const QUESTION = {
       header: "Plan approval",
       question: "Approve the plan?",
-      options: ["approve", "revise"],
+      options: [
+        { label: "approve", description: "The implementor starts now." },
+        { label: "revise", description: "The planner gets your notes first." },
+      ],
     };
 
     it.each([

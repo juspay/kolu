@@ -23,7 +23,7 @@ import {
   type WorkAsked,
 } from "kolu-work";
 import { describe, expect, it } from "vitest";
-import { asking } from "./asking.ts";
+import { askFields, asking } from "./asking.ts";
 import { type AnsweredNews, wakeText } from "./wakeText.ts";
 
 const KEY = {
@@ -201,6 +201,55 @@ describe("a form answered with one question left blank", () => {
   });
 });
 
+describe("the fields a question about a work is logged as", () => {
+  it("logs each option's description as that choice's hint", () => {
+    const [field] = askFields([
+      {
+        id: "q-plan",
+        topic: "work",
+        question: "Approve the plan?",
+        header: { kind: "header", text: "Plan approval" },
+        options: ["Approve", "Change it"],
+        descriptions: {
+          Approve: "The implementor starts now.",
+          "Change it": "The planner gets your notes first.",
+        },
+        multiple: false,
+        file: { kind: "none" },
+        whenAway: { kind: "hold", why: "only-you" },
+      },
+    ]);
+    expect(field?.choices).toEqual([
+      {
+        value: "Approve",
+        label: "Approve",
+        hint: "The implementor starts now.",
+        preview: null,
+      },
+      {
+        value: "Change it",
+        label: "Change it",
+        hint: "The planner gets your notes first.",
+        preview: null,
+      },
+    ]);
+  });
+
+  it("logs no hint for kolu's own words, which the form explains itself", () => {
+    const [field] = askFields([
+      {
+        id: "q-mode",
+        question: "Which mode?",
+        topic: "setup",
+        key: "mode",
+        options: ["full", "trivial"],
+        given: { kind: "ask" },
+      },
+    ]);
+    expect(field?.choices.map((choice) => choice.hint)).toEqual([null, null]);
+  });
+});
+
 describe("questions put while the human is away", () => {
   const SINCE = "2026-02-01T09:00:00.000Z";
   const about = (
@@ -212,6 +261,10 @@ describe("questions put while the human is away", () => {
     question: `Question ${id}?`,
     header: { kind: "header", text: id },
     options: ["Approve", "Change it"],
+    descriptions: {
+      Approve: "The implementor starts now.",
+      "Change it": "The planner gets your notes first.",
+    },
     multiple: false,
     file: { kind: "none" },
     whenAway,

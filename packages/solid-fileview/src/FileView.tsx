@@ -13,6 +13,7 @@
  *  available mode renders with no chrome (today's behaviour for code, images,
  *  and documents alike). */
 
+import { RetainedHost } from "@kolu/solid-retained";
 import type { JSX } from "@solidjs/web";
 import {
   type Accessor,
@@ -134,20 +135,11 @@ function KeepAliveMode<TFile extends FileData>(props: {
   );
   return (
     <Show when={visited()}>
-      {/* Retain the pane's geometry while excluding its hidden contents from
-          painting, focus, and the accessibility tree. */}
-      <div
-        class="h-full w-full"
-        style={{
-          position: props.show ? "relative" : "absolute",
-          inset: "0",
-          "content-visibility": props.show ? "visible" : "hidden",
-        }}
-        inert={!props.show}
-        aria-hidden={props.show ? "false" : "true"}
-      >
+      {/* The mode not being looked at stays mounted under the other one
+          (`RetainedHost`): a toggle keeps its appliance and its place. */}
+      <RetainedHost shown={props.show} stacked class="h-full w-full">
         {props.render(heldFile)}
-      </div>
+      </RetainedHost>
     </Show>
   );
 }

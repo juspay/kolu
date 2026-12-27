@@ -16,7 +16,7 @@
  * RESET itself from its poll effect's apply arm wrote the panel twice, once
  * with the NEW selection beside the PREVIOUS file's content, and again after
  * the reset landed (`EFFECT_RELAY_TEAR`, root `perTerminal.selectedFileByMode`,
- * wrote `createPolledQuery`'s published answer). Deriving the query's faces
+ * wrote `createPolledQuery`'s published answer). Deriving the query's reading
  * against the key that answer is stamped with makes it one: a panel written
  * with the new selection and the loading line that honestly answers it.
  *
@@ -26,7 +26,7 @@
  * panel must read the selection too, exactly as the product's does.
  *
  * The query is the real `createPolledQuery` over a hand-driven pulse: the
- * stamp, the landing and the faces are the product's, not a replica's.
+ * stamp, the landing and the reading are the product's, not a replica's.
  */
 
 import Resizable from "@corvu-next/resizable";
@@ -125,7 +125,7 @@ it("writes the split's panel once per selection write, over the real file query"
     // `createPolledQuery` published — the write review 44 read off the
     // dev-lane log. No answer for the standing key yet is the panel's loading
     // line.
-    const shown = createMemo(() => fileContent() ?? "loading", {
+    const shown = createMemo(() => fileContent().value ?? "loading", {
       name: "shownFileContent",
     });
     const sizes = controlledSizes(() => [0.5, 0.5]);

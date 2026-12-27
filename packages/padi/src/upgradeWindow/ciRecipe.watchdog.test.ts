@@ -62,8 +62,15 @@ test("the ordinary daemon lane leaves the window to that recipe", () => {
   // and the suite's), but `padi`'s suite collected it anyway and paid for a
   // second, WEAKER copy every run: no KOLU_PREVIOUS_* env, so it re-derived the
   // previous tag and nix-built it again, and no KOLU_UPGRADE_WINDOW_REQUIRE, so
-  // a collapse there would not even have failed. The `test:daemon` script
-  // excludes it; `upgrade-window` names it explicitly and keeps running it,
+  // a collapse there would not even have failed. The file is kept out by
+  // LANE MEMBERSHIP, said in padi's vitest config: it sits in the
+  // `on-request` project and in no other, and the `test:daemon` script runs
+  // every project but `on-request`. This test holds the script;
+  // `../testLanes.watchdog.test.ts` holds the membership, on the config's
+  // value — that the window test is in `on-request`, and that the three
+  // projects hold every test file exactly once. (A command-line `--exclude`,
+  // which this once pinned, reaches no vitest project once a config declares
+  // any.) `upgrade-window` names the file explicitly and keeps running it,
   // which the assertion above pins from the other end.
   const manifest = JSON.parse(
     readFileSync(join(REPO_ROOT, "packages", "padi", "package.json"), "utf8"),
@@ -75,7 +82,8 @@ test("the ordinary daemon lane leaves the window to that recipe", () => {
   ).toBeDefined();
   expect(
     lane,
-    `\`test:daemon\` must exclude ${WINDOW_TEST}: \`upgrade-window\` owns it, and running ` +
-      `it in the lane too costs ~3 minutes per CI run for a strictly weaker copy`,
-  ).toContain(`--exclude ${WINDOW_TEST}`);
+    `\`test:daemon\` must not run the \`on-request\` project, which holds ` +
+      `${WINDOW_TEST}: \`upgrade-window\` owns it, and running it in the lane ` +
+      `too costs ~3 minutes per CI run for a strictly weaker copy`,
+  ).toContain("--project=!on-request");
 });

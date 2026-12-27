@@ -124,7 +124,6 @@ vi.mock("./CanvasMinimap", () => ({ default: () => null }));
 vi.mock("./CanvasTile", () => ({ default: () => null }));
 
 import TerminalCanvas from "./TerminalCanvas";
-import { usePendingLayouts } from "./usePendingLayouts";
 
 const OLD_TILE = "tile-a" as TerminalId;
 const NEW_TILE = "tile-b" as TerminalId;
@@ -132,7 +131,6 @@ const OLD_LAYOUT: TileLayout = { x: 0, y: 0, w: 300, h: 200 };
 
 let dispose: (() => void) | undefined;
 beforeEach(() => {
-  usePendingLayouts().clear();
   probe.reads = 0;
   host.switchTo("host-a");
   tiles.activate(OLD_TILE);

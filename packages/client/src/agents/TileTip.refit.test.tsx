@@ -68,6 +68,7 @@ vi.mock("../terminal/useTerminalStore", () => ({
   useTerminalStore: () => ({
     getMetadata: () => state.meta(),
     activeId: () => state.activeId(),
+    isActiveTile: (id: string) => state.activeId() === id,
   }),
 }));
 vi.mock("../terminal/useTerminalCrud", () => ({

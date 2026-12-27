@@ -1,10 +1,14 @@
 import * as assert from "node:assert";
 import { Then, When } from "@cucumber/cucumber";
+import {
+  lookInPalette,
+  PALETTE_SELECTOR,
+  reachInPalette,
+  scanPalette,
+} from "../support/paletteList.ts";
 import { pollFor } from "../support/poll.ts";
 import { escapeRegExp } from "../support/regexp.ts";
 import { APP_KEY, type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
-
-const PALETTE_SELECTOR = '[data-testid="command-palette"]';
 
 When("I open the command palette", async function (this: KoluWorld) {
   await this.page.keyboard.press(`${APP_KEY}+k`);
@@ -63,12 +67,20 @@ function paletteOption(
   );
 }
 
+/** The row a step names, as something to look for in the list
+ *  (`support/paletteList.ts`). */
+const namedRow = (world: KoluWorld, text: string) =>
+  paletteOption(world.page.locator(PALETTE_SELECTOR), text);
+
 When(
   "I select {string} in the palette",
   async function (this: KoluWorld, text: string) {
-    const item = paletteOption(this.page.locator(PALETTE_SELECTOR), text);
-    await item.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    await item.first().click();
+    const item = await reachInPalette(
+      this,
+      namedRow(this, text),
+      `row "${text}"`,
+    );
+    await item.click();
   },
 );
 
@@ -98,8 +110,13 @@ Then(
 Then(
   "the command palette should show {int} result(s)",
   async function (this: KoluWorld, expected: number) {
+    // Every option says how many the whole list holds (`aria-setsize`): the
+    // options in the DOM are only the ones near the view.
     const items = this.page.locator(`${PALETTE_SELECTOR} [role="option"]`);
-    const count = await items.count();
+    const count =
+      (await items.count()) === 0
+        ? 0
+        : Number(await items.first().getAttribute("aria-setsize"));
     assert.strictEqual(
       count,
       expected,
@@ -139,13 +156,9 @@ Then(
 Then(
   "palette terminal row {string} should appear before {string}",
   async function (this: KoluWorld, first: string, second: string) {
-    const names = await this.page
-      .locator(
-        `${PALETTE_SELECTOR} [role="option"][data-palette-kind="terminal"]`,
-      )
-      .evaluateAll((els) =>
-        els.map((el) => el.getAttribute("data-palette-name") ?? ""),
-      );
+    const names = (await scanPalette(this))
+      .filter((entry) => entry.rowKind === "terminal")
+      .map((entry) => entry.name);
     const i = names.indexOf(first);
     const j = names.indexOf(second);
     assert.ok(
@@ -165,13 +178,15 @@ Then(
 
 Then(
   "palette item {int} should be selected",
-  async function (this: KoluWorld, index: number) {
+  async function (this: KoluWorld, position: number) {
+    // By the option's place in the whole list (`aria-posinset`), not its
+    // place among the options that happen to be built.
     await this.page.waitForFunction(
-      ([sel, idx]) => {
-        const items = document.querySelectorAll(`${sel} [role="option"]`);
-        return items[idx]?.hasAttribute("data-selected") ?? false;
-      },
-      [PALETTE_SELECTOR, index - 1] as const,
+      ([sel, at]) =>
+        document
+          .querySelector(`${sel} [role="option"][aria-posinset="${at}"]`)
+          ?.getAttribute("aria-selected") === "true",
+      [PALETTE_SELECTOR, position] as const,
       { timeout: POLL_TIMEOUT },
     );
   },
@@ -180,11 +195,14 @@ Then(
 Then(
   "the last palette item should be selected",
   async function (this: KoluWorld) {
+    // The selected option is the one whose place is the size of the list.
     await this.page.waitForFunction(
       (sel) => {
-        const items = document.querySelectorAll(`${sel} [role="option"]`);
-        if (items.length === 0) return false;
-        return items[items.length - 1]?.hasAttribute("data-selected") ?? false;
+        const selected = document.querySelector(
+          `${sel} [role="option"][aria-selected="true"]`,
+        );
+        const size = selected?.getAttribute("aria-setsize");
+        return size != null && selected?.getAttribute("aria-posinset") === size;
       },
       PALETTE_SELECTOR,
       { timeout: POLL_TIMEOUT },
@@ -231,10 +249,12 @@ Then(
 Then(
   "palette item {string} should have a chevron",
   async function (this: KoluWorld, text: string) {
-    const palette = this.page.locator(PALETTE_SELECTOR);
-    const item = paletteOption(palette, text);
-    await item.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const content = await item.textContent();
+    const content = await lookInPalette(
+      this,
+      namedRow(this, text),
+      `row "${text}"`,
+      (item) => item.textContent(),
+    );
     assert.ok(
       content?.includes("›"),
       `Expected "${text}" to have a chevron (›) but got "${content}"`,
@@ -246,10 +266,12 @@ Then(
   "palette item {string} should show shortcut {string}",
   async function (this: KoluWorld, text: string, shortcut: string) {
     const palette = this.page.locator(PALETTE_SELECTOR);
-    const item = palette.locator('[role="option"]', { hasText: text });
-    await item.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const kbd = item.locator("kbd").first();
-    const kbdText = await kbd.textContent();
+    const kbdText = await lookInPalette(
+      this,
+      palette.locator('[role="option"]', { hasText: text }),
+      `row holding "${text}"`,
+      (item) => item.locator("kbd").first().textContent(),
+    );
     assert.ok(
       kbdText?.includes(shortcut),
       `Expected "${text}" to show shortcut "${shortcut}" but got "${kbdText}"`,
@@ -311,8 +333,12 @@ Then(
 Then(
   "palette item {string} should be visible",
   async function (this: KoluWorld, text: string) {
-    const item = paletteOption(this.page.locator(PALETTE_SELECTOR), text);
-    await item.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await lookInPalette(
+      this,
+      namedRow(this, text),
+      `row "${text}"`,
+      async () => {},
+    );
   },
 );
 
@@ -367,24 +393,28 @@ Then(
 Then(
   "palette section header {string} should be visible",
   async function (this: KoluWorld, label: string) {
-    const header = this.page.locator(
-      `${PALETTE_SELECTOR} [data-testid="palette-section-header"]`,
-      { hasText: label },
+    await lookInPalette(
+      this,
+      this.page.locator(
+        `${PALETTE_SELECTOR} [data-testid="palette-section-header"]`,
+        { hasText: label },
+      ),
+      `section header "${label}"`,
+      async () => {},
     );
-    await header.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
   },
 );
 
 Then(
   "no palette section header should be visible",
   async function (this: KoluWorld) {
-    const count = await this.page
-      .locator(`${PALETTE_SELECTOR} [data-testid="palette-section-header"]`)
-      .count();
-    assert.strictEqual(
-      count,
-      0,
-      `Expected no palette section headers, got ${count}`,
+    const headers = (await scanPalette(this))
+      .filter((entry) => entry.kind === "section-header")
+      .map((entry) => entry.name);
+    assert.deepStrictEqual(
+      headers,
+      [],
+      `Expected no palette section headers, got ${JSON.stringify(headers)}`,
     );
   },
 );
@@ -392,17 +422,16 @@ Then(
 Then(
   "the command palette should not show kind tags",
   async function (this: KoluWorld) {
-    const tags = this.page.locator(
-      `${PALETTE_SELECTOR} [data-testid="palette-kind-tag"]`,
-    );
     await this.page
       .locator(PALETTE_SELECTOR)
       .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const count = await tags.count();
-    assert.strictEqual(
-      count,
-      0,
-      `Expected no kind tags at empty root browse, found ${count}`,
+    const tagged = (await scanPalette(this))
+      .filter((entry) => entry.kindTag)
+      .map((entry) => entry.name);
+    assert.deepStrictEqual(
+      tagged,
+      [],
+      `Expected no kind tags at empty root browse, found them on ${JSON.stringify(tagged)}`,
     );
   },
 );
@@ -416,11 +445,14 @@ Then(
       tagLabel === "cmd" || tagLabel === "host" || tagLabel === "term"
         ? tagLabel
         : "cmd";
-    const row = paletteOption(this.page.locator(PALETTE_SELECTOR), itemName);
-    await row.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const tag = row
-      .first()
-      .locator('[data-testid="palette-kind-tag"]', { hasText: kind });
-    await tag.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await lookInPalette(
+      this,
+      namedRow(this, itemName),
+      `row "${itemName}"`,
+      (row) =>
+        row
+          .locator('[data-testid="palette-kind-tag"]', { hasText: kind })
+          .waitFor({ state: "visible", timeout: POLL_TIMEOUT }),
+    );
   },
 );

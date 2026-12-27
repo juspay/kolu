@@ -135,7 +135,6 @@ vi.mock("./CanvasTile", () => ({
 import { hostWireMirror } from "../hostScope/hostWireMirror.testlib";
 import { useTerminalMetadata } from "../terminal/useTerminalMetadata";
 import TerminalCanvas from "./TerminalCanvas";
-import { usePendingLayouts } from "./usePendingLayouts";
 
 const TILES = 250;
 const ids = Array.from({ length: TILES }, (_, n) => `tile-${n}` as TerminalId);
@@ -173,7 +172,6 @@ afterEach(() => {
   disposeStore?.();
   dispose = undefined;
   disposeStore = undefined;
-  usePendingLayouts().clear();
 });
 
 it("places 250 tiles, deferring the one whose record is in flight", async () => {

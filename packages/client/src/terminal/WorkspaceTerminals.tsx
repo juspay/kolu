@@ -1,9 +1,11 @@
 /** One terminal body per workspace tile. Layout shells provide destinations;
  *  changing desktop/touch shells moves the existing body without reattaching.
- *  A body exists only while its id has a mounted pane: an id whose pane has
- *  not appeared yet (the canvas gates tiles behind async per-host facts) gets
- *  no body until it does, and the body ends when the pane goes, the workspace
- *  closes, or a host's ids leave.
+ *  A body exists only while its id has a settled pane: an id whose pane has
+ *  not appeared or not settled yet (the canvas gates tiles behind async
+ *  per-host facts; a boundary's fallback holds what is behind it) gets no
+ *  body until it does, and the body ends when the pane goes, the workspace
+ *  closes, or a host's ids leave. So a body is made after its pane is on the
+ *  page.
  *
  *  THE SHELL THAT PLACES A BODY SAYS WHETHER IT CAN BE SEEN. A destination is
  *  registered with the accessor its shell already owns — the touch shells'
@@ -22,7 +24,7 @@
 import type { TerminalId } from "kolu-common/surface";
 import { createStore, For, Show, untrack } from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
-import { refWithRelease } from "../ui/refWithRelease";
+import { refOnSettled } from "../ui/refWithRelease";
 
 /** What the shell that places a body says about it — one record, so two
  *  facts of one type can never be passed in each other's place. */
@@ -59,37 +61,47 @@ export function WorkspaceTerminals(props: {
   const [destinations, setDestinations] = createStore<
     Record<string, Destination | undefined>
   >({});
-  /** A shell's placement slot for one body. The destination is released by
-   *  the scope that asked for the outlet (the shell's own render owner, which
-   *  is exactly as long as the slot lives). */
+  /** Which slot element holds each id's destination. Plain, beside the store:
+   *  the leave asks it, not the store, because a store read outside a
+   *  computation answers the value before this flush's writes. Written only in
+   *  a slot's settled step and in the undo that step returns, so it is paired
+   *  like the store. */
+  const placed = new Map<TerminalId, HTMLDivElement>();
+  /** A shell's placement slot for one body. The slot enters the destinations
+   *  once the scope that asked for the outlet has settled (the shell's own
+   *  render owner, which is exactly as long as the slot lives), and leaves
+   *  them in the undo that step returns. */
   const outlet = (id: TerminalId, placement: ShellPlacement) => {
-    const slotRef = refWithRelease<HTMLDivElement>(
-      (el) => {
-        const destination: Destination = {
-          el,
-          seen: placement.seen,
-          viewShown: placement.viewShown,
-          boxDecided: placement.boxDecided ?? (() => true),
-        };
+    const slotRef = refOnSettled<HTMLDivElement>((el) => {
+      placed.set(id, el);
+      const destination: Destination = {
+        el,
+        seen: placement.seen,
+        viewShown: placement.viewShown,
+        boxDecided: placement.boxDecided ?? (() => true),
+      };
+      setDestinations((all) => {
+        const held = all[id];
+        if (held) Object.assign(held, destination);
+        else all[id] = destination;
+      });
+      return () => {
+        // The destination is deleted only while it is still THIS slot's. In
+        // a shell swap the departing slot leaves first (the commit disposes
+        // the branch it replaced) and the arriving slot enters after (its
+        // settled step); both writes land before the next round computes, so
+        // the body moves from the old element to the new one without ever
+        // reading "none" (pinned by "keeps the body when the old shell's slot
+        // leaves before the new shell's joins"). A departing slot whose
+        // successor already entered (two shells overlapping across rounds)
+        // finds another element here and leaves the destination alone.
+        if (placed.get(id) !== el) return;
+        placed.delete(id);
         setDestinations((all) => {
-          const held = all[id];
-          if (held) Object.assign(held, destination);
-          else all[id] = destination;
+          delete all[id];
         });
-      },
-      (el) => {
-        // The destination is deleted only while it is still THIS slot's. A
-        // shell swap registers the arriving slot first, and that write is in
-        // the store before this read — so the release sees the new element
-        // and leaves the body where it was just placed (pinned by
-        // "keeps the body when the new shell's slot is placed before the old
-        // is released").
-        if (destinations[id]?.el === el)
-          setDestinations((all) => {
-            delete all[id];
-          });
-      },
-    );
+      };
+    });
     return <div class="flex flex-col h-full w-full min-h-0" ref={slotRef} />;
   };
   /** The body's live view of its CURRENT shell's answers. Read through the

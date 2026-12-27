@@ -25,6 +25,10 @@
  *                      wider than the window
  *   ask me something — a form elicitation, which stops the turn until a person
  *                      answers; the turn ends when they do
+ *   ask me with previews — the same, with the Claude adapter's own
+ *                      `AskUserQuestion` fields: one single-select whose
+ *                      options carry previews (`oak` and `birch`; `pine`
+ *                      none), and its "Other" box marked as that question's
  *   work slowly      — a turn that stays open long enough for a second prompt
  *                      to be marked `queued` behind it
  *   talk across turns — says the first half of an answer, and waits for the
@@ -79,6 +83,9 @@
  *   ask about the plan — a REAL `work_ask` about the last work opened whose
  *                      question NAMES A FILE (`.waterfall/plan.md`): what
  *                      makes every face of it offer to open the reader
+ *   ask six questions about the plan
+ *                    — the same, as ONE form of six questions, each naming
+ *                      the plan: a form taller than the reader it is drawn in
  *   note <text>      — a REAL `work_note` on the last work opened
  *   watch <id>       — a plain watch: a REAL `work_open` of `watch` alone
  *                      (a watch takes no setup, nothing asked), then
@@ -566,6 +573,41 @@ const WIDE_PAYLOAD = ((): string => {
   return `[${body}]`;
 })();
 
+/** The two options of the plan-approval question, as `work_ask` takes them:
+ *  a label and one line on what picking it means. */
+const PLAN_OPTIONS = [
+  { label: "approve", description: "The implementor starts building it now." },
+  {
+    label: "revise",
+    description: "The planner gets your notes and writes it again.",
+  },
+];
+
+/** The six questions of `ask six questions about the plan`: a header, the
+ *  question, and its options. */
+const SIX_PLAN_QUESTIONS: ReadonlyArray<
+  readonly [string, string, readonly string[]]
+> = [
+  ["Page split", "Split each page in two?", ["split", "keep one page"]],
+  [
+    "Lint first",
+    "Port the lint before the rewrite?",
+    ["lint first", "rewrite first", "together"],
+  ],
+  ["Table style", "Keep the tables?", ["keep tables", "turn into lists"]],
+  [
+    "Examples",
+    "Add a worked example per page?",
+    ["one each", "none", "only the cache page"],
+  ],
+  ["Old links", "Redirect the old anchors?", ["redirect", "drop them"]],
+  [
+    "Review",
+    "Who reads the rewrite first?",
+    ["the planner", "a person", "nobody"],
+  ],
+];
+
 /** Prose, as one chunk — what a scenario waiting on an answer reads. */
 const say = (text: string): void => {
   update({
@@ -963,7 +1005,7 @@ const turn = async (
         {
           header: "Plan approval",
           question: "Approve the plan?",
-          options: ["approve", "revise"],
+          options: PLAN_OPTIONS,
           whenAway: {
             decide: ["approve"],
             because: "The plan covers every point of the request.",
@@ -991,7 +1033,7 @@ const turn = async (
         {
           header: "Plan approval",
           question: "Approve the plan?",
-          options: ["approve", "revise"],
+          options: PLAN_OPTIONS,
           file: ".waterfall/plan.md",
           whenAway: {
             decide: ["approve"],
@@ -999,6 +1041,32 @@ const turn = async (
           },
         },
       ],
+    });
+    say(`asked: ${answer}`);
+    endTurn(id);
+    return;
+  }
+  if (text === "ask six questions about the plan") {
+    if (lastWork === null) {
+      say("no work is open");
+      endTurn(id);
+      return;
+    }
+    // SIX QUESTIONS, ONE FORM, ALL ABOUT THE PLAN — two or three options
+    // each, and every one with its own-words box: taller, drawn, than the
+    // reader the plan opens in.
+    const answer = await callTool("work_ask", {
+      work: lastWork,
+      questions: SIX_PLAN_QUESTIONS.map(([header, question, options]) => ({
+        header,
+        question,
+        options: options.map((label) => ({
+          label,
+          description: `The plan goes ahead with ${label}.`,
+        })),
+        file: ".waterfall/plan.md",
+        whenAway: { hold: "only-you" },
+      })),
     });
     say(`asked: ${answer}`);
     endTurn(id);
@@ -1022,7 +1090,16 @@ const turn = async (
         {
           header: "Retry strategy",
           question: "What should the flaky check do?",
-          options: ["back off", "fail fast"],
+          options: [
+            {
+              label: "back off",
+              description: "Wait longer before each new try, up to five tries.",
+            },
+            {
+              label: "fail fast",
+              description: "Stop at the first failure and report it.",
+            },
+          ],
           whenAway: {
             decide: ["back off"],
             because: "The plan names no limit.",
@@ -1049,7 +1126,16 @@ const turn = async (
         {
           header: "Deploy trial",
           question: "Did the deploy trial pass on your device?",
-          options: ["it passed", "it failed"],
+          options: [
+            {
+              label: "it passed",
+              description: "The work goes on to its pull request.",
+            },
+            {
+              label: "it failed",
+              description: "The implementor is told and tries again.",
+            },
+          ],
           whenAway: { hold: "only-you" },
         },
       ],
@@ -1505,6 +1591,135 @@ const turn = async (
             },
           },
           required: ["days"],
+        },
+      },
+      answered.resolve,
+    );
+    await answered.promise;
+    endTurn(id);
+    return;
+  }
+  if (text === "ask me with previews") {
+    // The form's FIELDS exactly as kolu's patched build of the Claude adapter
+    // sends them for one single-select `AskUserQuestion`
+    // (`dist/elicitation.js`): a titled `oneOf` whose options carry `preview`
+    // under the adapter's own `_meta` key, then the question's "Other" box,
+    // marked as that question's. The request has no `toolCallId`: the
+    // adapter's names the `AskUserQuestion` call, which this fixture never
+    // makes.
+    const answered = Promise.withResolvers<void>();
+    const preview = (shown: string) => ({
+      _meta: { "_claude/askUserQuestionOption": { preview: shown } },
+    });
+    askClient(
+      {
+        sessionId: session,
+        mode: "form",
+        message: "Which wood for the shelves?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            question_0: {
+              type: "string",
+              title: "Wood",
+              oneOf: [
+                {
+                  const: "oak",
+                  title: "oak",
+                  description: "Heavy and dark",
+                  ...preview(
+                    "+----------------------+\n|  OAK SHELF           |\n|    depth    30 cm    |\n|    finish   oiled    |\n+----------------------+",
+                  ),
+                },
+                {
+                  const: "birch",
+                  title: "birch",
+                  ...preview("  birch\n    pale grain\n    clear lacquer"),
+                },
+                { const: "pine", title: "pine" },
+              ],
+            },
+            question_0_custom: {
+              type: "string",
+              title: "Other",
+              description:
+                "Type your own answer, or add a note to the option you chose above (optional).",
+              _meta: {
+                _askUserQuestionCustomAnswer: {
+                  questionId: "question_0",
+                  isCustomAnswer: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      answered.resolve,
+    );
+    await answered.promise;
+    endTurn(id);
+    return;
+  }
+  if (text === "explain then ask") {
+    // A REPLY, THEN A QUESTION, the way an agent that explains itself asks:
+    // one paragraph of prose, then the form. The FIELDS are exactly what
+    // kolu's patched build of the Claude adapter sends for one multi-select
+    // `AskUserQuestion` (`dist/elicitation.js`): the question's own sentence
+    // as the message, a titled array whose `items.anyOf` options each carry a
+    // `description`, and the question's "Other" box marked as its own.
+    say(
+      "Two shelves fit this wall. The lower one carries the heavy books, so its finish matters most.",
+    );
+    const answered = Promise.withResolvers<void>();
+    askClient(
+      {
+        sessionId: session,
+        mode: "form",
+        message: "Which finishes should the shelves get?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            question_0: {
+              type: "array",
+              title: "Finish",
+              items: {
+                anyOf: [
+                  {
+                    const: "oil",
+                    title: "oil",
+                    description: "Soaks in and darkens the grain a little",
+                  },
+                  {
+                    const: "wax",
+                    title: "wax",
+                    description: "A soft sheen that needs a new coat each year",
+                  },
+                  {
+                    const: "lacquer",
+                    title: "lacquer",
+                    description: "A hard clear coat that shrugs off spills",
+                  },
+                  {
+                    const: "paint",
+                    title: "paint",
+                    description: "Hides the grain under one flat colour",
+                  },
+                ],
+              },
+            },
+            question_0_custom: {
+              type: "string",
+              title: "Other",
+              description:
+                "Type your own answer to add to your selection above (optional).",
+              _meta: {
+                _askUserQuestionCustomAnswer: {
+                  questionId: "question_0",
+                  isCustomAnswer: true,
+                },
+              },
+            },
+          },
         },
       },
       answered.resolve,

@@ -1,3 +1,4 @@
+import { DaemonShardSequencer } from "@kolu/daemon-test-gate/shardSequencer";
 import { SOLID_INLINE_DEPS } from "@kolu/solid-test-setup/vitest";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig } from "vitest/config";
@@ -21,6 +22,11 @@ export default defineConfig({
     // Scrub the production daemon-locator env in every worker so a test can
     // never reach a live daemon (#1334 adversary path). See @kolu/daemon-test-gate.
     setupFiles: ["@kolu/daemon-test-gate/setup"],
+    // Under `--shard` (the sharded `ci::daemon` lane) deal this package's
+    // files to the slices by measured time, together with padi's — slice `i`
+    // of both runs on the same machine. One sequencer serves both projects
+    // below; unsharded runs are untouched.
+    sequence: { sequencer: DaemonShardSequencer },
     projects: [
       {
         extends: true,

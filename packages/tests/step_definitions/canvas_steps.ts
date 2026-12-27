@@ -152,19 +152,23 @@ Then(
   },
 );
 
-When("I zoom the canvas in", async function (this: KoluWorld) {
-  // Capture zoom before so we can assert it changed
-  const before = await this.page.evaluate((sel: string) => {
+/** The canvas's zoom as it states it (`data-zoom` on the container). */
+export function readCanvasZoom(world: KoluWorld): Promise<number> {
+  return world.page.evaluate((sel: string) => {
     const el = document.querySelector(sel);
     return parseFloat(el?.getAttribute("data-zoom") ?? "1");
   }, CANVAS_SELECTOR);
-  this.zoomBefore = before;
-  const container = this.page.locator(CANVAS_SELECTOR);
+}
+
+/** One zoom-in gesture over the middle of the canvas, and the frame it lands
+ *  in. */
+export async function zoomCanvasIn(world: KoluWorld): Promise<void> {
+  const container = world.page.locator(CANVAS_SELECTOR);
   await container.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
   // Dispatch a ctrl+wheel event to trigger zoom (negative deltaY = zoom in).
   // Playwright's mouse.wheel doesn't support modifier keys, so we dispatch
   // the WheelEvent directly from the page context.
-  await this.page.evaluate(
+  await world.page.evaluate(
     ({ sel }: { sel: string }) => {
       const el = document.querySelector(sel);
       if (!el) return;
@@ -181,7 +185,13 @@ When("I zoom the canvas in", async function (this: KoluWorld) {
     },
     { sel: CANVAS_SELECTOR },
   );
-  await this.waitForFrame();
+  await world.waitForFrame();
+}
+
+When("I zoom the canvas in", async function (this: KoluWorld) {
+  // Capture zoom before so we can assert it changed
+  this.zoomBefore = await readCanvasZoom(this);
+  await zoomCanvasIn(this);
 });
 
 Then(
@@ -590,27 +600,34 @@ When(
   },
 );
 
+/** One wheel notch over the canvas background, and the frame it lands in. */
+export async function wheelOverCanvasBackground(
+  world: KoluWorld,
+): Promise<void> {
+  await waitForCanvas(world);
+  await world.page.evaluate((sel: string) => {
+    const container = document.querySelector(sel) as HTMLElement | null;
+    if (!container) throw new Error("canvas-container not found");
+    const rect = container.getBoundingClientRect();
+    // Dispatch at a corner of the container — outside any tile.
+    container.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaX: 0,
+        deltaY: 120,
+        clientX: rect.left + 8,
+        clientY: rect.top + 8,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, CANVAS_SELECTOR);
+  await world.waitForFrame();
+}
+
 When(
   "I scroll the wheel over the canvas background",
   async function (this: KoluWorld) {
-    await waitForCanvas(this);
-    await this.page.evaluate((sel: string) => {
-      const container = document.querySelector(sel) as HTMLElement | null;
-      if (!container) throw new Error("canvas-container not found");
-      const rect = container.getBoundingClientRect();
-      // Dispatch at a corner of the container — outside any tile.
-      container.dispatchEvent(
-        new WheelEvent("wheel", {
-          deltaX: 0,
-          deltaY: 120,
-          clientX: rect.left + 8,
-          clientY: rect.top + 8,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    }, CANVAS_SELECTOR);
-    await this.waitForFrame();
+    await wheelOverCanvasBackground(this);
   },
 );
 

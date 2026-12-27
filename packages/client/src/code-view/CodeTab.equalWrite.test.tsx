@@ -202,8 +202,7 @@ const mount = (): void => {
     const built = buildCodeQueries({
       subject: () => subject,
       state: place,
-      active: () => true,
-      showsPick: () => false,
+      leases: { shown: () => true, showsPick: () => false },
       onListing: listings.notify,
     });
     const queries: CodeQueries = {

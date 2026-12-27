@@ -57,15 +57,15 @@ declare global {
      *  steps `evaluate` and read this array. */
     __wsSent?: string[];
 
-    /** Append-only history of every `pendingLayouts.applyMany(...)`
-     *  call — set by `usePendingLayouts`. Each entry records the ids
-     *  the call seeded. E2e tests use this to assert that arrange
-     *  seeded pending synchronously without depending on the read
-     *  hitting the brief window before the eviction pass clears
-     *  entries — `usePendingLayouts` names the evictable ids in an
-     *  effect's compute (`evictedIds`) and drops them in that effect
-     *  (`dropIds`) — a window that under CI load can be shorter than
-     *  the polling interval. The history survives the cleanup. */
+    /** Append-only history of every `applyMany(...)` call on a canvas's
+     *  pending layouts — set by the client's `canvas/pendingLayouts.ts`.
+     *  Each entry records the ids the call seeded. E2e tests use this to
+     *  assert that arrange seeded pending synchronously without depending
+     *  on the read hitting the brief window before the dead-tile pass
+     *  clears entries — the canvas names the dead ids in an effect's
+     *  compute (`deadIds`) and drops them in that effect (`dropIds`) — a
+     *  window that under CI load can be shorter than the polling
+     *  interval. The history survives the cleanup. */
     __koluPendingApplyHistory?: string[][];
   }
 

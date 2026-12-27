@@ -9,7 +9,8 @@
  *
  * The JOIN itself is a reactive derivation over the ports + forwards stores in
  * the card component; this module only holds *which* URL/terminal was clicked
- * and *where* to anchor the card.
+ * and *where* to anchor the card. The terminal a target names closes it when
+ * that terminal goes (`PrintedUrlCardMount`).
  */
 
 import { parseLoopbackUrl } from "@kolu/url-shape";

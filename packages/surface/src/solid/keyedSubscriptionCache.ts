@@ -17,9 +17,14 @@
  * root instead of tearing down and rebuilding.
  *
  * LIFETIME CONTRACT (the invariant the map's membership leans on):
- *   1. The shared root is owned by the CLIENT (the `clientOwner` passed explicitly),
- *      NEVER by whichever consumer happened to subscribe first — a first-consumer
- *      owner is the leak class this cache exists to kill.
+ *   1. The shared root is owned by the CLIENT — by the slot owner the cache makes
+ *      once, up front, as a child of the `clientOwner` passed explicitly, so it
+ *      dies with the client — NEVER by whichever consumer happened to subscribe
+ *      first: a first-consumer owner is the leak class this cache exists to kill.
+ *      Not by `clientOwner` itself either: a consumer sits under the client's
+ *      owner, and a slot it opens there would be a node created on an ancestor of
+ *      the running code, which Solid refuses (`RUN_WITH_ANCESTOR_OWNER`: "make the
+ *      owner up front … and run the lazy work under it").
  *   2. A slot is evicted from the map on the LAST-listener disposal (the root's
  *      `onCleanup`) AND on a TYPED completion (`make`'s `onTypedEnd`, fired only on
  *      a normal stream end — never on abort). So a re-added member never reuses an
@@ -163,6 +168,15 @@ export function createKeyedSubscriptionCache(
   clientOwner: Owner | null,
 ): KeyedSubscriptionCache {
   const slots = new Map<string, () => unknown>();
+  // THE SLOTS' OWN OWNER, made here, once, while the cache is being built under
+  // `clientOwner` — not lazily by a consumer. A child of `clientOwner`, so every
+  // slot still dies with the client; but it is no consumer's ancestor, so opening
+  // a slot under it never places a node on an ancestor of the code that asked
+  // (Solid's `RUN_WITH_ANCESTOR_OWNER`). A client built with no owner keeps none.
+  const slotOwner: Owner | null =
+    clientOwner === null
+      ? null
+      : runWithOwner(clientOwner, () => createRoot(() => getOwner()));
 
   function use<R>(
     cacheKey: string,
@@ -194,7 +208,7 @@ export function createKeyedSubscriptionCache(
       //     consumers of this slot count once in health(), not N times.
       enroll?.(shared);
       return shared;
-    }, clientOwner);
+    }, slotOwner);
 
     slots.set(cacheKey, slot as () => unknown);
     return read(slot) as R;

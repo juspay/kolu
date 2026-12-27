@@ -181,6 +181,7 @@ const WORKS: WorkRow[] = [
           question: "May I update master's required checks?",
           header: { kind: "none" },
           options: ["Yes, after a dry run", "No, leave it to me"],
+          descriptions: {},
           multiple: false,
           file: { kind: "none" },
           whenAway: { kind: "hold", why: "outward" },

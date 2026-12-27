@@ -17,26 +17,29 @@
  *     the row, so a file written after the sentence turns its mention into a
  *     link by itself.
  *
- *  THE TRIGGER IS THE PACKAGE'S, not the text's. The prose's DOM is rewritten
- *  whenever the package writes rendered HTML — a streamed chunk, but also a
- *  diagram landing in text that did not change — and every rewrite throws the
- *  fold away. So the fold is re-applied from `<Markdown onRendered>`, which
- *  the package calls after EVERY such write, once the DOM is in place and in
- *  the same update: the DOM it folds is the DOM the reader is about to see.
- *  Nothing is deferred, observed or polled.
+ *  THE TRIGGER IS THE PACKAGE'S, not the text's. The package writes the
+ *  prose's DOM block by block: a streamed chunk replaces the nodes of the
+ *  block it lands in, a diagram landing replaces its block in text that did
+ *  not change, and a block that did not change stays the nodes it was. A list
+ *  that was written again has lost its fold, and may be one the last pass
+ *  never saw. So the fold is re-applied from `<Markdown onRendered>`, which
+ *  the package calls once per update in which it wrote anything, once the DOM
+ *  is in place and in the same update: the DOM it folds is the DOM the reader
+ *  is about to see. The pass is idempotent, so a list that was not written is
+ *  left as it stands. Nothing is deferred, observed or polled.
  *
  *  The fold effect re-runs for two reasons and both are reads: the rewrite
- *  count `onRendered` bumps (the prose was replaced — a chunk, a diagram
- *  landing, a link appearing or the reader moving — so the fold must be
- *  re-applied, and the lists it must watch may be new ones), and the open
+ *  count `onRendered` bumps (some of the prose was replaced — a chunk, a
+ *  diagram landing, a link appearing or the reader moving — so the fold must
+ *  be re-applied, and the lists it must watch may be new ones), and the open
  *  state of the lists `applyProseListFold` touches (somebody pressed "and N
  *  more").
  *
  *  TWO, and the row RECORD is not a third: the transcript hands a fresh row
  *  object down for every chunk, with the same id. An effect that tracked the
- *  record would fold once in the flush the text changed — over DOM the
- *  rewrite is about to throw away — and again when `onRendered` reports the
- *  DOM that replaced it: the same pass twice per chunk, the first of them on
+ *  record would fold once in the flush the text changed — over a block the
+ *  write is about to replace — and again when `onRendered` reports the nodes
+ *  that replaced it: the same pass twice per chunk, the first of them on
  *  prose no reader ever sees. So the id is read through `rowId` below, which
  *  stops at the string. */
 
@@ -214,8 +217,9 @@ const ConductorProse: Component<{
         streaming={props.streaming}
         inlineCode={{ action, onPress: press }}
         onRendered={() => {
-          // A rewrite replaces the link a menu was anchored to, so the menu
-          // goes with it rather than hanging off a detached node.
+          // A write may have replaced the link a menu was anchored to — which
+          // blocks it wrote is not told here — so the menu goes rather than
+          // hang off a detached node.
           setChoosing(null);
           // The fold lands in this same update, and the transcript places
           // its view at the mutation checkpoint after it — so the column it

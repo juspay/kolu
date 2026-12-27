@@ -8,7 +8,9 @@
  *   - while a restart is in flight the guard is BUSY and ignores presses, so a
  *     double click is one restart.
  *
- *  Owned by the calling component: its timer is cleared on cleanup. */
+ *  Owned by the calling component: its timer is cleared on cleanup. The
+ *  armed press is not reset there — it is this primitive's own signal and dies
+ *  with the same owner. */
 
 import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js";
 
@@ -58,7 +60,7 @@ export function createRestartGuard(opts: {
     timer = undefined;
     setArmedSpell(undefined);
   };
-  onCleanup(disarm);
+  onCleanup(() => clearTimeout(timer));
   const press = () => {
     if (busy()) return;
     if (guarded() && !armed()) {

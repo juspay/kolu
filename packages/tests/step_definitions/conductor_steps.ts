@@ -657,6 +657,211 @@ Then(
   },
 );
 
+/** The waiting question's chip for one option. */
+const askOption = (world: KoluWorld, value: string): Locator =>
+  world.page
+    .locator(ASK)
+    .last()
+    .locator(`[data-testid="conductor-ask-option"][data-value="${value}"]`);
+
+/** The waiting question's preview box. */
+const askPreviewBox = (world: KoluWorld): Locator =>
+  world.page
+    .locator(ASK)
+    .last()
+    .locator('[data-testid="conductor-ask-preview"]');
+
+When(
+  "I pick {string} in the conductor's question",
+  async function (this: KoluWorld, value: string) {
+    await askOption(this, value).click();
+  },
+);
+
+When(
+  "I move keyboard focus to {string} in the conductor's question",
+  async function (this: KoluWorld, value: string) {
+    // Focus WITHOUT a press: what a person tabbing through the options is
+    // looking at before they pick.
+    await askOption(this, value).focus();
+  },
+);
+
+Then(
+  "the conductor's question should preview {string} as:",
+  async function (this: KoluWorld, value: string, text: string) {
+    // The text EXACTLY as the agent wrote it — leading spaces, aligned
+    // columns, line breaks — read off the box's own text, not its layout.
+    const box = askPreviewBox(this);
+    await pollFor({
+      observe: async () =>
+        (await box.count()) === 0
+          ? null
+          : {
+              value: await box.getAttribute("data-value"),
+              text: await box.locator("pre").textContent(),
+            },
+      isDone: (read) => read?.value === value && read.text === text,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (read, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the question previews ${JSON.stringify(read)}, not ${JSON.stringify({ value, text })}`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the conductor's question should show no preview",
+  async function (this: KoluWorld) {
+    // The form must be ON SCREEN first, or "no box" is true of a card that
+    // has not drawn yet.
+    const ask = this.page.locator(ASK).last();
+    await ask
+      .locator('[data-testid="conductor-ask-option"]')
+      .first()
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await pollFor({
+      observe: () => askPreviewBox(this).count(),
+      isDone: (count) => count === 0,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (count, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the question still shows ${count} preview box(es)`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the Other box {string} should be drawn inside its question",
+  async function (this: KoluWorld, key: string) {
+    // Inside: the question's own "Other" box. Not a question of its own: no
+    // free-text field of that key drawn beside the others.
+    const ask = this.page.locator(ASK).last();
+    await ask
+      .locator(`[data-testid="conductor-ask-other"][data-field="${key}"]`)
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.equal(
+      await ask
+        .locator(`[data-testid="conductor-ask-input"][data-field="${key}"]`)
+        .count(),
+      0,
+      `"${key}" is drawn as a question of its own`,
+    );
+  },
+);
+
+Then(
+  "the conductor's question should say {string}",
+  async function (this: KoluWorld, sentence: string) {
+    // The question's OWN sentence, on the waiting form: a form that leads
+    // with a one-word header and a row of options has asked nothing.
+    const said = this.page
+      .locator(ASK)
+      .last()
+      .locator('[data-testid="conductor-ask-text"]');
+    await waitForValue(
+      "the waiting question's sentence",
+      async () =>
+        (await said.count()) === 0
+          ? "(no sentence drawn)"
+          : ((await said.first().textContent()) ?? "").trim(),
+      sentence,
+    );
+  },
+);
+
+/** The description drawn inside one option of the waiting question. */
+const askOptionDescription = (world: KoluWorld, value: string): Locator =>
+  askOption(world, value).locator(
+    '[data-testid="conductor-ask-option-description"]',
+  );
+
+Then(
+  "the option {string} of the conductor's question should be described as {string}",
+  async function (this: KoluWorld, value: string, description: string) {
+    // ON THE OPTION, readable without hovering: the words are read off the
+    // element the option draws them in, and that element has to be visible.
+    const drawn = askOptionDescription(this, value);
+    await waitForValue(
+      `the description drawn on the option "${value}"`,
+      async () =>
+        (await drawn.count()) === 0 || !(await drawn.first().isVisible())
+          ? "(no description drawn)"
+          : ((await drawn.first().textContent()) ?? "").trim(),
+      description,
+    );
+  },
+);
+
+Then(
+  "the option {string} of the conductor's question should show no description",
+  async function (this: KoluWorld, value: string) {
+    // The option must be ON SCREEN first, or "no description" is true of a
+    // form that has not drawn yet.
+    await askOption(this, value).waitFor({
+      state: "visible",
+      timeout: POLL_TIMEOUT,
+    });
+    await waitForValue(
+      `the descriptions drawn on the option "${value}"`,
+      async () => String(await askOptionDescription(this, value).count()),
+      "0",
+    );
+  },
+);
+
+Then(
+  "the conductor's reply {string} should be drawn above its question, in the chat's visible area",
+  async function (this: KoluWorld, text: string) {
+    // WHAT A PERSON SEES WHILE THE FORM WAITS: the reply that explains the
+    // question is the row above the form, and the chat has not scrolled it
+    // out of view to show the form. Read off the boxes the browser laid out,
+    // against the chat's own scrolling box.
+    const reply = agentRowSaying(this, text);
+    const ask = this.page.locator(ASK).last();
+    await reply.waitFor({ state: "attached", timeout: POLL_TIMEOUT });
+    await ask.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    const observe = async () => {
+      const [row, form, chat] = await Promise.all([
+        reply.boundingBox(),
+        ask.boundingBox(),
+        this.page.locator(TRANSCRIPT).boundingBox(),
+      ]);
+      if (row === null || form === null || chat === null) return null;
+      return {
+        above: row.y + row.height <= form.y + 0.5,
+        inView:
+          row.y >= chat.y - 0.5 &&
+          row.y + row.height <= chat.y + chat.height + 0.5,
+        row,
+        form,
+        chat,
+      };
+    };
+    let rowsAtTimeout = "(not observed)";
+    await pollFor({
+      observe,
+      isDone: (seen) => seen?.above === true && seen.inView,
+      timeoutMs: POLL_TIMEOUT,
+      onTick: async () => {
+        rowsAtTimeout = await this.page
+          .locator(`${TRANSCRIPT} ${ROW}`)
+          .evaluateAll((rows) =>
+            rows
+              .map((row) => row.getAttribute("data-row-kind") ?? "?")
+              .join(", "),
+          );
+      },
+      onTimeout: (seen, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the reply is not above its question and in view: ${JSON.stringify(seen)}; the rows are ${rowsAtTimeout}`,
+        ),
+    });
+  },
+);
+
 Then("the conductor pane should be visible", async function (this: KoluWorld) {
   await this.page
     .locator(PANE)
@@ -3798,6 +4003,26 @@ Then(
   "the shut work card should show the work's question",
   async function (this: KoluWorld) {
     await shutCardQuestion(this);
+  },
+);
+
+Then(
+  "the work's card should describe the option {string} as {string}",
+  async function (this: KoluWorld, value: string, description: string) {
+    // WHAT THE OPTION MEANS, on the card's own copy of the question — read
+    // off the element the option draws it in, which has to be visible. The
+    // option is found by what it sends: the card may draw other questions.
+    const drawn = workCard(this).locator(
+      `[data-testid="work-question"][data-from="card"] [data-testid="conductor-ask-option"][data-value="${value}"] [data-testid="conductor-ask-option-description"]`,
+    );
+    await waitForValue(
+      `the description the work's card draws on the option "${value}"`,
+      async () =>
+        (await drawn.count()) === 0 || !(await drawn.first().isVisible())
+          ? "(no description drawn)"
+          : ((await drawn.first().textContent()) ?? "").trim(),
+      description,
+    );
   },
 );
 

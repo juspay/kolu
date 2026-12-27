@@ -65,9 +65,8 @@ const versionsAgree = (label: string, version: readonly string[]): boolean => {
 
 /**
  * WHICH ROW OF THE PICKER a model id is — the row whose label is what the
- * agent calls this model, and whose context lane is how big its window is. Or
- * `null` when the picker names it nowhere, and the caller says the id raw and
- * claims no window.
+ * agent calls this model, and whose context lane is part of which model it is.
+ * Or `null` when the picker names it nowhere, and the caller says the id raw.
  *
  * THE TWO VOCABULARIES. The picker's values are the adapter's *aliases* —
  * `default`, `opus[1m]`, `sonnet`, `haiku` — and the live id the CLI reports is
@@ -187,43 +186,10 @@ export const modelNameIn = (
   return row === null ? null : (labels.get(row) ?? null);
 };
 
-/**
- * ... and how big that model's context is, off the SAME row.
- *
- * The same row deliberately: a window read off one row while the name came
- * from another would be a header naming one model and sizing a different one,
- * which is worse than the `null` this answers for anything the picker does not
- * name.
- *
- * THE LANE IS THE ONLY THING THE PICKER SAYS ABOUT A WINDOW, and it says it
- * only when the row has opted into one: `opus[1m]` is the million-token lane
- * this CLI offers as a beta, and every other row it ships is a model at the
- * 200k every Claude ships with ({@link STANDARD}). A row pinned to a lane this
- * file has never heard of answers `null` rather than guessing — the number
- * here is read to decide whether to compact, and a wrong one is worse than
- * none.
- */
-export const modelWindowIn = (
-  labels: ReadonlyMap<string, string>,
-  id: string,
-): number | null => {
-  const row = rowFor(labels, id);
-  if (row === null) return null;
-  const lane = laneOf(row);
-  return lane === null ? STANDARD : (LANES[lane] ?? null);
-};
-
-/** The context window every model this CLI offers has, unless its row opted
- *  into a lane. */
-const STANDARD = 200_000;
-
-/** ... and what the lanes it does offer are worth, in tokens. */
-const LANES: Readonly<Record<string, number>> = { "1m": 1_000_000 };
-
 /** THIS ENGINE'S WHOLE READING, as the leg hands it over: the picker's id, and
- *  the arithmetic above. */
+ *  the arithmetic above. Claude Code reports the running model's window itself
+ *  on `usage_update`, so this leg declares no `windowIn`. */
 export const MODELS: ModelReading = {
   config: "model",
   nameIn: modelNameIn,
-  windowIn: modelWindowIn,
 };

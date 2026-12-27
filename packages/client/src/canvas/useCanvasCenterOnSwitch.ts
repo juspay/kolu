@@ -1,7 +1,7 @@
 /** `useCanvasCenterOnSwitch` — the switch-in center-on-active DECISION, the
  *  surviving (B) half of the deleted `useCanvasCameraSwap` hook, mounted from
  *  `TerminalCanvas` alongside its sibling hooks (`useCanvasFocus`,
- *  `usePendingLayouts`, `useTileAura`).
+ *  `useTileAura`) and its own pending layouts (`createPendingLayouts`).
  *
  *  The camera pose is now per-host and RETAINED in `hostScopes.active().camera`,
  *  so a switch shows that host's saved pose BY CONSTRUCTION — there is no

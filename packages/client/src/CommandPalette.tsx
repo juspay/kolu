@@ -11,8 +11,9 @@
  */
 
 import Dialog from "@corvu-next/dialog";
+import { sameMembers } from "@kolu/surface/solid";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { sameEach } from "./sameItems";
+import { sameEach, sameFields } from "./sameItems";
 import { encodeHostKey } from "kolu-common/hostKey";
 import {
   type Accessor,
@@ -39,6 +40,8 @@ import {
 } from "./palette/highlightMatch";
 import { identityPrimary } from "./palette/identityPrimary";
 import PaletteRow, { type PaletteRowMeta } from "./palette/PaletteRow";
+import { PaletteWindowEntry } from "./palette/PaletteWindowEntry";
+import { createPaletteWindow } from "./palette/paletteWindow";
 import { notePointerMove, type PointerPos } from "./palette/pointerHoverGate";
 import {
   type CurrentSelection,
@@ -160,9 +163,20 @@ export interface KeyedDisplayEntry {
  *  republished unchanged hands each keyed node a NEW entry with identical
  *  fields. The narrowings below gate on this so an unchanged section header
  *  (or host header, or row) stops the republish at the narrowing instead of
- *  re-running every attribute under it. Rows and host headers carry live
- *  command/group payloads, which are compared by reference: a fresh payload is
- *  a real change, because its callbacks and status are what the node renders.
+ *  re-running every attribute under it. A host header carries a live group,
+ *  compared by reference: a fresh one is a real change, because its callbacks
+ *  and status are what the node renders.
+ *
+ *  A ROW'S COMMAND IS THE SAME COMMAND BY ITS FIELDS (`sameFields`). A
+ *  group's or a value input's children come from a function, so a refresh of
+ *  the tree builds them again as new objects carrying what the old ones
+ *  carried — the same callbacks, the same status, so the same thing to
+ *  render. A command rebuilt with a fresh callback differs in a field and is
+ *  still a new command. Nothing reads a command's identity: the highlight and
+ *  Enter go by position, and a path resolves by id or name. This is the ONE
+ *  place that question is answered for a row; the row's own gate on its
+ *  command below asks it the same way.
+ *
  *  A row's segments are compared by content, because every keystroke mints a
  *  fresh split and an unchanged one must not repaint. */
 export function sameDisplayEntry(
@@ -185,7 +199,7 @@ export function sameDisplayEntry(
   return (
     b.kind === "row" &&
     a.index === b.index &&
-    a.cmd === b.cmd &&
+    sameFields(a.cmd, b.cmd) &&
     sameSegments(a.segments, b.segments)
   );
 }
@@ -435,7 +449,9 @@ const CommandPalette: Component<{
    *  read (`inputRef()`) is a getter the whole way down, so the trap focuses
    *  the input the palette actually means. */
   const [inputRef, setInputRef] = createSignal<HTMLInputElement>();
-  let listEl!: HTMLDivElement;
+  /** The list's scroll container, as a signal: the window below measures it,
+   *  and the element only exists once the content has rendered. */
+  const [listEl, setListEl] = createSignal<HTMLDivElement>();
   /** THE OPEN EDGE'S RESETS. Each of these facts is "what the user has done
    *  since the palette opened", so an open is where it goes back to nothing —
    *  `createEdgeState` is what makes that reset arrive in the open's own
@@ -848,44 +864,70 @@ const CommandPalette: Component<{
    *  (`matchesAllTokens` / `tokenize`). At Terminals browse the tree is
    *  host groups, but selection always sees a **flat terminal list**
    *  (auto-expanded). At root with a non-empty query, nested command
-   *  leaves are included so "Search everything" finds Debug leaves. */
-  const filtered = createMemo((): (PaletteCommand | PaletteLabel)[] => {
-    let items = partitioned().interactive;
-    if (mode().kind !== "filter") {
-      // Value mode doesn't search — preserve registration order with a
-      // stable section sort for any tagged labels.
+   *  leaves are included so "Search everything" finds Debug leaves.
+   *
+   *  HELD WHILE SHUT, like `commandTree` and `currentSelection` above, and
+   *  for the same reason: a shut palette ranks nothing. The frozen tree alone
+   *  does not see to that. A shut palette keeps its query, and a root search
+   *  flattens the tree by calling every group's `children()` — functions
+   *  that read live state themselves (recent repositories, hosts, the active
+   *  terminal's theme), past the frozen tree. Each move of that state
+   *  flattened and ranked the whole tree again for a list nobody is looking
+   *  at. Opening is a change to `props.open`, so the first open frame ranks
+   *  afresh.
+   *
+   *  THE SAME ITEMS IN THE SAME ORDER ARE THE SAME LIST. Every run builds a
+   *  new array, and the ranker hands back the very items it was given, so a
+   *  run that changed nothing — the active tile moved under an open palette
+   *  and the ranking came out as it was — holds the same members. The gate
+   *  keeps that from reaching `displayed`, `keyedDisplay` and every row. */
+  const filtered = createMemo(
+    (
+      prev?: (PaletteCommand | PaletteLabel)[],
+    ): (PaletteCommand | PaletteLabel)[] => {
+      if (!props.open && prev !== undefined) return prev;
+      let items = partitioned().interactive;
+      if (mode().kind !== "filter") {
+        // Value mode doesn't search — preserve registration order with a
+        // stable section sort for any tagged labels.
+        return orEmpty(
+          [...items].sort(
+            (a, b) => sectionIndex(a.section) - sectionIndex(b.section),
+          ),
+        );
+      }
+      const p = path();
+      const q = query();
+      const atRoot = p.length === 0;
+      if (atTerminalsBrowse()) {
+        // Always flatten — empty browse and typed filter share one list.
+        items = flattenHostGroupTerminals(items);
+      } else if (atRoot && q.trim().length > 0) {
+        items = flattenForRootSearch(items);
+      }
+      // No `atRoot ?` gate on `current`: the ranker already returns early for a
+      // drilled-in level, so re-stating that condition here would only teach the
+      // call site the callee's own gating.
       return orEmpty(
-        [...items].sort(
-          (a, b) => sectionIndex(a.section) - sectionIndex(b.section),
-        ),
+        filterAndRankPaletteItems(items, {
+          query: q,
+          atRoot,
+          current: currentSelection(),
+          // Each command's section, so the pure ranker can re-sort commands
+          // without knowing SectionId; its sort is stable, so commands of one
+          // section keep registration order, as in value mode above. Told
+          // BESIDE the list — never stamped onto a copy of each command: a
+          // list of copies is never the list it was (the gate below knows
+          // an equal ranking by its members being the very items handed
+          // in), and a copy stamped with its position is a different
+          // command to its row (`sameDisplayEntry`) on every key that moves
+          // a row above it.
+          orderOf: (cmd) => sectionIndex(cmd.section),
+        }),
       );
-    }
-    const p = path();
-    const q = query();
-    const atRoot = p.length === 0;
-    if (atTerminalsBrowse()) {
-      // Always flatten — empty browse and typed filter share one list.
-      items = flattenHostGroupTerminals(items);
-    } else if (atRoot && q.trim().length > 0) {
-      items = flattenForRootSearch(items);
-    }
-    // Stamp sectionOrder so the pure ranker can re-sort commands without
-    // knowing SectionId.
-    const stamped = items.map((cmd, i) => ({
-      ...cmd,
-      sectionOrder: sectionIndex(cmd.section) * 1000 + i,
-    }));
-    // No `atRoot ?` gate on `current`: the ranker already returns early for a
-    // drilled-in level, so re-stating that condition here would only teach the
-    // call site the callee's own gating.
-    return orEmpty(
-      filterAndRankPaletteItems(stamped, {
-        query: q,
-        atRoot,
-        current: currentSelection(),
-      }),
-    );
-  });
+    },
+    { equals: sameMembers },
+  );
 
   /** Breadcrumb labels — path names, plus a virtual host segment when a
    *  Terminals search highlight lands on a terminal (so the path reads
@@ -1027,6 +1069,24 @@ const CommandPalette: Component<{
   const keyedDisplay = createMemo(() =>
     orEmpty(keyDisplayEntries(displayed())),
   );
+
+  /** Where each ROW sits in the display list, by its index among the rows:
+   *  headers take places too, so a row's index is not its place. Gated by
+   *  member: a refresh rebuilds the list with every row where it was. */
+  const rowPlaces = createMemo(
+    (): readonly number[] => {
+      const places: number[] = [];
+      keyedDisplay().forEach((keyed, place) => {
+        if (keyed.entry.kind === "row") places[keyed.entry.index] = place;
+      });
+      return places;
+    },
+    { equals: sameMembers },
+  );
+  /** How many options the whole list holds: what each built option says its
+   *  set size is. A number, so a refresh that rebuilds the rows as they were
+   *  tells no row anything. */
+  const optionCount = createMemo(() => filtered().length);
 
   function drillInto(cmd: DrillableKind) {
     setPath((p) => [...p, cmd]);
@@ -1449,25 +1509,27 @@ const CommandPalette: Component<{
     { name: "paletteHighlightNotify" },
   );
 
-  // Auto-scroll the highlighted row into view. One effect outside <For>:
-  // the per-row JSX sets data-selected on the matching row; this effect
-  // queries it. Tracks `selectedIndex` and `props.open`, which together cover
-  // every way a fresh list lands its highlight (the effect above) — including
-  // an open whose default row is not the first one — so there is no need to
-  // re-scroll on `filtered()` reference churn.
-  createEffect(
-    () => {
-      effectiveIndex();
-      return props.open;
-    },
-    (open) => {
-      if (!open) return;
-      listEl
-        ?.querySelector<HTMLElement>("[data-selected]")
-        ?.scrollIntoView({ block: "nearest" });
-    },
-    { name: "paletteHighlightScroll" },
+  /** The highlighted row's place in the display list, or `undefined` with
+   *  nothing to highlight. */
+  const highlightPlace = createMemo(
+    (): number | undefined => rowPlaces()[effectiveIndex()],
   );
+  /** THE LIST AS A WINDOW (`palette/paletteWindow.ts`): only the entries near
+   *  the view are built, and the highlighted row is kept in view. Everything
+   *  that asks about the list as a whole (the highlight, the counts, the
+   *  keys) asks `keyedDisplay` or `filtered`; the `<For>` below is the one
+   *  reader of the window's entries. */
+  const listWindow = createPaletteWindow({
+    entries: keyedDisplay,
+    key: (keyed) => keyed.key,
+    scroller: listEl,
+    // A shut palette keeps no row in view: nobody is looking at its list.
+    inView: () => (props.open ? highlightPlace() : undefined),
+  });
+  /** The place in the whole list of the window's first entry. Its own value,
+   *  so a built entry hears of a window that MOVED and not of one whose
+   *  entries changed around it. */
+  const windowStart = createMemo(() => listWindow.view().firstIndex);
 
   return (
     <ModalDialog
@@ -1577,7 +1639,7 @@ const CommandPalette: Component<{
         </Show>
         <div
           ref={(el) => {
-            listEl = el;
+            setListEl(el);
             // mousemove is incidental UI state, not a real interactive event
             // on this scroll container — attach via addEventListener so the
             // div stays a plain layout element (Biome's
@@ -1614,13 +1676,28 @@ const CommandPalette: Component<{
               </div>
             }
           >
-            <div class="py-1 px-1.5" role="listbox">
+            {/* The listbox is as tall as the WHOLE list, and padded down to
+                where the window starts: the entries that are built sit in
+                normal flow at their own place, and the rest is room. */}
+            <div
+              class="px-1.5 box-border"
+              role="listbox"
+              style={listWindow.box()}
+            >
               {/* A refresh between mouse-down and mouse-up must not remove
                   the node that owns the pending click. Key by logical identity;
                   read the current entry for updated content and callbacks. */}
-              <For each={keyedDisplay()} keyed={(keyed) => keyed.key}>
-                {(keyed) => {
+              <For
+                each={listWindow.view().entries}
+                keyed={(keyed) => keyed.key}
+              >
+                {(keyed, at) => {
                   const entry = () => keyed().entry;
+                  // This entry's place in the WHOLE list, which is what
+                  // "the first one" means: the first built entry is the first
+                  // child of the listbox wherever the window is. A plain
+                  // function: a header's padding is its one reader.
+                  const place = (): number => windowStart() + at();
                   // Each narrowing is a GATE: `keyedDisplay()` republishes a
                   // fresh entry object for every refresh, so without
                   // `sameDisplayEntry` an unchanged header would re-run every
@@ -1647,13 +1724,19 @@ const CommandPalette: Component<{
                     { equals: sameDisplayEntry },
                   );
                   return (
-                    <>
+                    <PaletteWindowEntry
+                      window={listWindow.entries}
+                      windowKey={keyed().key}
+                    >
                       <Show when={header()}>
                         {(header) => (
                           <div
                             data-testid="palette-section-header"
                             data-section={header().section}
-                            class="flex items-center gap-2 px-2.5 pt-2.5 pb-1 text-[0.64rem] font-semibold tracking-[0.14em] uppercase text-fg-3/80 select-none first:pt-1"
+                            class={[
+                              "flex items-center gap-2 px-2.5 pb-1 text-[0.64rem] font-semibold tracking-[0.14em] uppercase text-fg-3/80 select-none",
+                              place() === 0 ? "pt-1" : "pt-2.5",
+                            ]}
                           >
                             {SECTION_LABELS[header().section]}
                           </div>
@@ -1666,7 +1749,10 @@ const CommandPalette: Component<{
                             data-testid="palette-host-header"
                             data-host-name={host().name}
                             data-count={host().count}
-                            class="palette-host-header first:pt-1"
+                            class={[
+                              "palette-host-header",
+                              { "pt-1": place() === 0 },
+                            ]}
                             style={
                               host().group.row?.hostKey
                                 ? {
@@ -1697,21 +1783,43 @@ const CommandPalette: Component<{
                         )}
                       </Show>
                       <Show when={row()}>
-                        {(row) => (
-                          <PaletteRow
-                            cmd={row().cmd}
-                            selected={isSelected(row().index)}
-                            segments={row().segments}
-                            showKindTag={showKindTag()}
-                            drillable={isDrillable(row().cmd)}
-                            onHover={() =>
-                              mouseActive() && setSelectedIndex(row().index)
-                            }
-                            onSelect={() => execute(row().cmd)}
-                          />
-                        )}
+                        {(row) => {
+                          // The entry is one object carrying three things
+                          // that move apart: a key that only grows the
+                          // highlight mints a new entry with the same
+                          // command at the same place. Read through the
+                          // entry, every reader of the command would wake
+                          // for it; each of these stops at its own value.
+                          // The segments go straight through — the label
+                          // gates them itself.
+                          //
+                          // A command is the same command by its FIELDS, as
+                          // `sameDisplayEntry` says and for its reason. That
+                          // gate closes first when nothing else about the
+                          // entry moved; this one holds the command still
+                          // when the entry's place or highlight did.
+                          const cmd = createMemo(() => row().cmd, {
+                            equals: sameFields,
+                          });
+                          const index = createMemo(() => row().index);
+                          return (
+                            <PaletteRow
+                              cmd={cmd()}
+                              selected={isSelected(index())}
+                              segments={row().segments}
+                              showKindTag={showKindTag()}
+                              drillable={isDrillable(cmd())}
+                              setSize={optionCount()}
+                              posInSet={index() + 1}
+                              onHover={() =>
+                                mouseActive() && setSelectedIndex(index())
+                              }
+                              onSelect={() => execute(cmd())}
+                            />
+                          );
+                        }}
                       </Show>
-                    </>
+                    </PaletteWindowEntry>
                   );
                 }}
               </For>

@@ -17,6 +17,7 @@
  *  before it joined anything, the first work it joined. A turn that names no
  *  work has none: nothing is carried over from the turn before. */
 
+import { sameMembers } from "@kolu/surface/solid";
 import type { ConductorRow } from "kolu-common/conductor";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import type { Work, WorkId } from "kolu-work";
@@ -93,11 +94,12 @@ export interface ChatTurn {
   readonly rows: readonly ConductorRow[];
   /** WHEN IT STARTED, epoch milliseconds, or `null` for a turn that never
    *  ran — its message still waits behind another (`queued`), or the agent
-   *  refused it or left it unanswered (`delivery`). A started turn began at
-   *  its first reply row: a message sent while another turn runs is typed
-   *  long before the agent takes it up. A turn with no reply yet began at its
-   *  head's stamp. A turn that never waited is taken the same way: once
-   *  `queued` comes off, a row cannot say it ever waited. */
+   *  refused it, a cancel ended it while it waited, or it went unanswered
+   *  (`delivery`). A started turn began at its first reply row: a message
+   *  sent while another turn runs is typed long before the agent takes it
+   *  up. A turn with no reply yet began at its head's stamp. A turn that
+   *  never waited is taken the same way: once `queued` comes off, a row
+   *  cannot say it ever waited. */
   readonly started: number | null;
   /** Its window, epoch milliseconds: from the head's stamp up to the moment
    *  the next turn STARTED, or with no end when no later turn has. */
@@ -211,6 +213,31 @@ function namedBy(
     default:
       return [];
   }
+}
+
+/** Two readings of every row's turn say the same thing: the same rows, each
+ *  in a turn with the same head and the same works in the same order.
+ *
+ *  `turnWorks` walks the whole conversation and builds every turn again, and
+ *  it is asked again for every piece of a streaming reply — which names no
+ *  new row and no new work. A reader that holds the answer by reference (each
+ *  row asks for its own turn) is told only when this says the turns moved. */
+export function sameTurns(
+  a: ReadonlyMap<string, Turn>,
+  b: ReadonlyMap<string, Turn>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [row, turn] of a) {
+    const other = b.get(row);
+    if (
+      other === undefined ||
+      other.head !== turn.head ||
+      !sameMembers(other.works, turn.works)
+    )
+      return false;
+  }
+  return true;
 }
 
 /** THE TURN OF EVERY ROW, by row id: each row of a turn maps to the same

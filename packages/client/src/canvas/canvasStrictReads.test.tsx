@@ -9,7 +9,7 @@
  * `dev-shared.js:853-871`). The harness now carries the stack captured inside
  * the subscriber, and this file is the local half of the same instrument: it
  * mounts the DESKTOP CANVAS with its three reactive helpers REAL —
- * `usePendingLayouts`, `useCanvasViewport` and `useCanvasCenterOnSwitch`,
+ * the canvas's own pending layouts, `useCanvasViewport` and `useCanvasCenterOnSwitch`,
  * which every other canvas test stubs out — and fails naming the stack of any
  * location-less strict read it provokes.
  *

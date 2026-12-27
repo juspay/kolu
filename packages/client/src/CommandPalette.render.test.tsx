@@ -5,9 +5,13 @@ import {
 import { encodeHostKey } from "kolu-common/hostKey";
 import { createEffect, createMemo, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
-import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
+import {
+  installComputedAnimationName,
+  installResizeObserver,
+} from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PaletteItem } from "./CommandPalette";
+import { layOutPaletteList } from "./palette/paletteListLayout.testlib";
 
 // Keep the palette's real navigation, list rendering, and click dispatch;
 // replace surrounding app services and row decoration with inert surfaces.
@@ -49,6 +53,9 @@ const totalRowWakes = (): number =>
 // The real dialog's presence gate reads `animation-name` to tell a running
 // exit animation from none; happy-dom computes the empty string for it.
 installComputedAnimationName();
+// A list taller than the few entries built past the view's edge is laid out
+// through the platform fake, installed before the palette is imported.
+const layout = installResizeObserver();
 
 const { default: CommandPalette } = await import("./CommandPalette");
 let dispose: (() => void) | undefined;
@@ -311,6 +318,9 @@ it("keeps its section headers still across four republished trees", () => {
     document.body,
   );
   flush();
+  // Six entries (three headers, three rows): more than are built with no
+  // height, so the list is laid out.
+  layOutPaletteList(layout, 400);
   const sections = (): (string | null)[] =>
     Array.from(
       document.querySelectorAll('[data-testid="palette-section-header"]'),

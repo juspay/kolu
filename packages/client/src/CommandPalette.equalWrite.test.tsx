@@ -33,8 +33,14 @@ import type { PaletteItem } from "./CommandPalette";
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
+/** The canvas's active tile, which a case can move under an open palette. */
+const activeTile = vi.hoisted(() => ({
+  // Filled in below, once solid-js is importable.
+  read: undefined as unknown as () => string | null,
+  move: undefined as unknown as (id: string | null) => void,
+}));
 vi.mock("./useViewState", () => ({
-  useViewState: () => ({ activeId: () => null }),
+  useViewState: () => ({ activeId: () => activeTile.read() }),
 }));
 vi.mock("./wire", () => ({
   encActiveHost: () => "local",
@@ -56,6 +62,11 @@ vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 // exit animation from none; happy-dom computes the empty string for it.
 installComputedAnimationName();
 
+{
+  const [read, move] = createSignal<string | null>(null);
+  Object.assign(activeTile, { read, move });
+}
+
 const { default: CommandPalette } = await import("./CommandPalette");
 
 /** HOW MANY TIMES A NAMED MEMO HAS RUN — the engine's own `rerun` record,
@@ -68,6 +79,17 @@ OBSERVE.records.subscribe("rerun", (event) => {
   runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
 });
 const ranFor = (name: string): number => runs.get(name) ?? 0;
+
+/** Runs of every palette ROW's attribute effect — the one that sets
+ *  `aria-selected`, the row's name, its class and its style. The compiler
+ *  names an attribute effect after the attributes it sets, so the rows' is
+ *  the one whose name leads with `div.aria-selected`. */
+const rowAttributeRuns = (): number =>
+  [...runs].reduce(
+    (sum, [name, count]) =>
+      name.startsWith("div.aria-selected") ? sum + count : sum,
+    0,
+  );
 
 const findings = (): ReadonlyArray<string> =>
   takeSolidDiagnostics().map(
@@ -171,6 +193,164 @@ it("wakes no reader when a drill-in clears a query that is already clear", () =>
     "child two",
   ]);
   expect(findings(), "the equal query write").toEqual([]);
+});
+
+// THE ACTIVE TILE MOVES UNDER AN OPEN PALETTE THAT LISTS NO TERMINAL. Where
+// the user is feeds the ranking (the Recent band leaves the active tile out),
+// so the list is ranked again — and here comes out holding the same commands
+// in the same order. The ranker hands back the commands it was given, so that
+// is the same list, and nothing that reads the list has anything to do. Four
+// such moves in a row with the list published afresh each time is Solid's
+// `UNSTABLE_MEMO_OUTPUT`, which the e2e lane failed two kaval-restart
+// scenarios on.
+it("republishes no list when the active tile moves and the ranking comes out the same", () => {
+  open(ROWS);
+  findings();
+
+  const before = {
+    filtered: ranFor("filtered"),
+    displayed: ranFor("displayed"),
+  };
+  for (const id of ["tile-1", "tile-2", "tile-3", "tile-4"]) {
+    activeTile.move(id);
+    flush();
+  }
+
+  // Ranked again each time — the move did reach the list —
+  expect(ranFor("filtered") - before.filtered, "the ranking").toBe(4);
+  // — and what reads the list was told nothing.
+  expect(ranFor("displayed") - before.displayed, "the list's reader").toBe(0);
+  expect(shownRows(), "the same rows are shown").toEqual([
+    "first row",
+    "second row",
+    "third row",
+  ]);
+  expect(findings(), "four equal rankings in a row").toEqual([]);
+  activeTile.move(null);
+  flush();
+});
+
+// A KEY THAT CHANGES NOTHING ABOUT A ROW BUT ITS BOLD LETTERS. Every row
+// still matches, holds the same command at the same place, and the same row
+// leads — so the only thing a row has to do is grow its highlight by a
+// letter. The list used to copy every command on every key to stamp an order
+// on it, so no command kept its identity and every row re-ran whole: its
+// attributes, its description, its kind tag, for a command that had not
+// changed.
+it("wakes no row's attributes when a key keeps its command, its place and its highlight", () => {
+  open([
+    { kind: "action", name: "term one", onSelect: () => {} },
+    { kind: "action", name: "term two", onSelect: () => {} },
+    { kind: "action", name: "term three", onSelect: () => {} },
+  ]);
+  const field = document.querySelector("input");
+  if (!field) throw new Error("the palette rendered no search input");
+  const type = (text: string): void => {
+    field.value = text;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    flush();
+  };
+  const boldIn = (name: string): string | undefined =>
+    options()
+      .find((el) => el.getAttribute("data-palette-name") === name)
+      ?.querySelector("b")?.textContent ?? undefined;
+
+  type("t");
+  expect(shownRows()).toEqual(["term one", "term two", "term three"]);
+  expect(highlighted()).toBe("term one");
+  expect(boldIn("term two")).toBe("t");
+  findings();
+
+  const before = rowAttributeRuns();
+  type("te");
+
+  expect(rowAttributeRuns() - before, "the rows' attribute effects").toBe(0);
+  expect(shownRows(), "the same rows are shown").toEqual([
+    "term one",
+    "term two",
+    "term three",
+  ]);
+  expect(highlighted(), "the same row is still highlighted").toBe("term one");
+  // What the key DID change is drawn: the bold run grew by a letter.
+  expect(boldIn("term two")).toBe("te");
+
+  // And a key that DOES move a row reaches its attributes: the one row left
+  // is now the first and the highlighted one. (This is also what shows the
+  // count above is of effects that exist under this name.)
+  type("tw");
+  expect(shownRows()).toEqual(["term two"]);
+  expect(highlighted()).toBe("term two");
+  expect(
+    rowAttributeRuns() - before,
+    "the surviving row's attribute effect",
+  ).toBeGreaterThan(0);
+  expect(findings(), "typing one more matching letter").toEqual([]);
+});
+
+// A ROW WHOSE COMMAND IS BUILT AGAIN, THE SAME. A value input's choices come
+// from a function, so every refresh of the command tree builds them anew: new
+// objects carrying the same fields. That is the same command to the row that
+// draws it. Four such refreshes in a row with the command handed to the row
+// as a new one each time is Solid's `UNSTABLE_MEMO_OUTPUT`, which the e2e
+// lane failed the worktree-name scenario on.
+it("wakes no row when a refresh rebuilds its command with the same fields", () => {
+  const worktree: PaletteItem = {
+    kind: "value",
+    name: "new worktree",
+    prefill: () => "",
+    onSubmit: () => {},
+    children: () => [
+      { kind: "label", name: "from main" },
+      { kind: "label", name: "from here" },
+    ],
+  };
+  // Each refresh is a tree that DID change — another command beside the
+  // input — so the tree itself is never an equal republish.
+  const refreshed = (tick: number): PaletteItem[] => [
+    worktree,
+    { kind: "action", name: `elsewhere ${tick}`, onSelect: () => {} },
+  ];
+  const [tree, setTree] = createSignal(refreshed(0));
+  dispose = render(
+    () => (
+      <CommandPalette commands={tree} open={true} onOpenChange={() => {}} />
+    ),
+    document.body,
+  );
+  flush();
+  const input = options().find(
+    (el) => el.getAttribute("data-palette-name") === "new worktree",
+  );
+  if (!input) throw new Error("the palette drew no value-input row");
+  input.click();
+  flush();
+  expect(shownRows(), "the input's choices").toEqual([
+    "from main",
+    "from here",
+  ]);
+  findings();
+
+  const before = rowAttributeRuns();
+  const entryReaders = ranFor("cmd") + ranFor("index");
+  for (let tick = 1; tick <= 4; tick++) {
+    setTree(refreshed(tick));
+    flush();
+  }
+
+  expect(rowAttributeRuns() - before, "the rows' attribute effects").toBe(0);
+  // And the row's ENTRY was handed on to nobody: the one answer to "is this
+  // the same command" is given where the entry is narrowed, so what reads
+  // the entry (the row's command and its place) is never asked.
+  expect(
+    ranFor("cmd") + ranFor("index") - entryReaders,
+    "the readers of the rows' entries",
+  ).toBe(0);
+  expect(shownRows(), "the same choices are shown").toEqual([
+    "from main",
+    "from here",
+  ]);
+  expect(highlighted(), "the same choice is highlighted").toBe("from main");
+  expect(findings(), "four equal rebuilds in a row").toEqual([]);
 });
 
 it("wakes no reader when a second mouse move re-arms hover", () => {
