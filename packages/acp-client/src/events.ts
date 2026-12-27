@@ -103,8 +103,15 @@ export type AgentEvent =
       readonly _tag: "plan";
       readonly entries: ReadonlyArray<PlanStep>;
     } & Answering)
-  /** The agent's prose, one chunk as it arrived. */
-  | ({ readonly _tag: "said"; readonly text: string } & Answering)
+  /** The agent's prose, one chunk as it arrived — and the agent's own name for
+   *  the MESSAGE it is part of (the protocol's `messageId`: a change means a
+   *  new message has started), `undefined` where it gave none. Optional
+   *  because the door is vendored. */
+  | ({
+      readonly _tag: "said";
+      readonly text: string;
+      readonly message?: string | undefined;
+    } & Answering)
   /** What a PERSON said, ONE CHUNK as it arrived — the same unit `said`
    *  carries, because it is the same unit the wire carries. Only a REPLAY
    *  brings these: live, we already know what was sent, because we sent it,

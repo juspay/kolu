@@ -542,6 +542,56 @@ describe("the strip above the scroll", () => {
   });
 });
 
+/**
+ * A PARAGRAPH IS "ARRIVING" ONLY WHILE SOMEBODY WILL SAY IT STOPPED. Outside a
+ * turn nobody ends it, so a paragraph opened there is never marked growing;
+ * and the agent's own message id says where one message ends and the next
+ * begins.
+ */
+describe("a paragraph the agent says outside a turn", () => {
+  const agentRows = (
+    transcript: Transcript<FixtureRow>,
+  ): ReadonlyArray<FixtureRow> =>
+    rowsOf(transcript).filter((row) => row.kind === "agent");
+  const streamingOf = (row: FixtureRow | undefined): boolean | undefined =>
+    row?.kind === "agent" ? row.streaming : undefined;
+  const said = (transcript: Transcript<FixtureRow>): ReadonlyArray<string> =>
+    rowsOf(transcript).flatMap((row) =>
+      row.kind === "agent" ? [row.text] : [],
+    );
+
+  it("is never marked growing, takes its later chunks, and a tool frame still closes it", () => {
+    const transcript = conversation();
+    transcript.say("a late ", { loose: true });
+    const second = transcript.say("report", { loose: true });
+    const [first] = agentRows(transcript);
+    expect(second.appends.map((one) => one.of)).toEqual([first?.id]);
+    expect(agentRows(transcript)).toMatchObject([{ text: "a late report" }]);
+    expect(streamingOf(agentRows(transcript)[0])).toBeUndefined();
+
+    transcript.tool("c1", { title: "Bash", status: "completed" });
+    transcript.say("after the call", { loose: true });
+    expect(said(transcript)).toEqual(["a late report", "after the call"]);
+  });
+
+  it("splits where the agent's message id changes, and only there", () => {
+    const transcript = conversation();
+    transcript.say("one ", { message: "m1" });
+    transcript.say("message", { message: "m1" });
+    transcript.say("another", { message: "m2" });
+    transcript.say(" and more");
+    expect(said(transcript)).toEqual(["one message", "another and more"]);
+  });
+
+  it("streams, unasked, until the turn settles — as it always did", () => {
+    const transcript = conversation();
+    transcript.say("growing");
+    expect(streamingOf(agentRows(transcript)[0])).toBe(true);
+    transcript.settle();
+    expect(streamingOf(agentRows(transcript)[0])).toBeUndefined();
+  });
+});
+
 describe("the turn a row answers", () => {
   it("is the turn it was first written in, whichever turn writes it again", () => {
     // A call the first turn made settles while the second one is running: the

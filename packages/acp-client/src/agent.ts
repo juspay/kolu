@@ -1538,7 +1538,13 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             prologue = null;
             return;
           }
-          if (text !== "") emit({ _tag: "said", text, turn });
+          if (text !== "")
+            emit({
+              _tag: "said",
+              text,
+              turn,
+              message: update.messageId ?? undefined,
+            });
           return;
         }
         case "user_message_chunk": {

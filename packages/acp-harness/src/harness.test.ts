@@ -974,6 +974,25 @@ describe("one conversation with a real agent", () => {
     expect(textOfKind(running, "notice")).toEqual([]);
   });
 
+  test("words that arrive after the answer, with nobody to say they stopped, read as finished — one row per message", async () => {
+    const running = await open("agent.ts");
+    await running.harness.prompt(typed("lateReports", []), false);
+    await until("the late reports arrived", () =>
+      textOfKind(running, "agent").join("").endsWith("another report"),
+    );
+    await settled(running, "the turn never ended");
+    expect(textOfKind(running, "agent")).toEqual([
+      "answered",
+      "a late report",
+      "another report",
+    ]);
+    expect(
+      running
+        .rows()
+        .filter((row) => row.kind === "agent" && row.streaming === true),
+    ).toEqual([]);
+  });
+
   test("a background task outlives its turn and its death lands as a notice", async () => {
     const running = await open("agent.ts");
     await running.harness.prompt(typed("background", []), false);
@@ -3068,6 +3087,17 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     }
     return running;
   };
+
+  test("ends its last paragraph when the agent says it is idle", async () => {
+    const running = await ownTurnRunning();
+    await settled(running, "the agent's own turn never ended");
+    expect(textOfKind(running, "agent").join("")).toContain("own-turn: done");
+    expect(
+      running
+        .rows()
+        .filter((row) => row.kind === "agent" && row.streaming === true),
+    ).toEqual([]);
+  });
 
   test("is a turn in flight: the conversation is working until the agent says it is idle", async () => {
     const running = await ownTurnRunning();

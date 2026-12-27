@@ -439,6 +439,15 @@ export class Transcript<Row extends AnyRow> {
    *  recorded. Chunks accumulate into it rather than each becoming a row: what a
    *  reader wants is one paragraph growing, not forty. */
   #open: string | null = null;
+  /** ... and what was true of that paragraph when it OPENED, decided once and
+   *  dropped when it closes: whether it opened outside any turn with nobody
+   *  to say it stopped (`loose` — never marked growing), and the agent's own
+   *  name for the message it is (`message`), so a chunk of the next message
+   *  starts a paragraph of its own ({@link say}). */
+  #openAs: {
+    readonly loose: boolean;
+    readonly message: string | undefined;
+  } | null = null;
   /** The turn the agent is ON, as the wire last said — the caller's name for
    *  the prompt whose frames are arriving now ({@link answering}), or `null`
    *  when the last frame belonged to none. Kept beside `#open` because it is
@@ -575,6 +584,7 @@ export class Transcript<Row extends AnyRow> {
     this.#refusalMarks.clear();
     this.#outings.clear();
     this.#open = null;
+    this.#openAs = null;
     // ... and the turn the wire last named, which is kept beside it: a row the
     // next conversation writes answers none of this one's messages.
     this.#turn = null;
@@ -893,10 +903,29 @@ export class Transcript<Row extends AnyRow> {
     } as unknown as RowContent<Row>);
   }
 
-  /** One chunk of the agent's prose. Appends to the row already open, or opens
-   *  one. */
-  say(text: string): Change<Row> {
-    return this.#grow("agent", text);
+  /**
+   * One chunk of the agent's prose. Appends to the row already open, or opens
+   * one.
+   *
+   * `message` is the agent's own name for the message this chunk is part of:
+   * a chunk naming another message than the one the open paragraph was opened
+   * under closes it and starts the next. Unnamed on either side, nothing
+   * splits.
+   *
+   * `loose` says nobody will ever say this paragraph stopped — it arrives
+   * outside any turn, from an agent that says nothing about one — so a
+   * paragraph it OPENS is never marked growing. Decided when the row opens:
+   * later chunks append to it as usual. Unsaid, both are what they always
+   * were: `say(text)` streams until the turn settles.
+   */
+  say(
+    text: string,
+    options: {
+      readonly message?: string | undefined;
+      readonly loose?: boolean;
+    } = {},
+  ): Change<Row> {
+    return this.#grow("agent", text, options);
   }
 
   /**
@@ -925,10 +954,35 @@ export class Transcript<Row extends AnyRow> {
    * and the agent's answer to them, so an agent chunk appended to an open user
    * row would put the answer inside the question.
    */
-  #grow(kind: "agent" | "user", text: string): Change<Row> {
+  #grow(
+    kind: "agent" | "user",
+    text: string,
+    options: {
+      readonly message?: string | undefined;
+      readonly loose?: boolean;
+    } = {},
+  ): Change<Row> {
     const open = this.#open;
     const current = open === null ? undefined : this.#rows.get(open);
-    if (open !== null && current !== undefined && current.kind === kind) {
+    const opened = this.#openAs?.message;
+    const another =
+      opened !== undefined &&
+      options.message !== undefined &&
+      opened !== options.message;
+    if (
+      open !== null &&
+      current !== undefined &&
+      current.kind === kind &&
+      !another
+    ) {
+      // ... and an unnamed paragraph takes the first name a chunk gives it, so
+      // the message after that one still starts a paragraph of its own.
+      if (opened === undefined && options.message !== undefined) {
+        this.#openAs = {
+          loose: this.#openAs?.loose ?? false,
+          message: options.message,
+        };
+      }
       // THE PIECE GOES OUT; THE WHOLE IS KEPT. The row here grows by the chunk
       // and what is REPORTED is the chunk and where it belongs.
       const at = textOf(current).length;
@@ -942,6 +996,10 @@ export class Transcript<Row extends AnyRow> {
     // it: there is nothing on the far end to append to.
     const closed = this.#close();
     this.#open = this.#next(kind);
+    this.#openAs = {
+      loose: options.loose === true,
+      message: options.message,
+    };
     return plus(
       closed,
       this.#put(this.#open, { kind, text } as unknown as RowContent<Row>),
@@ -969,7 +1027,13 @@ export class Transcript<Row extends AnyRow> {
    *  card whose end is said on its own channel, and the calls running inside
    *  such a card. */
   settle(): Change<Row> {
-    return plus(this.#close(), this.#strand(false));
+    // ... and NOT a paragraph that opened outside any turn: it is not this
+    // turn's to end, and closing it would cut a message the agent is still
+    // sending in two.
+    return plus(
+      this.#openAs?.loose === true ? (EMPTY as Change<Row>) : this.#close(),
+      this.#strand(false),
+    );
   }
 
   /** The CONVERSATION is over — the agent died — and that is a different
@@ -1440,6 +1504,7 @@ export class Transcript<Row extends AnyRow> {
     const open = this.#open;
     if (open === null) return EMPTY as Change<Row>;
     this.#open = null;
+    this.#openAs = null;
     const current = this.#rows.get(open);
     if (current === undefined) return EMPTY as Change<Row>;
     return this.#put(open, contentOf(current));
@@ -1484,7 +1549,7 @@ export class Transcript<Row extends AnyRow> {
         turn: answers ?? undefined,
       },
       {
-        streaming: this.#open === key,
+        streaming: this.#open === key && this.#openAs?.loose !== true,
         stranded: this.#stranded.has(key),
         resumed: this.#outings.get(key),
       },

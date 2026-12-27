@@ -43,6 +43,9 @@
  *   childOut     — a child agent sent out, in the same dialect, that makes a
  *                  call of its own and is still out when the turn ends
  *   childBack    — ... and the child's own word that it is done
+ *   lateReports  — the prompt answered, then three chunks with no turn and no
+ *                  word of activity: two under one message id, one under
+ *                  another
  *   fail         — a JSON-RPC error, after writing to stderr
  *   die          — the process EXITS mid-turn, which is an adapter that
  *                  crashed: no answer, a closed pipe, and a client that has
@@ -1490,6 +1493,24 @@ function turn(message: Message): void {
     update(session, { sessionUpdate: "fixture_child_ended", id: "helper" });
     says("the helper is back");
     finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "lateReports") {
+    // WORDS NOBODY WILL SAY HAVE STOPPED: the prompt is answered first, and
+    // no activity word comes before or after them — the agent that says
+    // nothing about a turn of its own.
+    says("answered");
+    finish(message.id, "end_turn");
+    for (const [said, messageId] of [
+      ["a late ", "late-1"],
+      ["report", "late-1"],
+      ["another report", "late-2"],
+    ])
+      update(session, {
+        sessionUpdate: "agent_message_chunk",
+        messageId,
+        content: { type: "text", text: said },
+      });
     return;
   }
   if (text === "speakThenDie") {

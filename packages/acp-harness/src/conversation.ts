@@ -1434,7 +1434,15 @@ export const startHarness = async <Row extends AnyRow>(
         onTheWire(event.turn);
         if (event.text === "") return;
         heard += 1;
-        report(transcript.say(event.text));
+        report(
+          transcript.say(event.text, {
+            message: event.message,
+            // NOBODY WILL SAY THIS PARAGRAPH STOPPED: no prompt of ours is
+            // unanswered (`undefined` is "cannot say", which is a turn), and
+            // the agent has not said it is in a turn of its own.
+            loose: event.turn === null && agentActivity !== "running",
+          }),
+        );
         return;
       }
       case "userSaid":
@@ -1506,6 +1514,12 @@ export const startHarness = async <Row extends AnyRow>(
       case "activity":
         agentActivity = event.activity;
         if (event.activity !== "running") ownTurnSaid = false;
+        // THE AGENT'S OWN WORD THAT ITS OWN TURN IS OVER is that turn's ending,
+        // told to the transcript as a turn of ours ending is. With a prompt of
+        // ours on the wire, that prompt's ending says it instead.
+        if (event.activity === "idle" && transcript.running() === null) {
+          report(transcript.settle());
+        }
         atWork();
         publish();
         return;
