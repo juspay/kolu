@@ -375,6 +375,12 @@ export async function prependScrollback(
   // suspended on its write callback — abandon the splice if so (see the doc). A
   // SKIP, not an empty insert: the cursor must not advance past an unspliced band.
   if (opts?.shouldCommit && !opts.shouldCommit()) return { kind: "skipped" };
+  // A full-screen program may have started during the replay too. The splice
+  // itself targets the normal buffer, but xterm's link service ties every link
+  // it registers to the ACTIVE buffer: spliced now, the chunk's links would hang
+  // on alternate-screen lines and vanish when the program exits. Skip; the band
+  // is still owed and a later scroll re-fetches it.
+  if (isAltBufferActive(term)) return { kind: "skipped" };
 
   const core = coreOf(term);
   const buf = core.buffers.normal;

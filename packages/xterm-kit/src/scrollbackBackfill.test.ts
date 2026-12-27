@@ -25,7 +25,7 @@ import {
   type ScratchTerminal,
   SNAPSHOT_SEED_SEAM_OSC,
 } from "./scrollbackBackfill";
-import { pinLinkInternals } from "./linkInternals.testutil";
+import { cellLink, linkUri, pinLinkInternals } from "./linkInternals.testutil";
 
 /** The request the controller hands its `fetch` for the page above `before`:
  *  always asking for the chunk's hyperlinks, and with no `epoch` key when the
@@ -427,31 +427,13 @@ describe("prependScrollback", () => {
       for (let y = 0; y < b.lines.length; y++) {
         const x = b.lines.get(y)?.translateToString(true).indexOf(text) ?? -1;
         if (x < 0) continue;
-        return linkAtCell(term, y, x);
+        return cellLink(term, y, x).uri;
       }
       throw new Error(`"${text}" is not in the buffer`);
     }
 
-    function linkNumberOf(term: XTerm, y: number, x: number): number {
-      const cell = term.buffer.normal.getLine(y)?.getCell(x) as unknown as {
-        extended: { urlId: number };
-      };
-      return cell.extended.urlId;
-    }
-
-    function linkAtCell(term: XTerm, y: number, x: number): string | undefined {
-      const id = linkNumberOf(term, y, x);
-      const service = (
-        term as unknown as {
-          _core: {
-            _oscLinkService: {
-              getLinkData(id: number): { uri: string } | undefined;
-            };
-          };
-        }
-      )._core._oscLinkService;
-      return id === 0 ? undefined : service.getLinkData(id)?.uri;
-    }
+    const linkNumberOf = (term: XTerm, y: number, x: number): number =>
+      cellLink(term, y, x).linkId;
 
     it("an older link opens its own address, not the live link with its number", async () => {
       // Both terminals mint their first link as number 1.
@@ -523,6 +505,49 @@ describe("prependScrollback", () => {
       await write(live, `\x1b[H\x1b[${ROWS}M`);
 
       expect(linkOf(live, "old-link")).toBe("https://old.example");
+    });
+
+    it("a full-screen program starting during the replay: skipped, live link table untouched", async () => {
+      const live = makeLive({ cols: COLS, rows: ROWS, scrollback: 1000 });
+      await write(live, `${link("https://live.example", "live-link")}\r\n`);
+      const liveLink = cellLink(live, 0, 0).linkId;
+      const { chunk, rows } = await chunkOf(
+        `${link("https://old.example", "old-link")}\r\n`,
+      );
+
+      // The scratch holds its write callback back until the live terminal
+      // has entered the alternate screen, as a program starting up would.
+      const held = Promise.withResolvers<void>();
+      const replayDone = Promise.withResolvers<void>();
+      const slowScratch = (cols: number, r: number): ScratchTerminal => {
+        // The real scratch, so the steal can still reach its internals; only
+        // its write callback is held.
+        const scratch = headlessScratch(cols, r) as {
+          write(data: string, callback?: () => void): void;
+        } & ScratchTerminal;
+        const parse = scratch.write.bind(scratch);
+        scratch.write = (data, callback) =>
+          parse(data, () => {
+            replayDone.resolve();
+            void held.promise.then(() => callback?.());
+          });
+        return scratch;
+      };
+      const result = prependScrollback(live, chunk, rows, {
+        makeScratch: slowScratch,
+      });
+      await replayDone.promise;
+      await write(live, "\x1b[?1049h");
+      held.resolve();
+
+      expect(await result).toEqual({ kind: "skipped" });
+      // Nothing was registered: the next number is still free, and the live
+      // link is the one it was.
+      expect(linkUri(live, liveLink + 1)).toBeUndefined();
+      expect(linkUri(live, liveLink)).toBe("https://live.example");
+      expect(normalBuf(live).lines.get(0)?.translateToString(true)).toBe(
+        "live-link",
+      );
     });
   });
 });
