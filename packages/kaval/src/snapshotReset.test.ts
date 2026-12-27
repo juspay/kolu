@@ -63,6 +63,50 @@ const SWITCHED_ON =
   "\x1b[?25l" + // cursor hidden
   "\x1b[1;31m"; // a pen colour
 
+const MOUSE_MODES = [
+  ["x10", "\x1b[?9h"],
+  ["vt200", "\x1b[?1000h"],
+  ["drag", "\x1b[?1002h"],
+  ["any", "\x1b[?1003h"],
+] as const;
+
+/** The modes a snapshot of {@link SWITCHED_ON} must leave on, or the test that
+ *  follows proves nothing about them. */
+function expectSwitchedOn(screen: HeadlessTerminal, mouse: string): void {
+  expect(screen.modes).toMatchObject({
+    applicationCursorKeysMode: true,
+    applicationKeypadMode: true,
+    bracketedPasteMode: true,
+    insertMode: true,
+    originMode: true,
+    reverseWraparoundMode: true,
+    sendFocusMode: true,
+    wraparoundMode: false,
+    showCursor: false,
+    mouseTrackingMode: mouse,
+  });
+}
+
+/** After the reset: every mode as a fresh terminal has it, but origin mode,
+ *  which the reset leaves on purpose (see `SNAPSHOT_TTY_RESET`). With the
+ *  scroll region full-screen it addresses the same cells absolute addressing
+ *  does, which is what this checks — last, since it moves the cursor. */
+async function expectShellModes(screen: HeadlessTerminal): Promise<void> {
+  const { originMode: _left, ...fresh } = terminal().modes;
+  const { originMode: _origin, ...modes } = screen.modes;
+  expect(modes).toEqual(fresh);
+  expect(scrollRegion(screen)).toEqual({ top: 0, bottom: ROWS - 1 });
+  await write(screen, "\x1b[1;1H");
+  expect([screen.buffer.active.cursorX, screen.buffer.active.cursorY]).toEqual([
+    0, 0,
+  ]);
+  await write(screen, `\x1b[${ROWS};${COLS}H`);
+  expect([screen.buffer.active.cursorX, screen.buffer.active.cursorY]).toEqual([
+    COLS - 1,
+    ROWS - 1,
+  ]);
+}
+
 async function paintedSnapshotOf(program: string): Promise<HeadlessTerminal> {
   const mirror = terminal();
   const ser = new SerializeAddon();
@@ -75,13 +119,13 @@ async function paintedSnapshotOf(program: string): Promise<HeadlessTerminal> {
 }
 
 describe("SNAPSHOT_TTY_RESET undoes what a snapshot switched on", () => {
-  it("a normal-screen snapshot with a scroll region and a hidden cursor", async () => {
+  it.each(
+    MOUSE_MODES,
+  )("a normal-screen snapshot with every mode on, %s mouse tracking, and a scroll region", async (mouse, sequence) => {
     const screen = await paintedSnapshotOf(
-      `${SWITCHED_ON}\x1b[3;8r\x1b[5;4Hhello`,
+      `${SWITCHED_ON}${sequence}\x1b[3;8r\x1b[5;4Hhello`,
     );
-    // The snapshot did switch them on, or this test proves nothing.
-    expect(screen.modes.showCursor).toBe(false);
-    expect(screen.modes.bracketedPasteMode).toBe(true);
+    expectSwitchedOn(screen, mouse);
     expect(scrollRegion(screen)).toEqual({ top: 2, bottom: 7 });
     const cursor = {
       x: screen.buffer.active.cursorX,
@@ -95,6 +139,7 @@ describe("SNAPSHOT_TTY_RESET undoes what a snapshot switched on", () => {
       x: screen.buffer.active.cursorX,
       y: screen.buffer.active.cursorY,
     }).toEqual(cursor);
+    await expectShellModes(screen);
   });
 
   it("an alternate-screen snapshot", async () => {
