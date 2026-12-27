@@ -87,11 +87,14 @@ function expectSwitchedOn(screen: HeadlessTerminal, mouse: string): void {
   });
 }
 
-/** After the reset: every mode as a fresh terminal has it, origin mode
- *  included (the soft reset in `SNAPSHOT_TTY_RESET` switches it off), and a
- *  full-screen scroll region. */
+/** After the reset: every mode as a fresh terminal has it, but origin mode,
+ *  which the reset leaves on (see `SNAPSHOT_TTY_RESET`): the next program that
+ *  sets a scroll region and addresses rows absolutely draws in the wrong rows
+ *  until `reset`. And a full-screen scroll region. */
 function expectShellModes(screen: HeadlessTerminal): void {
-  expect(screen.modes).toEqual(terminal().modes);
+  const { originMode: _fresh, ...fresh } = terminal().modes;
+  const { originMode: _left, ...modes } = screen.modes;
+  expect(modes).toEqual(fresh);
   expect(scrollRegion(screen)).toEqual({ top: 0, bottom: ROWS - 1 });
 }
 
