@@ -2572,6 +2572,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             initialized,
             options.command,
             options.args,
+            options.env ?? {},
             options.leg.terminalAuth,
           );
           // ... AND WHAT A MESSAGE TO IT MAY CARRY, read off the same answer.
@@ -4456,6 +4457,9 @@ const methodsIn = (
    *  arguments to pass when running the AGENT BINARY", so the command line is
    *  this agent's own with them appended. */
   baseArgs: ReadonlyArray<string>,
+  /** ... and the environment the roster row spawned this agent with
+   *  ({@link Options.env}) — what a by-hand line's `program` is read out of. */
+  env: Readonly<Record<string, string>>,
   /** ... and the agent's own word on whether its `terminal` method can be run
    *  here at all (`@kolu/acp/engine`'s `Leg.terminalAuth`). `byHand` spawns
    *  nothing and offers no button: the method becomes a label carrying one
@@ -4492,9 +4496,10 @@ const methodsIn = (
     }
     // BY HAND: the words a person needs, and nothing to press. The program is
     // the one THIS client resolved — an absolute path, because an agent found
-    // through olai's own search path is not on the shell's `PATH` either — and
-    // the arguments are the leg's, the wire's being the ones that cannot run
-    // here.
+    // through olai's own search path is not on the shell's `PATH` either — or,
+    // for an adapter that wraps the agent that signs in, the one the leg reads
+    // out of the adapter's own environment; the arguments are the leg's, the
+    // wire's being the ones that cannot run here.
     const byHand = terminalAuth?.byHand;
     if (byHand !== undefined) {
       offered.push({
@@ -4503,7 +4508,9 @@ const methodsIn = (
           name: method.name,
           description: method.description ?? null,
           runs: "hand",
-          command: [command, ...byHand].join(" "),
+          command: [terminalAuth?.program?.(env) ?? command, ...byHand].join(
+            " ",
+          ),
         },
         run: null,
       });

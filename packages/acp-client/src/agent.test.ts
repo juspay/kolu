@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { childEnvOf } from "@kolu/child";
+import type { Leg } from "@kolu/acp/engine";
 import {
   type Agent,
   adopt,
@@ -454,6 +455,64 @@ describe("who gets a sign-in attempt", () => {
       ).toContain("already running");
       expect(spawned()).toBe(1);
     });
+  });
+
+  /** The by-hand sign-in line a leg's `terminalAuth` composes, read off the
+   *  handshake's advertisement — and what pressing it anyway answers. */
+  const byHandLine = async (
+    terminalAuth: NonNullable<Leg["terminalAuth"]>,
+  ): Promise<{ command: string | null; pressed: string }> => {
+    const cwd = mkdtempSync(join(tmpdir(), "olai-byhand-"));
+    const advertised =
+      Promise.withResolvers<Extract<AgentEvent, { _tag: "advertised" }>>();
+    const agent = await Effect.runPromise(
+      make({
+        id: "auth-agent",
+        leg: { ...SAYS_NOTHING, terminalAuth },
+        command: process.execPath,
+        args: [join(import.meta.dirname, "fixtures/auth-agent.ts")],
+        env: { EXAMPLE_WRAPPED_PROGRAM: "/opt/example/bin/wrapped" },
+        cwd,
+        tools: () => [],
+        memory: REMEMBERS_NOTHING,
+        onEvent: (event) => {
+          if (event._tag === "advertised") advertised.resolve(event);
+        },
+      }),
+    );
+    try {
+      await Effect.runPromise(agent.boot);
+      const { methods } = await advertised.promise;
+      const hand = methods.find((one) => one.id === "fake-login");
+      expect(hand?.runs).toBe("hand");
+      const pressed = await Effect.runPromise(
+        Effect.flip(agent.signIn("fake-login")),
+      );
+      return { command: hand?.command ?? null, pressed: pressed.why };
+    } finally {
+      await Effect.runPromise(agent.stop);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  };
+
+  test("a by-hand line names the program the leg says signs in, out of the adapter's own environment", async () => {
+    // An adapter that WRAPS an agent re-launches it to sign in, and typed by
+    // hand it finds that program on the person's PATH rather than the one this
+    // adapter was spawned with.
+    const { command, pressed } = await byHandLine({
+      byHand: ["--terminal-login"],
+      program: (env) => env.EXAMPLE_WRAPPED_PROGRAM ?? "",
+    });
+    expect(command).toBe("/opt/example/bin/wrapped --terminal-login");
+    expect(pressed).toContain("is run by hand");
+  });
+
+  test("... and with no program said, the line starts with the adapter, as it did", async () => {
+    const { command, pressed } = await byHandLine({
+      byHand: ["--terminal-login"],
+    });
+    expect(command).toBe(`${process.execPath} --terminal-login`);
+    expect(pressed).toContain("is run by hand");
   });
 
   test("a method that wrote no command line runs the agent binary with its own args", async () => {

@@ -439,8 +439,20 @@ export interface Leg {
    * somewhere other than the method it advertises, and the only part of it
    * this client can supply from the handshake is the program. Why a given
    * agent needs which words is that leg's to say.
+   *
+   * `program` is WHICH PROGRAM THOSE WORDS ARE TYPED AFTER, for an adapter
+   * that WRAPS the agent that signs in: it re-launches that agent to sign in,
+   * and typed by hand the adapter finds it on the person's own `PATH` rather
+   * than the one it was spawned with. Answered out of the environment THIS
+   * adapter was spawned with (the roster row's `env`, never this process's),
+   * because that is where the engine put the program it found. Absent, the
+   * words follow the adapter's own command, which is right for an adapter
+   * that signs in itself.
    */
-  readonly terminalAuth?: { readonly byHand: ReadonlyArray<string> };
+  readonly terminalAuth?: {
+    readonly byHand: ReadonlyArray<string>;
+    readonly program?: (env: Readonly<Record<string, string>>) => string;
+  };
   /**
    * Whether the title THIS frame carries is a PLACEHOLDER the adapter has not
    * refined yet — absent for an agent that names a call once and means it.
