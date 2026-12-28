@@ -44,24 +44,22 @@ Nothing on `EndpointSpec` is Promise-shaped.
 
 ## The dial leaf — `/dial`
 
-`@kolu/surface-daemon-supervisor/dial` carries exactly four things:
+`@kolu/surface-daemon-supervisor/dial` carries exactly three things:
 `dialSocket` (the unix-socket connect/error race, won once),
-`DaemonContractSkewError` plus its brand-checked `isContractSkewError`,
-`DaemonNotReplacedError` plus `isDaemonNotReplacedError`, and the
+`DaemonContractSkewError` plus its brand-checked `isContractSkewError`, and the
 `DaemonConnection` shape a handshake produces.
 
 | entry | carries | what it does not compile |
 | --- | --- | --- |
-| `@kolu/surface-daemon-supervisor/dial` | `dialSocket`, `DaemonContractSkewError`, `isContractSkewError`, `DaemonNotReplacedError`, `isDaemonNotReplacedError`, `DaemonConnection` | `endpoint.ts` — drivers, convergence, `osfacts-client` |
+| `@kolu/surface-daemon-supervisor/dial` | `dialSocket`, `DaemonContractSkewError`, `isContractSkewError`, `DaemonConnection` | `endpoint.ts` — drivers, convergence, `osfacts-client` |
 
-- `@kolu/padi-client/dial` needs the dial, the skew error and the connection
-  shape and nothing more, and it is the
+- `@kolu/padi-client/dial` needs those three and nothing more, and it is the
   entry an out-of-repo consumer hydrates on its own. What that consumer reaches,
   its `tsc` compiles.
 - Reaching them through the barrel instead compiles `endpoint.ts`: the drivers,
   the convergence probe, and through the process-identity seam
   `osfacts-client`, a second npins pin to graft and guard.
-- `endpoint.ts` imports them from the leaf and re-exports them, so the
+- `endpoint.ts` imports the three from the leaf and re-exports them, so the
   barrel's surface is unchanged. Its whole compile cost is `node:net` and
   `effect`.
 - `@kolu/padi-client`'s hydrate guard asserts that no bare daemon barrel is in
@@ -91,7 +89,7 @@ handshaken connection, and reports what it finds while it does.
 | [`SocketSquatterForeignError` · `isSocketSquatterForeignError(err)`](#socketsquatterforeignerror--issocketsquatterforeignerrorerr) | `.` | A foreign holder of the rendezvous socket, never killed. |
 | [`SocketProbeIndeterminateError` · `isSocketProbeIndeterminateError(err)`](#socketprobeindeterminateerror--issocketprobeindeterminateerrorerr) | `.` | A connect probe that timed out, proving nothing. |
 | [`DaemonContractSkewError` · `isContractSkewError(err)`](#daemoncontractskewerror--iscontractskewerrorerr) | `.`, `/dial` | The one typed connect rejection that proves incompatibility. |
-| [`DaemonNotReplacedError` · `isDaemonNotReplacedError(err)`](#daemonnotreplacederror--isdaemonnotreplacederrorerr) | `.`, `/dial` | A restart that could not prove which process to stop, and stopped nothing. |
+| [`DaemonNotReplacedError` · `isDaemonNotReplacedError(err)`](#daemonnotreplacederror--isdaemonnotreplacederrorerr) | `.` | A restart that could not prove which process to stop, and stopped no daemon. |
 | [`ENDPOINT_STATES` · `ENDPOINT_STATE_DOWN` · `isDownEndpointState(s)`](#endpoint_states--endpoint_state_down--isdownendpointstates) | `/states`, `.` | The state tuple and its down/terminal classification. |
 | [`DAEMON_NOT_REPLACED_REASONS` · `DaemonNotReplacedReason`](#daemon_not_replaced_reasons--daemonnotreplacedreason) | `/states`, `.` | The closed set of reasons a restart was refused. |
 
@@ -240,10 +238,15 @@ one `Effect`. `serializeRestart` returns a single-flight `triggerRestart`.
   (`DaemonContractSkewError.pid`, or `selfReportedPid`), a fresh handshake still
   reporting it, and a fresh OS reading naming it a holder of this socket. It is
   never this process.
-- When that proof cannot be completed, the recycle fails with
-  [`DaemonNotReplacedError`](#daemonnotreplacederror--isdaemonnotreplacederrorerr).
-  Nothing is killed, `reattach` does not run, and a held connection is
-  re-reported `connected`.
+- `recycle` runs that proof first, before `capture`: `ensure`'s decision with
+  nothing signalled, nothing spawned and no state reported, every probe
+  connection closed. When it cannot be completed, the recycle fails with
+  [`DaemonNotReplacedError`](#daemonnotreplacederror--isdaemonnotreplacederrorerr)
+  and `capture`, `drain` and `reattach` never run.
+- The kill proves again. When the daemon changed in between and that second
+  proof fails, the recycle fails with the same error after the drain: nothing is
+  killed, `reattach` does not run, and a held connection is re-reported
+  `connected`.
 - `triggerRestart` coalesces rather than queues: a second caller joins the
   restart already in flight and gets its outcome, instead of waiting and then
   running a second one.
@@ -370,8 +373,9 @@ from [`/dial`](#the-dial-leaf--dial).
 ### `DaemonNotReplacedError` · `isDaemonNotReplacedError(err)`
 
 A restart found a daemon serving its socket that answered the handshake as
-ours, and could not prove which process to stop, so it stopped nothing. It is
-also exported from [`/dial`](#the-dial-leaf--dial).
+ours, and could not prove which process to stop, so it stopped no daemon. It
+lives in `endpoint.ts` beside the endpoint's other refusals, and only the barrel
+exports it.
 
 | Field | What it is |
 | --- | --- |

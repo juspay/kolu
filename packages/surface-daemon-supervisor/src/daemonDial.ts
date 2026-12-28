@@ -1,7 +1,6 @@
 /**
  * **The supervisor's DIAL LEAF** — the socket dial, the contract-skew signal,
- * the shape a handshaken connection has, and the restart's not-replaced
- * refusal (the other typed failure a dial's caller narrows on). Nothing else.
+ * and the shape a handshaken connection has. Nothing else.
  *
  * It exists because of who else needs these three. `@kolu/padi-client/dial`
  * (`connectPadi`) needs exactly `dialSocket` + `DaemonContractSkewError` +
@@ -31,13 +30,7 @@
  * node dependency.)
  */
 
-import {
-  DAEMON_NOT_REPLACED_REASONS,
-  type DaemonNotReplacedReason,
-} from "./endpointStates.ts";
-
 export { dialSocket } from "./dialSocket.ts";
-export type { DaemonNotReplacedReason };
 
 /** `metadata` is present exactly when the endpoint declares a metadata type —
  *  absent (and typed absent) when it does not, so a metadata-less endpoint
@@ -111,81 +104,6 @@ export class DaemonContractSkewError extends Error {
     this.requiredVersion = versions.requiredVersion;
     this.pid = versions.pid;
   }
-}
-
-/**
- * A restart found a daemon serving its socket that answered the handshake as
- * ours, and could not PROVE which process to stop — so it stopped nothing.
- *
- * The replace verb ends on a different process or fails with this; it never
- * quietly keeps the old one. It is not the foreign-squatter refusal: the holder
- * spoke our contract. What it lacked is the kill law's proof — the daemon's own
- * pid, a fresh handshake still reporting it, and the OS naming that pid as a
- * holder of this exact socket. `reason` says which link was missing.
- */
-export class DaemonNotReplacedError extends Error {
-  readonly isDaemonNotReplaced = true as const;
-  /** The rendezvous socket the serving daemon holds. */
-  readonly socketPath: string;
-  /** Which part of the proof could not be completed. */
-  readonly reason: DaemonNotReplacedReason;
-  /** The pid the daemon reported, when it reported one. */
-  readonly pid?: number;
-  constructor(fields: {
-    socketPath: string;
-    reason: DaemonNotReplacedReason;
-    pid?: number;
-  }) {
-    super(
-      `the daemon serving ${fields.socketPath} was not replaced — ${notReplacedClause(fields.reason, fields.pid)}; nothing was stopped`,
-    );
-    this.name = "DaemonNotReplacedError";
-    this.socketPath = fields.socketPath;
-    this.reason = fields.reason;
-    this.pid = fields.pid;
-  }
-}
-
-/** The plain-words clause for each reason — derived from the field, never
- *  parsed back out of the message. */
-function notReplacedClause(
-  reason: DaemonNotReplacedReason,
-  pid: number | undefined,
-): string {
-  const who = pid === undefined ? "" : ` (pid ${pid})`;
-  switch (reason) {
-    case "no-self-report":
-      return "this supervisor cannot read a compatible daemon's own pid";
-    case "no-pid":
-      return "the daemon did not report its own pid";
-    case "pid-not-a-holder":
-      return `the pid the daemon reported${who} is not a holder of the socket by the OS's own reading`;
-    case "holders-unattributed":
-      return `the OS would not say which process holds the socket, so the daemon's pid${who} could not be checked`;
-    case "holder-is-self":
-      return "the daemon is served by this very process";
-  }
-}
-
-/** True iff `err` is a {@link DaemonNotReplacedError}. Brand-checked like
- *  {@link isContractSkewError}, and it attests every field the narrowed type
- *  promises — `reason` must be one of the closed set. */
-export function isDaemonNotReplacedError(
-  err: unknown,
-): err is DaemonNotReplacedError {
-  if (typeof err !== "object" || err === null) return false;
-  const e = err as {
-    isDaemonNotReplaced?: unknown;
-    socketPath?: unknown;
-    reason?: unknown;
-    pid?: unknown;
-  };
-  return (
-    e.isDaemonNotReplaced === true &&
-    typeof e.socketPath === "string" &&
-    (DAEMON_NOT_REPLACED_REASONS as readonly unknown[]).includes(e.reason) &&
-    (e.pid === undefined || (Number.isInteger(e.pid) && (e.pid as number) > 0))
-  );
 }
 
 /** True iff `err` is a `DaemonContractSkewError` — a genuine contract skew the

@@ -29,7 +29,11 @@ import {
   isDaemonNotReplacedError,
   isSocketSquatterForeignError,
 } from "./endpoint.ts";
-import { createEndpointForKoluTest as createEndpoint } from "./createEndpoint.kolu.testlib.ts";
+import {
+  createEndpointForKoluTest as createEndpoint,
+  readProcessStateForKoluTests,
+  readSocketHoldersForKoluTests,
+} from "./createEndpoint.kolu.testlib.ts";
 // The ONE pin in this file that does not want kolu's real osfacts reader: it
 // fakes the OS answer, so it reaches past the kolu adapter for the general
 // helper and supplies `readSocketHolders` itself.
@@ -58,6 +62,7 @@ type Identity = { staleKey: string };
 type Meta = { contractVersion: string };
 
 const servers: Server[] = [];
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const children: number[] = [];
 
 afterEach(async () => {
@@ -741,7 +746,14 @@ describeDaemon(
     async function heldCompatibleHolder(opts: {
       reportedPid?: (holderPid: number) => number;
       withSelfReport?: boolean;
+      /** The spec reads the daemon's own pid, and the daemon reports none. */
+      reportsNoPid?: boolean;
       gate?: string;
+      /** After boot, the OS stops naming who holds the socket (darwin's usual
+       *  answer), while the daemon keeps serving. */
+      blindAfterBoot?: boolean;
+      /** The daemon exits during the restart's first probe — between passes. */
+      exitsAtFirstRestartProbe?: boolean;
     }) {
       const d = dir();
       const socketPath = join(d, "pty.sock");
@@ -754,9 +766,20 @@ describeDaemon(
       let spawns = 0;
       const fresh = freshDaemon(socketPath);
       const { lines, log } = recordingLog();
-      const endpoint = createEndpoint<string, Identity, PidMeta>({
+      // Both knobs act only once boot has adopted the holder.
+      let booted = false;
+      let exitArmed = opts.exitsAtFirstRestartProbe === true;
+      const endpoint = createEndpointForTest<string, Identity, PidMeta>({
         hostId: "local",
         home: { dir: d, gatePath, socketPath },
+        readSocketHolders: (path) =>
+          booted && opts.blindAfterBoot
+            ? Effect.succeed({
+                kind: "unattributed" as const,
+                detail: "the holder search could not complete",
+              })
+            : readSocketHoldersForKoluTests(path),
+        readProcessState: readProcessStateForKoluTests,
         policy: NOT_DRAINABLE,
         probe: () => fromAsync(async () => null),
         driver: {
@@ -768,6 +791,13 @@ describeDaemon(
         connect: () =>
           fromAsync(async () => {
             if (!isHolderLive(holderPid)) return pidConn("FRESH", 424242);
+            if (booted && exitArmed) {
+              // This probe still answers as the old daemon — and the daemon is
+              // gone before anything can act on the answer.
+              exitArmed = false;
+              process.kill(holderPid, "SIGKILL");
+              while (isHolderLive(holderPid)) await delay(5);
+            }
             const c = pidConn(`OLD-${probes.length}`, reported);
             probes.push(c);
             return c;
@@ -777,7 +807,8 @@ describeDaemon(
           : {
               selfReportedPid: (
                 c: DaemonConnection<string, Identity, PidMeta>,
-              ) => c.metadata.pid,
+              ): number | undefined =>
+                opts.reportsNoPid ? undefined : c.metadata.pid,
             }),
         log,
         onStatus: (_h, s) => statuses.push(s),
@@ -792,6 +823,7 @@ describeDaemon(
       expect(boot.kind).toBe("adopted-resident");
       const held = endpoint.current() as PidConn;
       expect(held.client).toBe("OLD-0");
+      booted = true;
       return {
         endpoint,
         holderPid,
@@ -873,18 +905,25 @@ describeDaemon(
       expect(err.reason).toBe("no-self-report");
     });
 
-    it("recycle() on a refusal never reattaches and hands the error to its caller", {
+    it("recycle() on a refusal never captures, drains or reattaches — the proof refuses first — and hands the error to its caller", {
       timeout: 15_000,
     }, async () => {
       const f = await heldCompatibleHolder({ withSelfReport: false });
-      let reattached = 0;
+      const ran: string[] = [];
+      const statusesBefore = f.statuses.length;
 
       const err = await Effect.runPromise(
         recycle(f.endpoint, {
-          ...destructiveRecycleSteps<string, Identity, PidMeta>(),
+          capture: Effect.sync(() => {
+            ran.push("capture");
+          }),
+          drain: () =>
+            Effect.sync(() => {
+              ran.push("drain");
+            }),
           reattach: () =>
             Effect.sync(() => {
-              reattached += 1;
+              ran.push("reattach");
             }),
         }),
       ).then(
@@ -894,9 +933,17 @@ describeDaemon(
         (caught: unknown) => caught,
       );
 
-      expect(reattached).toBe(0);
+      expect(ran).toEqual([]);
       expect(isHolderLive(f.holderPid)).toBe(true);
       expect(isDaemonNotReplacedError(err)).toBe(true);
+      // The proof reports no state of its own, leaves the held connection
+      // alone, and closes every probe connection it opened.
+      expect(f.statuses.length).toBe(statusesBefore);
+      expect(f.endpoint.current()).toBe(f.held);
+      expect(f.held.disposed()).toBe(0);
+      for (const probe of f.probes.slice(1)) {
+        expect(probe.disposed()).toBeGreaterThan(0);
+      }
     });
 
     it("a refused restart under the restart hold ends on the true state — still connected", {

@@ -67,6 +67,10 @@ export function recycle<C, I, Ctx, M = undefined>(
   steps: RestartSteps<C, I, Ctx, M>,
 ): Effect.Effect<void, unknown> {
   return Effect.gen(function* () {
+    // Prove first: a restart that `ensure` would refuse fails HERE, before the
+    // caller's capture and drain have touched anything. `ensure` proves again
+    // before it stops anything — the daemon can change in between.
+    yield* endpointPrivate(endpoint).proveReplaceable;
     const ctx = yield* steps.capture;
     yield* steps.drain(ctx);
     yield* endpointPrivate(endpoint).ensure;
