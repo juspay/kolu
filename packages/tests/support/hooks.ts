@@ -434,7 +434,7 @@ function padiGate(): string {
 
 /** The kaval gate path for THIS worker — `kaval.pid` beside padi's kaval socket.
  *  Read-only counterpart to `killKavalDaemon`'s gate resolution. */
-function kavalGate(): string {
+export function kavalGate(): string {
   return withWorkerRuntimeDir(() =>
     path.join(path.dirname(padiKavalSocketPath(padiStateDir)), "kaval.pid"),
   );

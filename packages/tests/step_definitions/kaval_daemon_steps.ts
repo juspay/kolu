@@ -9,9 +9,11 @@
  */
 
 import * as assert from "node:assert";
+import * as fs from "node:fs";
 import { Then, When } from "@cucumber/cucumber";
 import {
   isPidLive,
+  kavalGate,
   killKavalDaemon,
   readKavalGatePid,
   readPadiGatePid,
@@ -284,6 +286,90 @@ Then(
         `the recycled kaval's gate pid ${current} names no live process`,
       );
     }
+  },
+);
+
+/** The captured kaval pid, or a loud failure naming the step that captures it. */
+function capturedKaval(world: KoluWorld): number {
+  if (world.capturedKavalPid === undefined) {
+    throw new Error(
+      "no captured kaval pid — run 'I capture the padi and kaval daemon pids' first",
+    );
+  }
+  return world.capturedKavalPid;
+}
+
+/** Read this worker's kaval gate as text, asserting it still names `pid` — every
+ *  record-damage step below damages the record of the daemon it captured, never
+ *  a gate some other process wrote in between. */
+function gateNaming(pid: number): string {
+  const body = fs.readFileSync(kavalGate(), "utf8");
+  assert.strictEqual(
+    Number.parseInt(body, 10),
+    pid,
+    `the kaval gate names ${JSON.stringify(body)}, not the captured pid ${pid}`,
+  );
+  return body;
+}
+
+// The record a clock step leaves: the pid is right, the start instant can no
+// longer match any reading of the live process.
+When(
+  "the kaval daemon's pid record is given a start time that cannot match",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    gateNaming(pid);
+    fs.writeFileSync(kavalGate(), `${pid}\t1\n`);
+  },
+);
+
+// A present record with nothing usable in it — the reader answers `malformed`,
+// and the daemon leaves a PRESENT file alone, so the restart meets a serving
+// daemon no record names.
+When(
+  "the kaval daemon's pid record is emptied",
+  async function (this: KoluWorld) {
+    gateNaming(capturedKaval(this));
+    fs.truncateSync(kavalGate(), 0);
+  },
+);
+
+// What an age-based temp cleaner does: the regular file goes, the socket stays.
+When(
+  "the kaval daemon's pid record is removed",
+  async function (this: KoluWorld) {
+    gateNaming(capturedKaval(this));
+    fs.unlinkSync(kavalGate());
+  },
+);
+
+Then("the captured kaval process is gone", async function (this: KoluWorld) {
+  const pid = capturedKaval(this);
+  const deadline = Date.now() + POLL_TIMEOUT;
+  while (isPidLive(pid) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (isPidLive(pid)) {
+    throw new Error(
+      `the captured kaval process ${pid} is still running — the restart kept the old daemon instead of replacing it`,
+    );
+  }
+});
+
+Then(
+  "the kaval daemon's pid record comes back naming the same pid",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    let current: number | undefined;
+    const deadline = Date.now() + POLL_TIMEOUT;
+    do {
+      current = readKavalGatePid();
+      if (current === pid) return;
+      await new Promise((r) => setTimeout(r, 100));
+    } while (Date.now() < deadline);
+    throw new Error(
+      `the kaval gate was not restored — it reads ${String(current)}, expected the serving daemon ${pid}`,
+    );
   },
 );
 
