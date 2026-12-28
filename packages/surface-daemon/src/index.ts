@@ -101,6 +101,7 @@ export {
   confirmHeldGate,
   type GateAcquisition,
   type GateIdentityRead,
+  type GateReassertion,
   gateIdentity,
   gatePid,
   identitiesMatch,

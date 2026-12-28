@@ -502,7 +502,8 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
       capture: Effect.void,
       drain: () =>
         Effect.promise(
-          () => new Promise<void>((resolve) => fake.server.close(() => resolve())),
+          () =>
+            new Promise<void>((resolve) => fake.server.close(() => resolve())),
         ),
       reattach: () => Effect.void,
     };

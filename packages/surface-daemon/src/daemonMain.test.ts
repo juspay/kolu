@@ -8,7 +8,13 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,6 +36,7 @@ import {
   isHolderLive,
   liveHolderPid,
   type ReadProcessIdentity,
+  socketServeState,
 } from "./pidGate.ts";
 import { DAEMON_BIND_PID_ENV } from "./runTie.ts";
 
@@ -587,6 +594,146 @@ describe("daemonMain — anchor self-reap", () => {
     expect(liveHolder(home.gatePath)).toBe(process.pid); // still serving
     ac.abort();
     expect(await exitP).toEqual({ kind: "shutdown", reason: "abort" });
+  });
+});
+
+// ── The gate re-assert ──────────────────────────────────────────────────────
+// A serving daemon keeps its record: when the gate FILE goes (an age-based temp
+// cleaner) while the socket lives, the daemon links its own identity back on
+// the anchor poll's cadence. A present file is never touched.
+describe("daemonMain — a serving daemon keeps its pid record", () => {
+  /** A logger that keeps every line, so a pin can count what it said. */
+  function recording(): {
+    log: Logger;
+    lines: Array<{ level: string; msg: string }>;
+  } {
+    const lines: Array<{ level: string; msg: string }> = [];
+    const at = (level: string) => (_obj: unknown, msg: string) => {
+      lines.push({ level, msg });
+    };
+    return {
+      lines,
+      log: {
+        debug: at("debug"),
+        info: at("info"),
+        warn: at("warn"),
+        error: at("error"),
+      },
+    };
+  }
+
+  it("a removed gate file is linked back, naming this same process — and the daemon keeps serving", async () => {
+    const { home } = paths();
+    const { log, lines } = recording();
+    let ready!: () => void;
+    const readyP = new Promise<void>((r) => {
+      ready = r;
+    });
+    const ac = new AbortController();
+    const exitP = daemonMain({
+      home,
+      ...noSurface,
+      anchor: unanchored,
+      anchorPollMs: 10,
+      lifetime: { kind: "forever" },
+      log,
+      signal: ac.signal,
+      onReady: () => ready(),
+    });
+    await readyP;
+
+    rmSync(home.gatePath);
+    await vi.waitFor(() => expect(liveHolder(home.gatePath)).toBe(process.pid));
+    expect(
+      lines.filter(
+        (l) => l.level === "warn" && l.msg.includes("gate file was removed"),
+      ),
+    ).toHaveLength(1);
+    expect(await socketServeState(home.socketPath)).toBe("serving");
+
+    ac.abort();
+    expect(await exitP).toEqual({ kind: "shutdown", reason: "abort" });
+    expect(existsSync(home.gatePath)).toBe(false); // released as its own
+  });
+
+  it("re-creates nothing when the whole home is gone (the socket went with it)", async () => {
+    const { home } = paths();
+    let polls = 0;
+    let ready!: () => void;
+    const readyP = new Promise<void>((r) => {
+      ready = r;
+    });
+    const ac = new AbortController();
+    const exitP = daemonMain({
+      home,
+      ...noSurface,
+      anchor: () => {
+        polls += 1;
+        return undefined;
+      },
+      anchorPollMs: 10,
+      lifetime: { kind: "forever" },
+      log: silentLog,
+      signal: ac.signal,
+      onReady: () => ready(),
+    });
+    await readyP;
+
+    rmSync(home.dir, { recursive: true, force: true });
+    const seen = polls;
+    await vi.waitFor(() => expect(polls).toBeGreaterThan(seen + 4));
+    expect(existsSync(home.dir)).toBe(false);
+    expect(existsSync(home.gatePath)).toBe(false);
+
+    ac.abort();
+    expect(await exitP).toEqual({ kind: "shutdown", reason: "abort" });
+  });
+});
+
+describeDaemon("daemonMain — a present record is never overwritten", () => {
+  it("leaves a gate naming another live process untouched, and says so once", async () => {
+    const { home } = paths();
+    const lines: Array<{ level: string; msg: string }> = [];
+    const at = (level: string) => (_obj: unknown, msg: string) => {
+      lines.push({ level, msg });
+    };
+    let polls = 0;
+    let ready!: () => void;
+    const readyP = new Promise<void>((r) => {
+      ready = r;
+    });
+    const ac = new AbortController();
+    const exitP = daemonMain({
+      home,
+      ...noSurface,
+      anchor: () => {
+        polls += 1;
+        return undefined;
+      },
+      anchorPollMs: 10,
+      lifetime: { kind: "forever" },
+      log: {
+        debug: at("debug"),
+        info: at("info"),
+        warn: at("warn"),
+        error: at("error"),
+      },
+      signal: ac.signal,
+      onReady: () => ready(),
+    });
+    await readyP;
+
+    const other = liveChild().pid;
+    const body = `${other}\t${startTime(other)}\n`;
+    writeFileSync(home.gatePath, body);
+    const seen = polls;
+    await vi.waitFor(() => expect(polls).toBeGreaterThan(seen + 4));
+    expect(readFileSync(home.gatePath, "utf8")).toBe(body);
+    expect(lines.filter((l) => l.level === "error")).toHaveLength(1);
+
+    ac.abort();
+    expect(await exitP).toEqual({ kind: "shutdown", reason: "abort" });
+    expect(readFileSync(home.gatePath, "utf8")).toBe(body); // not ours to release
   });
 });
 

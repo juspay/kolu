@@ -137,6 +137,16 @@ const ANCHOR_POLL_MS = 5_000;
  *  second confirm costs one interval and rules the transient out. */
 const ANCHOR_MISSES_TO_EXIT = 2;
 
+/** Is `path` a socket inode right now? Any `lstat` failure is "no" — the
+ *  re-assert only acts on a socket it can see. */
+function isSocketInode(path: string): boolean {
+  try {
+    return lstatSync(path).isSocket();
+  } catch {
+    return false;
+  }
+}
+
 /** Is `path` PROVEN absent — `lstat` failed with ENOENT? Reaping requires
  *  proof, and only ENOENT is proof: any other failure (EACCES, EIO, ENOTDIR)
  *  means "I could not read whether it exists", which is the opposite of proof
@@ -328,6 +338,9 @@ export async function daemonMain(spec: DaemonSpec): Promise<DaemonExit> {
       lifetime,
       anchor,
       anchorPollMs: spec.anchorPollMs,
+      gate,
+      gatePath,
+      socketPath,
       external: signal,
       fault: spec.faultSignal,
       log,
@@ -384,6 +397,11 @@ function waitForShutdown(opts: {
   lifetime: DaemonLifetime;
   anchor: () => string | undefined;
   anchorPollMs: number | undefined;
+  /** The gate this daemon holds, re-asserted on the anchor poll's cadence while
+   *  it serves ({@link DaemonSpec.gate}'s `reassert`). */
+  gate: Extract<GateAcquisition, { kind: "acquired" }>;
+  gatePath: string;
+  socketPath: string;
   external?: AbortSignal;
   /** The owned-runtime-fault arm ({@link DaemonSpec.faultSignal}) — same
    *  abort mechanics as `external`, different reason, non-zero exit code. */
@@ -401,7 +419,7 @@ function waitForShutdown(opts: {
    *  meet the kernel's default disposition (observed as exit 143). */
   alreadyOver: boolean;
 } {
-  const { lifetime, anchor, anchorPollMs, external, fault, log } = opts;
+  const { lifetime, anchor, anchorPollMs, external, fault, log, gate } = opts;
   // Fail fast at CONSUMPTION, not only at the env boundary: a direct caller can
   // construct `{ kind: "boundToPid", pid }` with any number, and an invalid pid
   // (0, negative, fractional, out of range) would be silently reclassified — a
@@ -508,6 +526,58 @@ function waitForShutdown(opts: {
       });
     };
     registerAnchorTrigger();
+
+    // The GATE RE-ASSERT — a serving daemon keeps its record. Something that
+    // removes the regular gate file while the socket lives (an age-based temp
+    // cleaner) would otherwise leave the daemon serving with no record, and every
+    // reader of the gate unable to name it for the rest of its life. On the anchor
+    // poll's cadence, while the socket path is still a socket inode (so a removed
+    // home is never re-created), the held gate is linked back by the same atomic
+    // claim that took it. A PRESENT file is never touched — this never overwrites
+    // or fights another holder; it says so once per episode and leaves it.
+    const registerGateReassert = (): void => {
+      let reportedNotOurs = false;
+      registerPoll(anchorPollMs ?? ANCHOR_POLL_MS, () => {
+        if (!isSocketInode(opts.socketPath)) return;
+        try {
+          const outcome = gate.reassert();
+          switch (outcome.kind) {
+            case "intact":
+              reportedNotOurs = false;
+              return;
+            case "restored":
+              reportedNotOurs = false;
+              log.warn(
+                { gatePath: opts.gatePath, pid: process.pid },
+                "gate file was removed; restored",
+              );
+              return;
+            case "not-ours":
+              if (reportedNotOurs) return;
+              reportedNotOurs = true;
+              log.error(
+                {
+                  gatePath: opts.gatePath,
+                  pid: process.pid,
+                  recorded: outcome.recorded,
+                },
+                "gate file no longer names this serving daemon — leaving it as it is (never overwriting a record that is not ours)",
+              );
+              return;
+            default:
+              outcome satisfies never;
+          }
+        } catch (err) {
+          if (reportedNotOurs) return;
+          reportedNotOurs = true;
+          log.error(
+            { gatePath: opts.gatePath, pid: process.pid, err: String(err) },
+            "gate re-assert failed — the daemon keeps serving without restoring its record",
+          );
+        }
+      });
+    };
+    registerGateReassert();
 
     // Lifetime-specific shutdown trigger, dispatched EXHAUSTIVELY over the union
     // (mirroring `daemonExitCode`'s fence) — the signal + external-abort triggers

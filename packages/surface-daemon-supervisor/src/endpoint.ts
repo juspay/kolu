@@ -342,6 +342,32 @@ export function isSocketProbeIndeterminateError(
  *  foreign-refusal arms are identical across both. */
 type GatelessSkewPolicy = "recycle" | "refuse";
 
+/** What the gate record read was, when it named NO serving daemon — one member
+ *  per arm of the reader that answers "no holder". Carried as a value from the
+ *  reader to the gate-less recovery, so the recovery's journal line says WHY the
+ *  record could not name the daemon it then found serving (never a second read
+ *  of the gate). */
+type GateRecordMiss =
+  /** No gate file. */
+  | "absent"
+  /** A gate file whose body has no valid leading pid (empty, garbage). */
+  | "malformed"
+  /** The recorded pid is no longer a live process. */
+  | "pid-gone"
+  /** Alive, start instant differs, and the kernel does not show that pid
+   *  holding the socket — a reused pid, or not the holder. */
+  | "start-mismatch-not-holder"
+  /** Alive, start instant differs, and the OS would not say who holds the socket. */
+  | "start-mismatch-unattributed"
+  /** A legacy one-field gate naming a live pid whose socket is not serving. */
+  | "legacy-not-serving";
+
+/** The gate reader's answer: the pid a gate names as its serving daemon, or why
+ *  it names none. */
+type GateHolderRead =
+  | { kind: "holder"; pid: number }
+  | { kind: "none"; record: GateRecordMiss };
+
 export interface EndpointSpec<
   C,
   I,
@@ -428,7 +454,9 @@ export interface EndpointSpec<
    * {@link DaemonNotReplacedError} (`no-self-report`) rather than adopt.
    * A skewed daemon carries its pid on {@link DaemonContractSkewError} instead.
    */
-  selfReportedPid?: (connection: DaemonConnection<C, I, M>) => number | undefined;
+  selfReportedPid?: (
+    connection: DaemonConnection<C, I, M>,
+  ) => number | undefined;
   log: Logger;
   /** Called on every state transition — the supervisor publishes it. */
   onStatus(hostId: string, status: EndpointStatus<I, M>): void;
@@ -721,17 +749,23 @@ export function createEndpoint<
   // wedges on `connecting` (R4-2). This wrapper is the only spelled path to
   // the probe from boot policies.
   //
-  // Identity law: two-field ±2 s match / one-field kill-0, then for one-field
-  // only an exhaustive {@link SocketServeState} fold:
+  // Identity law (two-field): a gate names its daemon when the recorded pid is
+  // alive AND either its start instant matches (±2 s — the only witness before a
+  // socket is bound, so identity is truth even mid-boot) OR the kernel shows that
+  // pid holding the gate's own socket. The second witness is what keeps a
+  // wall-clock step after boot from un-naming a serving daemon for the rest of
+  // its life; a reused pid holds no socket of ours, so it is never named.
+  // One-field: kill-0, then an exhaustive {@link SocketServeState} fold:
   //   serving       → occupied (safe kill/adopt target)
   //   dead / absent → not a safe target (stale / mid-boot); do not SIGTERM
   //   indeterminate → fail loud (never kill / unlink / spawn) with the gate
   //                   observation retained (R4-1)
-  // Two-field identity is truth even mid-boot (socket not yet accepting).
+  // When no holder is named, the answer carries WHY ({@link GateRecordMiss}), so
+  // the gate-less recovery's journal line can say what the record read was.
   const liveServingHolder = (rv: {
     gatePath: string;
     socketPath: string;
-  }): Effect.Effect<number | undefined, Error> =>
+  }): Effect.Effect<GateHolderRead, Error> =>
     liveServingHolderProbe(rv).pipe(
       Effect.tapError(() =>
         Effect.sync(() => {
@@ -754,8 +788,12 @@ export function createEndpoint<
   const liveServingHolderProbe = (rv: {
     gatePath: string;
     socketPath: string;
-  }): Effect.Effect<number | undefined, Error> =>
+  }): Effect.Effect<GateHolderRead, Error> =>
     Effect.gen(function* () {
+      const none = (record: GateRecordMiss): GateHolderRead => ({
+        kind: "none",
+        record,
+      });
       // One gate read + one identity resolve — never reassemble pid from a
       // second file read that can race a rewrite (fact-check: wrong SIGTERM).
       // Three-way law (A1-1): absent/malformed → no holder; unreadable → FAIL.
@@ -765,7 +803,7 @@ export function createEndpoint<
           break;
         case "absent":
         case "malformed":
-          return undefined;
+          return none(recorded.kind);
         case "unreadable":
           return yield* Effect.fail(
             new Error(
@@ -789,24 +827,82 @@ export function createEndpoint<
         // used to be an `Effect.tryPromise`-not-`Effect.promise` argument in
         // prose; it is the signature now.
         const current = yield* spec.readProcessIdentity(recorded.pid);
-        if (
-          current === undefined ||
-          !identitiesMatch(
-            { pid: recorded.pid, startUnixUs: recorded.startUnixUs },
-            current,
-          )
-        ) {
-          return undefined;
+        const line = {
+          hostId: spec.hostId,
+          gatePath: rv.gatePath,
+          holderPid: recorded.pid,
+        };
+        if (current === undefined) {
+          spec.log.info(line, "the gate names a pid that is gone");
+          return none("pid-gone");
         }
-        // Two-field: identity is truth even when the socket is not accepting.
-        return recorded.pid;
+        const recordedIdentity = {
+          pid: recorded.pid,
+          startUnixUs: recorded.startUnixUs,
+        };
+        // Two-field match: identity is truth even when the socket is not accepting.
+        if (identitiesMatch(recordedIdentity, current)) {
+          return { kind: "holder", pid: recorded.pid };
+        }
+        // Alive, start differs: a reused pid, or the clock moved under a daemon
+        // that is still serving. The kernel decides — a fresh reading of who holds
+        // THIS gate's socket. A failed read stays a failure (`liveServingHolder`
+        // reports `dead`, then rethrows).
+        const starts = {
+          recordedStartUnixUs: recorded.startUnixUs,
+          currentStartUnixUs: current.startUnixUs,
+        };
+        const reading = yield* spec.readSocketHolders(rv.socketPath);
+        switch (reading.kind) {
+          case "held":
+            if (reading.holders.some((h) => h.pid === recorded.pid)) {
+              spec.log.warn(
+                { ...line, ...starts, socketPath: rv.socketPath },
+                "the gate's start instant no longer matches its pid — clock moved; the kernel shows this pid holding the socket",
+              );
+              return { kind: "holder", pid: recorded.pid };
+            }
+            spec.log.warn(
+              {
+                ...line,
+                ...starts,
+                socketPath: rv.socketPath,
+                holders: reading.holders.map((h) => h.pid),
+              },
+              "the gate's start instant no longer matches its pid, and the kernel does not show it holding the socket — pid reused or not the holder",
+            );
+            return none("start-mismatch-not-holder");
+          case "none":
+            spec.log.warn(
+              { ...line, ...starts, socketPath: rv.socketPath, holders: [] },
+              "the gate's start instant no longer matches its pid, and nothing holds the socket — pid reused or not the holder",
+            );
+            return none("start-mismatch-not-holder");
+          case "unattributed":
+            spec.log.warn(
+              {
+                ...line,
+                ...starts,
+                socketPath: rv.socketPath,
+                detail: reading.detail,
+              },
+              "the gate's start instant no longer matches its pid, and the OS would not say who holds the socket — not naming it",
+            );
+            return none("start-mismatch-unattributed");
+          default: {
+            const _exhaustive: never = reading;
+            return yield* Effect.fail(
+              new Error(`unreachable socket reading: ${String(_exhaustive)}`),
+            );
+          }
+        }
       }
 
-      if (!isHolderLive(recorded.pid)) return undefined;
+      if (!isHolderLive(recorded.pid)) return none("pid-gone");
       const state: SocketServeState = yield* serveStateOf(rv.socketPath);
       switch (state) {
         case "serving":
-          return recorded.pid;
+          return { kind: "holder", pid: recorded.pid };
         case "dead":
         case "absent":
           spec.log.warn(
@@ -820,7 +916,7 @@ export function createEndpoint<
               "treating gate as stale (not killing the pid: it may be an unrelated " +
               "reused pid)",
           );
-          return undefined;
+          return none("legacy-not-serving");
         case "indeterminate":
           return yield* Effect.fail(
             new SocketProbeIndeterminateError(rv, recorded.pid),
@@ -929,13 +1025,14 @@ export function createEndpoint<
               return Effect.fail(err);
             }),
             Effect.flatMap((holder) => {
-              if (holder === undefined) {
+              if (holder.kind === "none") {
                 spec.log.warn(
                   {
                     hostId: spec.hostId,
                     socketPath: primaryRv.socketPath,
                     gatePath: primaryRv.gatePath,
                     trigger: err.evidence.trigger,
+                    gateRecord: holder.record,
                   },
                   "a peer proved unspeakable at our rendezvous, but no gate of ours names a verified holder — refusing to treat a stranger as our daemon",
                 );
@@ -945,7 +1042,7 @@ export function createEndpoint<
                 new UnspeakablePeerError({
                   socketPath: primaryRv.socketPath,
                   gatePath: primaryRv.gatePath,
-                  pid: holder,
+                  pid: holder.pid,
                   evidence: err.evidence,
                   cause: err,
                 }),
@@ -1223,10 +1320,13 @@ export function createEndpoint<
   //   the re-decision loop retries it, and only a holder that stays unreachable across
   //   EVERY attempt reaches the tail's `freeOrFailLoud`, which THROWS
   //   `SocketSquatterForeignError` on a still-accepting socket.
+  //   `gateRecord` is what the gate reader saw — why no record named a holder —
+  //   and rides every line the recovery writes once it finds the socket serving.
   const recoverGatelessSquatter = <O extends "adopted" | "refused">(
     rv: { gatePath: string; socketPath: string },
     connect: () => Effect.Effect<DaemonConnection<C, I, M>, Error>,
     d: GatelessDisposition<O>,
+    gateRecord: GateRecordMiss,
   ): Effect.Effect<O | "free" | "recycled", Error> =>
     Effect.gen(function* () {
       // The missing proof of the LAST pass, if its daemon answered as ours and
@@ -1276,6 +1376,7 @@ export function createEndpoint<
               hostId: spec.hostId,
               socketPath: rv.socketPath,
               detail: reading.detail,
+              gateRecord,
             },
             "the OS would not name the rendezvous socket's holder — resolving the socket safely rather than guessing",
           );
@@ -1304,7 +1405,14 @@ export function createEndpoint<
         // (Empty only for the replace verb's unattributed reading.)
         const holders = reading.kind === "held" ? reading.holders : [];
         const holderPids = holders.map((h) => h.pid);
-        const pass: RecoveryPass = { rv, connect, reading, holderPids, attempt };
+        const pass: RecoveryPass = {
+          rv,
+          connect,
+          reading,
+          holderPids,
+          attempt,
+          gateRecord,
+        };
 
         // Prove what the holder is, reusing the adopt path's three-way handshake
         // verdict (the dial targets `rv.socketPath`; the pids are LOG CONTEXT — a SET,
@@ -1327,6 +1435,7 @@ export function createEndpoint<
               socketPath: rv.socketPath,
               holders: holderPids,
               attempt,
+              gateRecord,
             },
             "gate-less holder did not complete the handshake this pass (non-skew, not proven foreign) — re-deciding rather than branding it foreign",
           );
@@ -1380,7 +1489,7 @@ export function createEndpoint<
       // No reading handed over here, deliberately: reaching this line means the
       // holder changed under us on every pass, so the last reading we took is by
       // construction STALE. The tail takes a fresh one.
-      return yield* d.exhausted(rv, lastUnproven);
+      return yield* d.exhausted(rv, lastUnproven, gateRecord);
     });
 
   // A recovery pass's facts, handed to the disposition and to the kill proof so
@@ -1391,6 +1500,7 @@ export function createEndpoint<
     reading: SocketOccupancy;
     holderPids: number[];
     attempt: number;
+    gateRecord: GateRecordMiss;
   };
 
   // The link of the kill proof a pass could not complete, and the pid the daemon
@@ -1427,6 +1537,7 @@ export function createEndpoint<
     exhausted(
       rv: { gatePath: string; socketPath: string },
       last: Unproven | undefined,
+      gateRecord: GateRecordMiss,
     ): Effect.Effect<"free", Error>;
   }
 
@@ -1469,6 +1580,7 @@ export function createEndpoint<
         holders: pass.holderPids,
         reportedPid,
         attempt: pass.attempt,
+        gateRecord: pass.gateRecord,
         ...extra,
       });
       const unproven = (
@@ -1479,7 +1591,9 @@ export function createEndpoint<
         return {
           kind: "redecide",
           unproven:
-            reportedPid === undefined ? { reason } : { reason, pid: reportedPid },
+            reportedPid === undefined
+              ? { reason }
+              : { reason, pid: reportedPid },
         };
       };
       const notNamed = (reading: SocketOccupancy): DaemonNotReplacedReason =>
@@ -1558,6 +1672,7 @@ export function createEndpoint<
             hostId: spec.hostId,
             socketPath: pass.rv.socketPath,
             holders: pass.holderPids,
+            gateRecord: pass.gateRecord,
           },
           "gate-less holder speaks a compatible contract — adopting it (PTYs preserved)",
         );
@@ -1573,6 +1688,7 @@ export function createEndpoint<
             holders: pass.holderPids,
             daemonVersion: err.daemonVersion,
             requiredVersion: err.requiredVersion,
+            gateRecord: pass.gateRecord,
           },
           why === "refuse-policy"
             ? "gate-less survivor is a contract skew under a REFUSE policy — leaving it " +
@@ -1593,6 +1709,7 @@ export function createEndpoint<
   // narrows on. Nothing has been signalled when this runs.
   const refuseReplace = (
     rv: { gatePath: string; socketPath: string },
+    gateRecord: GateRecordMiss,
     reason: DaemonNotReplacedReason,
     pid?: number,
   ): Effect.Effect<never, Error> =>
@@ -1608,6 +1725,7 @@ export function createEndpoint<
           socketPath: rv.socketPath,
           reason,
           reportedPid: pid,
+          gateRecord,
         },
         `restart refused: ${err.message}`,
       );
@@ -1628,7 +1746,9 @@ export function createEndpoint<
         // decision, so the endpoint's held connection is the only one left open.
         const pid = read?.(c);
         c.dispose();
-        if (read === undefined) return refuseReplace(pass.rv, "no-self-report");
+        if (read === undefined) {
+          return refuseReplace(pass.rv, pass.gateRecord, "no-self-report");
+        }
         return stopProvenDaemon(
           pass,
           "adopted",
@@ -1646,9 +1766,14 @@ export function createEndpoint<
           daemonVersion: err.daemonVersion,
           requiredVersion: err.requiredVersion,
         });
-        return refuseReplace(pass.rv, "holder-is-self", process.pid);
+        return refuseReplace(
+          pass.rv,
+          pass.gateRecord,
+          "holder-is-self",
+          process.pid,
+        );
       }),
-    exhausted: (rv, last) =>
+    exhausted: (rv, last, gateRecord) =>
       last === undefined
         ? freeOrFailLoud(rv)
         : Effect.gen(function* () {
@@ -1658,9 +1783,16 @@ export function createEndpoint<
               case "absent":
                 return "free" as const;
               case "indeterminate":
-                return yield* Effect.fail(new SocketProbeIndeterminateError(rv));
+                return yield* Effect.fail(
+                  new SocketProbeIndeterminateError(rv),
+                );
               case "serving":
-                return yield* refuseReplace(rv, last.reason, last.pid);
+                return yield* refuseReplace(
+                  rv,
+                  gateRecord,
+                  last.reason,
+                  last.pid,
+                );
               default: {
                 const _exhaustive: never = state;
                 return yield* Effect.fail(
@@ -1804,7 +1936,8 @@ export function createEndpoint<
       // both came from the primary rendezvous (`probeCorroborated`), so that is the
       // gate whose answer can be compared to `peer.pid` at all. Re-reading a
       // different rendezvous would compare two unrelated facts.
-      const holder = yield* liveServingHolder(primaryRv);
+      const read = yield* liveServingHolder(primaryRv);
+      const holder = read.kind === "holder" ? read.pid : undefined;
       if (holder === undefined || holder !== peer.pid) {
         spec.log.warn(
           {
@@ -1869,8 +2002,9 @@ export function createEndpoint<
     rv: { gatePath: string; socketPath: string },
     connect: () => Effect.Effect<DaemonConnection<C, I, M>, Error>,
     d: GatelessDisposition<O>,
+    gateRecord: GateRecordMiss,
   ): Effect.Effect<O | "free" | "recycled", Error> =>
-    recoverGatelessSquatter(rv, connect, d).pipe(
+    recoverGatelessSquatter(rv, connect, d, gateRecord).pipe(
       Effect.tapError((err) =>
         Effect.sync(() => {
           if (isDaemonNotReplacedError(err)) {
@@ -2099,10 +2233,10 @@ export function createEndpoint<
         });
       emit({ state: "connecting" });
       const primaryHolder = yield* liveServingHolder(primaryRv);
-      if (primaryHolder !== undefined) {
+      if (primaryHolder.kind === "holder") {
         return yield* adoptAt(
           primaryRv,
-          primaryHolder,
+          primaryHolder.pid,
           connectFor(primaryRv),
           undefined,
           onSkew,
@@ -2165,6 +2299,7 @@ export function createEndpoint<
           primaryRv,
           connectFor(primaryRv),
           bootDisposition(policy),
+          primaryHolder.record,
         ),
       );
       if (primary !== undefined) return primary;
@@ -2177,10 +2312,10 @@ export function createEndpoint<
           socketPath: spec.adoptHint.home.socketPath,
         };
         const hintHolder = yield* liveServingHolder(hintRv);
-        if (hintHolder !== undefined) {
+        if (hintHolder.kind === "holder") {
           return yield* adoptAt(
             hintRv,
-            hintHolder,
+            hintHolder.pid,
             connectFor(hintRv),
             spec.adoptHint.onAdopted,
             onSkew,
@@ -2196,6 +2331,7 @@ export function createEndpoint<
             hintRv,
             connectFor(hintRv),
             bootDisposition(policy),
+            hintHolder.record,
           ),
           spec.adoptHint.onAdopted,
         );
@@ -2273,8 +2409,8 @@ export function createEndpoint<
       // bounded migration converges here.
       const at = Ref.getUnsafe(held);
       const holder = yield* liveServingHolder(at);
-      if (holder !== undefined) {
-        yield* recycle(holder);
+      if (holder.kind === "holder") {
+        yield* recycle(holder.pid);
       } else {
         // No live GATE holder — but a daemon may still hold the HELD socket (the
         // wedge, or a live daemon whose record is gone / malformed / no longer
@@ -2290,6 +2426,7 @@ export function createEndpoint<
           at,
           connectFor(at),
           replaceDisposition,
+          holder.record,
         )) satisfies "free" | "recycled";
         yield* spawnConnectHold();
       }

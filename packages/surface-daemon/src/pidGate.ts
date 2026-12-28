@@ -59,9 +59,26 @@ import { isPrivateOwnedDir } from "./privateOwnedDir.ts";
  *  socket, applied at the gate so an attacker-controlled dir can't make us
  *  honor (or plant our pid in) a gate it pre-seeded. */
 export type GateAcquisition =
-  | { kind: "acquired"; release: () => void }
+  | {
+      kind: "acquired";
+      release: () => void;
+      /** Put this process's record back if the gate FILE was removed while the
+       *  daemon still runs (an age-based temp cleaner) — by the same atomic
+       *  `link(2)` claim that took it. A PRESENT file is never touched: not
+       *  overwritten, not fought over. See {@link GateReassertion}. */
+      reassert: () => GateReassertion;
+    }
   | { kind: "held"; pid: number }
   | { kind: "dir-not-private"; dir: string };
+
+/** What a re-assert found. `intact` — the gate still names this process;
+ *  `restored` — the file was gone and this process's record is linked back;
+ *  `not-ours` — a present file that does not name this process (another live
+ *  holder, garbage, an unreadable file): left exactly as it is. */
+export type GateReassertion =
+  | { kind: "intact" }
+  | { kind: "restored" }
+  | { kind: "not-ours"; recorded: GateIdentityRead };
 
 /** A PID is not an identity: after exit the kernel can reuse it. The process
  * start instant makes gate ownership stable across that reuse. Canonical home
@@ -204,6 +221,63 @@ export function identitiesMatch(
 }
 
 /**
+ * What ONE gate observation says about its holder, before any socket is asked.
+ * The four answers a claimer must keep apart:
+ *   - `free`           — no gate file
+ *   - `stale`          — garbage content, or the recorded pid is gone: reap
+ *   - `live`           — the recorded process is the one running (two-field
+ *                        identity match, or a one-field pid that is alive)
+ *   - `start-mismatch` — the pid is alive but its start instant differs: a
+ *                        reused pid OR a clock step under a daemon that still
+ *                        serves. The record alone cannot tell which, so only a
+ *                        socket-aware sequence may reap it ({@link confirmHeldGate}).
+ * `unreadable` THROWS (three-way law — never free, never reap).
+ */
+type GateRecordVerdict =
+  | { kind: "free" }
+  | { kind: "stale" }
+  | { kind: "live"; pid: number; twoField: boolean }
+  | { kind: "start-mismatch"; pid: number };
+
+function judgeGateRecord(
+  read: GateIdentityRead,
+  readProcessIdentity: ReadProcessIdentity,
+  gatePathForError?: string,
+): GateRecordVerdict {
+  switch (read.kind) {
+    case "ok":
+      break;
+    case "absent":
+      return { kind: "free" };
+    case "malformed":
+      return { kind: "stale" };
+    case "unreadable":
+      throw new Error(
+        `gate file unreadable${gatePathForError !== undefined ? ` at ${gatePathForError}` : ""} — refusing to treat as free or stale (EACCES/EIO is not an observation)`,
+      );
+    default: {
+      const _exhaustive: never = read;
+      throw new Error(`unreachable gate read: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+
+  if (read.startUnixUs !== undefined) {
+    const current = readProcessIdentity(read.pid);
+    if (current === undefined) return { kind: "stale" };
+    return identitiesMatch(
+      { pid: read.pid, startUnixUs: read.startUnixUs },
+      current,
+    )
+      ? { kind: "live", pid: read.pid, twoField: true }
+      : { kind: "start-mismatch", pid: read.pid };
+  }
+
+  return isHolderLive(read.pid)
+    ? { kind: "live", pid: read.pid, twoField: false }
+    : { kind: "stale" };
+}
+
+/**
  * Is the already-read gate record still naming a live matching process?
  *
  * One observation drives both liveness and generation — callers that already
@@ -218,7 +292,9 @@ export function identitiesMatch(
  *   - `unreadable` → THROW (never free, never reap)
  *
  * - **Two-field ok:** compare with the injected identity reader (±2 s). Match →
- *   the holder's pid; mismatch / dead → `undefined` (reap).
+ *   the holder's pid; dead → `undefined` (reap); a live pid whose start differs
+ *   → `undefined` too (not a match) — but a CLAIMER never reaps that one on the
+ *   record alone: {@link confirmHeldGate} decides it against the socket.
  * - **One-field ok:** start time unknown — fall back to `kill(0)` only (cannot
  *   prove pid-reuse). Status quo for old gates; not a weaker default for new
  *   ones.
@@ -228,34 +304,8 @@ export function liveHolderFromRecord(
   readProcessIdentity: ReadProcessIdentity,
   gatePathForError?: string,
 ): number | undefined {
-  switch (read.kind) {
-    case "ok":
-      break;
-    case "absent":
-    case "malformed":
-      return undefined;
-    case "unreadable":
-      throw new Error(
-        `gate file unreadable${gatePathForError !== undefined ? ` at ${gatePathForError}` : ""} — refusing to treat as free or stale (EACCES/EIO is not an observation)`,
-      );
-    default: {
-      const _exhaustive: never = read;
-      throw new Error(`unreachable gate read: ${JSON.stringify(_exhaustive)}`);
-    }
-  }
-
-  if (read.startUnixUs !== undefined) {
-    const current = readProcessIdentity(read.pid);
-    if (current === undefined) return undefined;
-    return identitiesMatch(
-      { pid: read.pid, startUnixUs: read.startUnixUs },
-      current,
-    )
-      ? read.pid
-      : undefined;
-  }
-
-  return isHolderLive(read.pid) ? read.pid : undefined;
+  const verdict = judgeGateRecord(read, readProcessIdentity, gatePathForError);
+  return verdict.kind === "live" ? verdict.pid : undefined;
 }
 
 /**
@@ -273,10 +323,46 @@ export function liveHolderPid(
   );
 }
 
+/** Link `self`'s identity onto `gatePath` — the ONE atomic claim: write a
+ *  private temp file, then `link(2)` it onto the gate, which fails `EEXIST` if
+ *  the gate exists. `true` on a claim, `false` on `EEXIST`; anything else
+ *  throws. `tag` keeps concurrent temp names apart (pid + attempt / reassert). */
+function linkIdentity(
+  gatePath: string,
+  self: ProcessIdentity,
+  tag: string,
+): boolean {
+  const tmp = `${gatePath}.tmp.${process.pid}.${tag}`;
+  const fd = openSync(tmp, "w", 0o600);
+  try {
+    writeSync(fd, `${self.pid}\t${self.startUnixUs}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(tmp, gatePath);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return false;
+  } finally {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // Best-effort temp cleanup.
+    }
+  }
+}
+
 /** Take the gate for *this* process, atomically. Returns `acquired` (with a
  *  `release` to call at teardown) or `held` (a live process owns the gate).
- *  Bounded retry: each pass either acquires, observes a live holder, or clears
- *  one stale gate and tries again. */
+ *  Bounded retry: each pass either acquires, observes a holder it must yield
+ *  to, or clears one stale gate and tries again.
+ *
+ *  A live pid whose start instant no longer matches is `held` HERE, never
+ *  reaped: it may be a daemon still serving after a clock step, and only the
+ *  socket can say which. Reaping that record is {@link confirmHeldGate}'s, inside
+ *  {@link claimPidGate}'s socket-aware sequence — this function alone cannot. */
 export function acquirePidGate(
   gatePath: string,
   self: ProcessIdentity,
@@ -301,60 +387,38 @@ export function acquirePidGate(
   }
 
   for (let attempt = 0; attempt < 100; attempt++) {
-    // A per-process, per-attempt temp file we hard-link onto the gate. Unique
-    // by pid+attempt, so no two racers (distinct pids) or retries collide.
-    const tmp = `${gatePath}.tmp.${process.pid}.${attempt}`;
-    const fd = openSync(tmp, "w", 0o600);
-    try {
-      writeSync(fd, `${self.pid}\t${self.startUnixUs}\n`);
-    } finally {
-      closeSync(fd);
+    // Atomic claim: succeeds iff the gate did not exist a moment ago. The temp
+    // file is unique by pid+attempt, so no two racers or retries collide.
+    if (linkIdentity(gatePath, self, String(attempt))) {
+      return acquiredHandle(gatePath, self);
     }
 
-    try {
-      // Atomic claim: succeeds iff the gate did not exist a moment ago.
-      linkSync(tmp, gatePath);
-      unlinkSync(tmp);
-      let released = false;
-      return {
-        kind: "acquired",
-        release: () => {
-          if (released) return;
-          released = true;
-          // Remove the gate only while it is still ours — never unlink a
-          // successor's gate (we may be releasing late, after a stale-reap
-          // handed the gate to another process).
-          const recorded = gateIdentity(gatePath);
-          if (recorded !== undefined && identitiesMatch(recorded, self)) {
-            try {
-              unlinkSync(gatePath);
-            } catch {
-              // Already gone — fine.
-            }
-          }
-        },
-      };
-    } catch (err) {
-      try {
-        unlinkSync(tmp);
-      } catch {
-        // Best-effort temp cleanup.
-      }
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-
-      // The gate exists. A live matching holder wins; a dead / mismatched one
-      // is stale — reap and retry. (Confirm one-field holders with
-      // {@link confirmHeldGate}: socket dead → reclaim; socket absent →
-      // mid-boot wait. Two-field match is identity-truth — never reclaim on
-      // socket state at this layer.)
-      const holder = liveHolderPid(gatePath, readProcessIdentity);
-      if (holder !== undefined) {
-        return { kind: "held", pid: holder };
-      }
-      try {
-        unlinkSync(gatePath);
-      } catch {
-        // A peer reaped it first; retry.
+    // The gate exists. A live holder wins, and so does a live pid whose start
+    // instant differs (the socket-aware {@link confirmHeldGate} decides that
+    // one); an absent / garbage / dead-pid gate is stale — reap and retry.
+    // (Confirm one-field holders with {@link confirmHeldGate} too: socket dead →
+    // reclaim; socket absent → mid-boot wait. Two-field match is identity-truth
+    // — never reclaim on socket state at this layer.)
+    const verdict = judgeGateRecord(
+      readGateIdentity(gatePath),
+      readProcessIdentity,
+      gatePath,
+    );
+    switch (verdict.kind) {
+      case "live":
+      case "start-mismatch":
+        return { kind: "held", pid: verdict.pid };
+      case "free":
+      case "stale":
+        try {
+          unlinkSync(gatePath);
+        } catch {
+          // A peer reaped it first; retry.
+        }
+        break;
+      default: {
+        const _exhaustive: never = verdict;
+        throw new Error(`unreachable gate verdict: ${String(_exhaustive)}`);
       }
     }
   }
@@ -362,6 +426,48 @@ export function acquirePidGate(
   throw new Error(
     `could not acquire pid-gate at ${gatePath} after repeated contention`,
   );
+}
+
+/** The `acquired` arm for a gate this process just linked: `release` removes it
+ *  only while it is still ours; `reassert` links it back only while it is gone. */
+function acquiredHandle(
+  gatePath: string,
+  self: ProcessIdentity,
+): Extract<GateAcquisition, { kind: "acquired" }> {
+  let released = false;
+  return {
+    kind: "acquired",
+    release: () => {
+      if (released) return;
+      released = true;
+      // Remove the gate only while it is still ours — never unlink a
+      // successor's gate (we may be releasing late, after a stale-reap
+      // handed the gate to another process).
+      const recorded = gateIdentity(gatePath);
+      if (recorded !== undefined && identitiesMatch(recorded, self)) {
+        try {
+          unlinkSync(gatePath);
+        } catch {
+          // Already gone — fine.
+        }
+      }
+    },
+    reassert: () => {
+      const recorded = readGateIdentity(gatePath);
+      if (recorded.kind === "absent") {
+        // The same atomic claim as the first one: a racer that linked first
+        // wins, and this process then reads as `not-ours` next tick.
+        return linkIdentity(gatePath, self, "reassert")
+          ? { kind: "restored" }
+          : { kind: "not-ours", recorded: readGateIdentity(gatePath) };
+      }
+      return recorded.kind === "ok" &&
+        recorded.pid === self.pid &&
+        recorded.startUnixUs === self.startUnixUs
+        ? { kind: "intact" }
+        : { kind: "not-ours", recorded };
+    },
+  };
 }
 
 /**
@@ -458,13 +564,20 @@ export function socketServeState(
 }
 
 /**
- * After {@link acquirePidGate} returns `held`, apply the one-field (legacy)
- * socket fence — or skip it when the **same gate observation** is two-field:
- *   - **two-field** → identity is truth; keep held (never reclaim on socket)
- *   - socket **serving** → real daemon, keep held
- *   - socket **absent** → holder still booting (gate-first fence); keep held
- *   - socket **indeterminate** → probe timed out; keep held (not proof of dead)
- *   - socket **dead** → stale one-field gate (reboot PID reuse / crash); reclaim
+ * After {@link acquirePidGate} returns `held`, decide it against the socket —
+ * the ONE place a record naming a live pid may be reaped. From the **same gate
+ * observation**:
+ *   - **two-field match** → identity is truth; keep held (never reclaim on socket)
+ *   - **two-field, start instant differs** (a reused pid OR a clock step under a
+ *     serving daemon) — the socket decides:
+ *       - **serving** / **indeterminate** → a live daemon's record; keep held,
+ *         the file untouched (the claimer yields)
+ *       - **dead** / **absent** → a reused pid; reap and reclaim
+ *   - **one-field** (legacy) socket fence:
+ *       - socket **serving** → real daemon, keep held
+ *       - socket **absent** → holder still booting (gate-first fence); keep held
+ *       - socket **indeterminate** → probe timed out; keep held (not proof of dead)
+ *       - socket **dead** → stale one-field gate (reboot PID reuse / crash); reclaim
  *
  * One gate read drives both liveness and generation — never re-read the path
  * after identity resolution (a rewrite mid-check must not mix generation A
@@ -480,33 +593,46 @@ export async function confirmHeldGate(
   self: ProcessIdentity,
   readProcessIdentity: ReadProcessIdentity,
 ): Promise<GateAcquisition> {
-  // ONE observation: identity may rewrite the gate during resolve; do not
-  // re-read for generation (R3-1). Unreadable throws (A1-1 three-way law).
-  const recorded = readGateIdentity(gatePath);
-  const live = liveHolderFromRecord(recorded, readProcessIdentity, gatePath);
-  if (live === undefined) {
+  const reclaim = (): GateAcquisition => {
     try {
       unlinkSync(gatePath);
     } catch {
       // Peer reaped — re-acquire.
     }
     return acquirePidGate(gatePath, self, readProcessIdentity);
+  };
+  // ONE observation: identity may rewrite the gate during resolve; do not
+  // re-read for generation (R3-1). Unreadable throws (A1-1 three-way law).
+  const verdict = judgeGateRecord(
+    readGateIdentity(gatePath),
+    readProcessIdentity,
+    gatePath,
+  );
+  switch (verdict.kind) {
+    case "free":
+    case "stale":
+      return reclaim();
+    case "live": {
+      // Two-field from the same observation — identity is truth.
+      if (verdict.twoField) return { kind: "held", pid: verdict.pid };
+      // One-field: socket fence (F12 — absent/indeterminate hold; dead reclaims).
+      const state = await socketServeState(socketPath);
+      return state === "dead" ? reclaim() : { kind: "held", pid: verdict.pid };
+    }
+    case "start-mismatch": {
+      // A live pid the record no longer matches: the socket's word decides. A
+      // serving (or unanswerable) socket is a live daemon's — never discard its
+      // record; a dead or absent one means the pid was reused.
+      const state = await socketServeState(socketPath);
+      return state === "serving" || state === "indeterminate"
+        ? { kind: "held", pid: verdict.pid }
+        : reclaim();
+    }
+    default: {
+      const _exhaustive: never = verdict;
+      throw new Error(`unreachable gate verdict: ${String(_exhaustive)}`);
+    }
   }
-
-  // Two-field from the same observation — identity is truth.
-  if (recorded.kind === "ok" && recorded.startUnixUs !== undefined) {
-    return { kind: "held", pid: live };
-  }
-
-  // One-field: socket fence (F12 — absent/indeterminate hold; dead reclaims).
-  const state = await socketServeState(socketPath);
-  if (state !== "dead") return { kind: "held", pid: live };
-  try {
-    unlinkSync(gatePath);
-  } catch {
-    // Peer already reaped — fall through to re-acquire.
-  }
-  return acquirePidGate(gatePath, self, readProcessIdentity);
 }
 
 /**

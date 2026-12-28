@@ -14,7 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import type { Socket } from "node:net";
+import { type createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -212,21 +212,109 @@ describeDaemon("acquirePidGate", () => {
     );
   });
 
-  it("reaps a live reused pid whose start time no longer matches", () => {
+  it("never reaps a live pid whose start time no longer matches on its own — that needs the socket's word", () => {
     const path = gateIn();
     const pid = liveChild();
     const current = identities.get(pid)!;
-    // Plant a start time far outside tolerance — pid-reuse.
-    writeFileSync(
-      path,
-      `${pid}\t${current.startUnixUs - START_TIME_TOLERANCE_US - 1}\n`,
-    );
+    // Plant a start time far outside tolerance — pid reuse, OR a clock step
+    // under a daemon that is still serving. The gate alone cannot tell which.
+    const body = `${pid}\t${current.startUnixUs - START_TIME_TOLERANCE_US - 1}\n`;
+    writeFileSync(path, body);
 
     const gate = acquirePidGate(path, SELF, readIdentity);
-    expect(gate.kind).toBe("acquired");
-    expect(liveHolder(path)).toBe(process.pid);
+    expect(gate).toEqual({ kind: "held", pid });
+    expect(readFileSync(path, "utf8")).toBe(body);
   });
 });
+
+describeDaemon(
+  "claimPidGate — a live pid whose start instant no longer matches",
+  () => {
+    /** Plant a gate naming a live child with a start time no reading of it can
+     *  match — the record a wall-clock step leaves under a running daemon. */
+    function mismatchedGate(): { path: string; pid: number; body: string } {
+      const path = gateIn();
+      const pid = liveChild();
+      const body = `${pid}\t1\n`;
+      writeFileSync(path, body);
+      return { path, pid, body };
+    }
+
+    /** A real listening unix socket beside the gate; closed by the caller. */
+    async function servingSocket(path: string) {
+      const socketPath = join(dirname(path), "daemon.sock");
+      const server = createServer();
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(socketPath, () => {
+          server.off("error", reject);
+          resolve();
+        });
+      });
+      return {
+        socketPath,
+        close: () =>
+          new Promise<void>((resolve) => server.close(() => resolve())),
+      };
+    }
+
+    it("serving socket → held, the gate file untouched (the claimer yields)", async () => {
+      const { path, pid, body } = mismatchedGate();
+      const sock = await servingSocket(path);
+      try {
+        const gate = await claimPidGate(
+          path,
+          sock.socketPath,
+          SELF,
+          readIdentity,
+        );
+        expect(gate).toEqual({ kind: "held", pid });
+        expect(readFileSync(path, "utf8")).toBe(body);
+      } finally {
+        await sock.close();
+      }
+    });
+
+    it("dead socket → reaped and acquired (a reused pid)", async () => {
+      const { path } = mismatchedGate();
+      const deadSocket = join(dirname(path), "stale.sock");
+      writeFileSync(deadSocket, "not-a-socket");
+      const gate = await claimPidGate(path, deadSocket, SELF, readIdentity);
+      expect(gate.kind).toBe("acquired");
+      expect(readFileSync(path, "utf8")).toBe(
+        `${SELF.pid}\t${SELF.startUnixUs}\n`,
+      );
+      if (gate.kind === "acquired") gate.release();
+    });
+
+    it("indeterminate socket → held (a probe that timed out is not proof of death)", async () => {
+      const { path, pid, body } = mismatchedGate();
+      const sock = await servingSocket(path);
+      const hangConnect = (() => {
+        const fake = new EventEmitter() as Socket;
+        fake.destroy = () => {
+          fake.removeAllListeners();
+          return fake;
+        };
+        return fake;
+      }) as typeof createConnection;
+      setSocketProbeDepsForTests({ connect: hangConnect, probeMs: 30 });
+      try {
+        const gate = await claimPidGate(
+          path,
+          sock.socketPath,
+          SELF,
+          readIdentity,
+        );
+        expect(gate).toEqual({ kind: "held", pid });
+        expect(readFileSync(path, "utf8")).toBe(body);
+      } finally {
+        setSocketProbeDepsForTests();
+        await sock.close();
+      }
+    });
+  },
+);
 
 describeDaemon("pid-first tolerant reader", () => {
   it("yields the pid from a two-field write through the legacy parseInt path (rollback contract)", () => {
