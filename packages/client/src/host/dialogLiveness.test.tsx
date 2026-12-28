@@ -114,7 +114,6 @@ describe("#1793 dialogs must not leak connected-era facts over a dead channel", 
         restartInFlight={false}
         triggerRef={() => undefined}
         host={{ kind: "remote", target: "zest" }}
-        hostLabel="zest"
       />
     ));
 
@@ -142,7 +141,6 @@ describe("#1793 dialogs must not leak connected-era facts over a dead channel", 
         restartInFlight={false}
         triggerRef={() => undefined}
         host={{ kind: "remote", target: "zest" }}
-        hostLabel="zest"
       />
     ));
 

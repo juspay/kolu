@@ -1,5 +1,6 @@
 /**
- * The set of daemon states the endpoint reports — the single source of truth.
+ * The closed sets the endpoint publishes — the daemon states it reports (the
+ * single source of truth), and the reasons a restart could not replace a daemon.
  *
  * This leaf deliberately imports NOTHING (no `node:*`, no transport, no gate) so
  * it is **browser-safe**: a browser-shared consumer (kolu's `DaemonStatusSchema`
@@ -15,7 +16,7 @@ export const ENDPOINT_STATES = [
   "connecting",
   "connected",
   // A session-preserving restart in flight (B3.2): the supervisor reports this
-  // across the whole capture → drain → recycle → reattach sequence instead of
+  // across the whole prove → capture → drain → recycle → reattach sequence instead of
   // the bare recycle's connecting→connected flicker, so an observer (kolu's
   // KAVAL rail, the DegradedCanvas) shows one honest "restarting" while the old
   // daemon is torn down and a fresh one is brought up. Transient, not a down

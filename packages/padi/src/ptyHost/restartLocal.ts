@@ -3,8 +3,9 @@
  * restarting the local kaval daemon without losing the session.
  *
  * The spine (`@kolu/surface-daemon-supervisor`) owns the *mechanism* — coalesce
- * concurrent triggers, hold `restarting`, run capture → drain → recycle →
- * reattach. This module fills those steps with what they MEAN for kolu:
+ * concurrent triggers, hold `restarting`, run prove → capture → drain →
+ * recycle → reattach. This module fills the capture, drain and reattach steps
+ * with what they MEAN for kolu:
  *
  *   - **capture** — snapshot the live terminals and persist them as the saved
  *     session, BEFORE the daemon is killed (the #1034 constraint: never

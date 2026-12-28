@@ -384,7 +384,8 @@ export function kavalNotReplacedTerminals(
 }
 
 /** The plain-words reason a restart could not replace a running kaval — the one
- *  sentence every face (toast, CLI, journal) reads off the declared field. */
+ *  sentence the client's toast and this error's own `message` read off the
+ *  declared field. */
 export function kavalNotReplacedWhy(
   reason: KavalNotReplaced["reason"],
 ): string {

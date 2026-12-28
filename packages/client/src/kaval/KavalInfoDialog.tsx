@@ -11,6 +11,7 @@
  *  not ride that convention: they take `props.host`, the host the dialog describes,
  *  and send the call to that host's padi whichever host is active when it lands. */
 
+import { hostLabel } from "../host/hostChipTone";
 import { runAction } from "../runAction";
 import { isCleanRef } from "@kolu/surface-app";
 import type { HostKey } from "kolu-common/hostKey";
@@ -127,10 +128,8 @@ const KavalInfoDialog: Component<{
   restartInFlight: boolean;
   triggerRef: () => HTMLElement | undefined;
   /** The host this panel describes — the host its Restart and Update & restart
-   *  act on. */
+   *  act on, and whose label shows under the title so the anchor is obvious. */
   host: HostKey;
-  /** Host this panel describes — shown under the title so the anchor is obvious. */
-  hostLabel: string;
 }> = (props) => {
   const clockNow = getClockNow();
   // The presence's dot + word + text tone, as ONE value from ONE match — a single memo
@@ -166,7 +165,7 @@ const KavalInfoDialog: Component<{
       size="md"
       logoSrc={KAVAL_LOGO_URL}
       name="Kaval"
-      contextLabel={props.hostLabel}
+      contextLabel={hostLabel(props.host)}
       triggerRef={props.triggerRef}
       version={
         // The contract badge is a connected-era FACT — read off the `connected` arm only,

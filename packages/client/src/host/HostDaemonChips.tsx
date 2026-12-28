@@ -375,7 +375,6 @@ const KavalSubChip: Component<{
           )}
           triggerRef={() => triggerEl}
           host={props.host}
-          hostLabel={hostLabel(props.host)}
         />
       </Show>
     </>

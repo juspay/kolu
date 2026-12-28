@@ -282,7 +282,7 @@ function judgeGateRecord(
  * Is the already-read gate record still naming a live matching process?
  *
  * One observation drives both liveness and generation — callers that already
- * read the gate (e.g. {@link confirmHeldGate}) must not re-read the path for a
+ * read the gate must not re-read the path for a
  * second opinion that can race a rewrite. {@link liveHolderPid} is the
  * path-based convenience that reads once then delegates here.
  *

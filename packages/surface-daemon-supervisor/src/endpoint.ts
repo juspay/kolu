@@ -1370,9 +1370,10 @@ export function createEndpoint<
     });
 
   // The gate-less-squatter recovery (SQUAT1). Run by `recoverGuarded` at exactly
-  // the boot points where NO live gate holder was found yet the endpoint is about
+  // the points where NO live gate holder was found yet the endpoint is about
   // to spawn — `ensure`'s else branch and `adoptSurvivor`'s no-survivor branch
-  // (hence, via converge and renew, every wedge path). It is DELIBERATELY not on
+  // (hence, via converge and renew, every wedge path) — and directly by
+  // `proveReplaceable`, which spawns nothing. It is DELIBERATELY not on
   // the `recycle` path, which has already reaped its holder and freed the socket.
   // When the rendezvous socket is ACCEPTING but no gate holder routed us here, a
   // gate-less orphan holds it — the state that wedged kolu forever (`liveServingHolder`
@@ -1381,7 +1382,7 @@ export function createEndpoint<
   //
   // It identifies the holder over the OS (`spec.readSocketHolders`, the injected
   // three-way reading), then proves what it is
-  // over the SAME handshake the adopt path trusts, returning a FOUR-way outcome the
+  // over the SAME handshake the adopt path trusts, returning an outcome the
   // caller acts on:
   //   - `free`     → the socket is PROVEN not accepting: a fresh probe found it
   //                  dead or absent, so the caller may spawn (or fall to a next
@@ -1490,7 +1491,7 @@ export function createEndpoint<
         // empty holder set, which was then reported as `free` — and `free` sends
         // the caller to spawn a second daemon onto a socket that is live and
         // serving. The kill site refuses our own pid explicitly instead.
-        // (Empty only for the replace verb's unattributed reading.)
+        // (Empty only for a restart disposition's unattributed reading.)
         const holders = reading.kind === "held" ? reading.holders : [];
         const holderPids = holders.map((h) => h.pid);
         const pass: RecoveryPass = {
@@ -2364,7 +2365,7 @@ export function createEndpoint<
   const adoptSurvivor = (
     // The ONE policy value for a proven contract skew — recycle (kaval) or refuse
     // (padi). BOTH enactment sites derive from it: the gate-recorded `onSkew`
-    // handler below, and the gate-less `recoverGuarded(rv, connect, policy)` at the
+    // handler below, and the gate-less `recoverGuarded(rv, connect, bootDisposition(policy), …)` at the
     // no-gate-holder branches. One statement of the policy, so the two paths can't
     // drift and the illegal cross-pairing (recycle-here + refuse-there) is unrepresentable.
     policy: GatelessSkewPolicy,
