@@ -11,6 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describeDaemon } from "@kolu/daemon-test-gate";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   testAcquireReadIdentity,
@@ -96,6 +97,18 @@ describe("claimLocalSupervisor", () => {
     expect(claim.kind).toBe("self");
   });
 
+  it("surfaces `dir-not-private` when the acquirer reports an untrusted gate dir", () => {
+    const claim = claimLocalSupervisor("ignored", {
+      acquire: () => ({ kind: "dir-not-private", dir: "/tmp/evil" }),
+      ...identityDeps,
+    });
+    expect(claim).toEqual({ kind: "dir-not-private", dir: "/tmp/evil" });
+  });
+});
+
+// Forks a real, live process to stand in for the unrelated one that reused the
+// pid, so it sits behind the daemon-test gate.
+describeDaemon("claimLocalSupervisor over a reused pid", () => {
   it("a record naming a LIVE process whose start cannot match (a reused pid) is reaped and the server claims `self`", async () => {
     // The crashed supervisor's pid now belongs to an unrelated live process. The
     // record has no socket beside it, so its start instant is the only witness —
@@ -122,14 +135,6 @@ describe("claimLocalSupervisor", () => {
     } finally {
       unrelated.kill("SIGKILL");
     }
-  });
-
-  it("surfaces `dir-not-private` when the acquirer reports an untrusted gate dir", () => {
-    const claim = claimLocalSupervisor("ignored", {
-      acquire: () => ({ kind: "dir-not-private", dir: "/tmp/evil" }),
-      ...identityDeps,
-    });
-    expect(claim).toEqual({ kind: "dir-not-private", dir: "/tmp/evil" });
   });
 });
 
