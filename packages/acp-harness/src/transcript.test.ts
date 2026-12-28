@@ -86,6 +86,176 @@ describe("the folded JSON of a call", () => {
   });
 });
 
+describe("the folded JSON of a call whose answer the product draws", () => {
+  const OTHER = JSON.stringify("exit 2", null, 2);
+  const AGAIN = JSON.stringify({ command: "true" }, null, 2);
+
+  const toolOf = (transcript: Transcript<FixtureRow>) =>
+    rowsOf(transcript).find((one) => one.kind === "tool");
+
+  /** The four shapes a failed call comes in, each reported once with the
+   *  product's saying on every frame and once without. */
+  const failing = (
+    drawsAnswer: true | undefined,
+    asked: string | undefined,
+    progress: string | undefined,
+  ): string | undefined => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked,
+      drawsAnswer,
+    });
+    transcript.tool("c1", {
+      status: "failed",
+      answered: ANSWER,
+      progress,
+      drawsAnswer,
+    });
+    return detailOf(rowsOf(transcript));
+  };
+
+  it("is what was asked when both frames say it", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+      drawsAnswer: true,
+    });
+    transcript.tool("c1", {
+      status: "completed",
+      answered: ANSWER,
+      drawsAnswer: true,
+    });
+    expect(detailOf(rowsOf(transcript))).toBe(ASKED);
+  });
+
+  it("is what was asked once it is said late, after both halves folded", () => {
+    const transcript = settling("completed", "done");
+    expect(detailOf(rowsOf(transcript))).toBe(BOTH);
+    transcript.tool("c1", { answered: OTHER, drawsAnswer: true });
+    expect(detailOf(rowsOf(transcript))).toBe(ASKED);
+  });
+
+  it("holds through later frames that say nothing about it", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+      drawsAnswer: true,
+    });
+    transcript.tool("c1", {
+      status: "completed",
+      answered: ANSWER,
+      drawsAnswer: true,
+    });
+    transcript.tool("c1", { status: "completed" });
+    transcript.tool("c1", { extra: { server: "x" } });
+    const row = toolOf(transcript);
+    expect(row?.kind === "tool" ? row.detail : null).toBe(ASKED);
+    expect(row?.kind === "tool" ? row.server : null).toBe("x");
+  });
+
+  it("keeps a product field written before it was said", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+    });
+    transcript.tool("c1", { extra: { server: "x" } });
+    transcript.tool("c1", {
+      status: "completed",
+      answered: ANSWER,
+      drawsAnswer: true,
+    });
+    const row = toolOf(transcript);
+    expect(row?.kind === "tool" ? row.detail : null).toBe(ASKED);
+    expect(row?.kind === "tool" ? row.server : null).toBe("x");
+  });
+
+  it("takes arguments stated again after the answer, alone", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+      drawsAnswer: true,
+    });
+    transcript.tool("c1", {
+      status: "completed",
+      answered: ANSWER,
+      drawsAnswer: true,
+    });
+    transcript.tool("c1", { asked: AGAIN, drawsAnswer: true });
+    expect(detailOf(rowsOf(transcript))).toBe(AGAIN);
+  });
+
+  it("is nothing for a call that never stated its arguments", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "completed",
+      answered: ANSWER,
+    });
+    expect(detailOf(rowsOf(transcript))).toBe(ANSWER);
+    transcript.tool("c1", { answered: ANSWER, drawsAnswer: true });
+    const row = toolOf(transcript);
+    expect(row !== undefined && "detail" in row).toBe(false);
+  });
+
+  it("is exactly a nobody-draws fold once the call FAILED", () => {
+    const reason = "```\nexit 1\n```";
+    for (const [asked, progress] of [
+      [ASKED, reason],
+      [ASKED, undefined],
+      [undefined, reason],
+      [undefined, undefined],
+    ] as const) {
+      expect(failing(true, asked, progress)).toBe(
+        failing(undefined, asked, progress),
+      );
+    }
+    expect(failing(true, ASKED, reason)).toBe(ASKED);
+    expect(failing(true, ASKED, undefined)).toBe(BOTH);
+  });
+
+  it("is what was asked again when a failed call runs again", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+      drawsAnswer: true,
+    });
+    transcript.tool("c1", { status: "failed", answered: ANSWER });
+    expect(detailOf(rowsOf(transcript))).toBe(BOTH);
+    transcript.tool("c1", { status: "in_progress" });
+    expect(detailOf(rowsOf(transcript))).toBe(ASKED);
+  });
+
+  it("is forgotten with the conversation", () => {
+    const transcript = conversation();
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+      drawsAnswer: true,
+    });
+    transcript.clear([]);
+    transcript.tool("c1", {
+      title: "Bash",
+      status: "in_progress",
+      asked: ASKED,
+    });
+    transcript.tool("c1", { status: "completed", answered: ANSWER });
+    expect(detailOf(rowsOf(transcript))).toBe(BOTH);
+  });
+});
+
 describe("the wipe", () => {
   /** One call, reported exactly as it was reported before — which is what an
    *  agent does in its NEXT conversation: call ids are numbered inside a

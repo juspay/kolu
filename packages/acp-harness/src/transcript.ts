@@ -356,6 +356,11 @@ export interface ToolMove<Row extends AnyRow> {
    *  by a frame that states it, and the row's `detail` is the two together
    *  ({@link Transcript.tool}). */
   readonly answered?: string | undefined;
+  /** That the PRODUCT DRAWS THIS CALL'S ANSWER itself, so the row's `detail`
+   *  leaves the answer out and folds the arguments alone — while the call has
+   *  not failed, since a failure's error is shown by its own rule.
+   *  Absent is "unchanged"; once said, a row keeps it. */
+  readonly drawsAnswer?: true | undefined;
   readonly extra?:
     | Partial<Extract<RowContent<Row>, { kind: "tool" }>>
     | undefined;
@@ -481,6 +486,10 @@ export class Transcript<Row extends AnyRow> {
    *  reason the other way round: the settling frame states the answer and
    *  none of the arguments. */
   #answered = new Map<string, string>();
+  /** The calls whose answer the PRODUCT draws itself, so the fold under the
+   *  row leaves it out. Kept beside the halves because it is said on whichever
+   *  frame the product learns it, and every later write folds by it. */
+  #drawn = new Set<string>();
   /** Which row said something DIED, by the key of the row it happened to — so
    *  the sentence that arrives a beat after an ending REFINES that notice rather
    *  than minting a second one. BY THE ROW rather than by the task's own id,
@@ -587,6 +596,7 @@ export class Transcript<Row extends AnyRow> {
     this.#named.clear();
     this.#asked.clear();
     this.#answered.clear();
+    this.#drawn.clear();
     this.#ended.clear();
     this.#stranded.clear();
     this.#outlives.clear();
@@ -707,6 +717,7 @@ export class Transcript<Row extends AnyRow> {
     this.#named.delete(key);
     this.#asked.delete(key);
     this.#answered.delete(key);
+    this.#drawn.delete(key);
     this.#ended.delete(key);
     this.#stranded.delete(key);
     this.#outlives.delete(key);
@@ -1250,24 +1261,33 @@ export class Transcript<Row extends AnyRow> {
     }
     if (move.asked !== undefined) this.#asked.set(key, move.asked);
     if (move.answered !== undefined) this.#answered.set(key, move.answered);
+    if (move.drawsAnswer === true) this.#drawn.add(key);
     if (move.outlivesTurn === true) this.#outlives.add(key);
     const progress = move.progress ?? held?.progress;
     // WHAT THE CALL WAS ASKED AND WHAT IT ANSWERED, each half as the last
     // frame that stated it said it: a frame that states one says nothing about
     // the other, so a frame refines the fold rather than retracting half of it.
-    // A FAILED CALL SAYS WHY ONCE: its content (`progress`) is the reason the
-    // card shows, so the JSON under it is then what was ASKED and never the
-    // answer again. A failure that said nothing in its content keeps its
-    // answer, because that is the only place the error is. A row that has
-    // stated neither half folds what the frame calls its body.
+    // The fold is the arguments, then the answer, with three exceptions:
+    // - A FAILED CALL SAYS WHY ONCE: its content (`progress`) is the reason the
+    //   card shows, so the JSON under it is then what was ASKED and never the
+    //   answer again. A failure that said nothing in its content keeps its
+    //   answer, because that is the only place the error is — whoever draws
+    //   the answer of a call that did not fail.
+    // - A CALL WHOSE ANSWER THE PRODUCT DRAWS, while it has not failed, folds
+    //   the arguments alone, and nothing when it stated none.
+    // - A row that has stated neither half folds what the frame calls its body.
     const asked = this.#asked.get(key);
-    const answered = this.#answered.get(key);
+    const stated = asked !== undefined || this.#answered.has(key);
+    const drawn = this.#drawn.has(key) && status !== "failed";
+    const answered = drawn ? undefined : this.#answered.get(key);
     const detail =
       status === "failed" && progress !== undefined && asked !== undefined
         ? asked
         : asked !== undefined || answered !== undefined
           ? [asked, answered].filter((half) => half !== undefined).join("\n\n")
-          : (move.detail ?? held?.detail);
+          : stated
+            ? undefined
+            : (move.detail ?? held?.detail);
     const named = this.#named.has(key);
     const renamed =
       held === undefined ? undefined : this.#retitle?.(held, move);
@@ -1324,10 +1344,13 @@ export class Transcript<Row extends AnyRow> {
     // frame that says nothing about them — the class copies them and never
     // reads them, and "absent means unchanged" has to be true of them too. The
     // shared fields this frame DOES decide are written after, so none of them
-    // rides past the decision.
+    // rides past the decision. Once a half is stated the row's `detail` is
+    // exactly the fold above, so the one it carries is dropped here and only
+    // the fold's own is written.
     const before = (held === undefined
       ? {}
       : contentOf(held)) as unknown as Record<string, unknown>;
+    if (stated) delete before.detail;
     const content = {
       ...before,
       kind: "tool",

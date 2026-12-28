@@ -186,7 +186,11 @@ const readCall: HarnessOptions<OlaiRow>["readCall"] = (frame) => {
   if (Object.keys(extra).length === 0 && Object.keys(untilNamed).length === 0) {
     return undefined;
   }
-  return { extra, untilNamed };
+  // ... AND A CALL TO ONE OF OLAI'S OWN TOOLS has its answer drawn in olai's
+  // card, so the fold under the row is what was asked alone.
+  return frame.mcp.length > 0
+    ? { extra, untilNamed, drawsAnswer: true }
+    : { extra, untilNamed };
 };
 
 interface Running {
@@ -605,6 +609,37 @@ describe("one frame, several calls, and the panes they run in", () => {
     // its own and kept once it has one.
     expect(call?.kind === "tool" ? call.spelled : null).toBe(
       "raw:lifecycle_create + agent_say",
+    );
+  });
+
+  test("a call whose answer the product draws folds what was asked alone", async () => {
+    const running = await open({
+      mcpServers: [
+        {
+          kind: "stdio",
+          name: "kolu",
+          command: "/bin/true",
+          args: [],
+          env: {},
+        },
+      ],
+    });
+    await running.harness.prompt(typed("kolu"), false);
+    await settled(running, "the kolu turn never ended");
+    const call = running.rows().find((row) => row.kind === "tool");
+    // The fixture's `kolu` call, its arguments exactly as it sent them.
+    expect(call?.kind === "tool" ? call.detail : null).toBe(
+      JSON.stringify(
+        {
+          host: "remote:prod",
+          placement: { kind: "toplevel" },
+          repo: "/home/u/kolu",
+          worktree: "fix-parser",
+          run: "claude",
+        },
+        null,
+        2,
+      ),
     );
   });
 
