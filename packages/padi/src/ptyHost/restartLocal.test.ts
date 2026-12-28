@@ -27,6 +27,7 @@ import type {
   SavedActiveTerminal,
   SavedSession,
 } from "@kolu/padi-client/surface";
+import { KavalNotReplaced, LOCAL_LOCATION } from "@kolu/padi-client/surface";
 import {
   destructiveRecycleSteps,
   recycle,

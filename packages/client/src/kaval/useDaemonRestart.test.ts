@@ -89,7 +89,8 @@ describe("restartDaemon(host)", () => {
     });
     expect(lastToast()).toEqual({
       kind: "success",
-      message: "kaval restarted on zest — your terminals are coming back",
+      message:
+        "kaval restarted on example-host — your terminals are coming back",
     });
   });
 
@@ -178,7 +179,9 @@ describe("restartDaemon(host)", () => {
   });
 
   it("any other failure names the host and carries its message", async () => {
-    bag.answer.set("zest", () => Effect.fail(new Error("the link went away")));
+    bag.answer.set("example-host", () =>
+      Effect.fail(new Error("the link went away")),
+    );
 
     await Effect.runPromise(restartDaemon(REMOTE));
 
