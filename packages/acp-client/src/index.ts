@@ -8,7 +8,6 @@
  */
 
 export {
-  type Advertised,
   type Agent,
   AgentGone,
   type Gone,
