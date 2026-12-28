@@ -422,6 +422,16 @@ function acquireGate(
     switch (verdict.kind) {
       case "live":
         return { kind: "held", pid: verdict.pid };
+      case "start-mismatch":
+        if (startMismatch === "yield")
+          return { kind: "held", pid: verdict.pid };
+        // A reused pid — stale, like a dead one.
+        try {
+          unlinkSync(gatePath);
+        } catch {
+          // A peer reaped it first; retry.
+        }
+        break;
       case "free":
       case "stale":
         try {
