@@ -345,17 +345,38 @@ export class KavalContractSkew extends Schema.TaggedError<KavalContractSkew>(
 
 /** `lifecycle.recycleKaval` found the kaval it was asked to replace still
  *  serving, answering as ours, and could not PROVE which process to stop — so it
- *  stopped nothing and put the captured terminals back on that same daemon.
- *  `reason` is the supervisor's closed set (`DAEMON_NOT_REPLACED_REASONS`), as
- *  literals; `pid` is what the daemon reported as its own, when it did. */
+ *  stopped no daemon. `reason` is the supervisor's closed set
+ *  (`DAEMON_NOT_REPLACED_REASONS`), as literals; `pid` is what the daemon
+ *  reported as its own, when it did. `terminals` is padi's account of the
+ *  programs ({@link KavalNotReplacedTerminals}). */
 export class KavalNotReplaced extends Schema.TaggedError<KavalNotReplaced>(
   "padi/KavalNotReplaced",
 )("KavalNotReplaced", {
   reason: Schema.Literals(DAEMON_NOT_REPLACED_REASONS),
   pid: Schema.optional(Schema.Number),
+  terminals: Schema.Literals(["untouched", "restarted"]),
 }) {
   override get message(): string {
-    return `kaval was not restarted — ${kavalNotReplacedWhy(this.reason)}. The old daemon is still running.`;
+    return `kaval was not restarted — ${kavalNotReplacedWhy(this.reason)}. The old daemon is still running; ${kavalNotReplacedTerminals(this.terminals)}`;
+  }
+}
+
+/** What a refused restart did to the terminals, as padi set it:
+ *  - `untouched` — refused before anything was captured: every program runs on.
+ *  - `restarted` — the daemon changed after the drain had ended the terminals;
+ *    they were started again on the daemon that is still running. */
+export type KavalNotReplacedTerminals = KavalNotReplaced["terminals"];
+
+/** The plain-words account of {@link KavalNotReplacedTerminals} — the second
+ *  sentence every face reads off the declared field. */
+export function kavalNotReplacedTerminals(
+  terminals: KavalNotReplacedTerminals,
+): string {
+  switch (terminals) {
+    case "untouched":
+      return "nothing was stopped, and your terminals are untouched.";
+    case "restarted":
+      return "your terminals were restarted on it.";
   }
 }
 

@@ -20,7 +20,6 @@
  */
 
 import { KavalContractSkew, KavalNotReplaced } from "@kolu/padi-client/surface";
-import { DaemonNotReplacedError } from "@kolu/surface-daemon-supervisor";
 import { Cause, Effect, Exit } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setDaemonProcessId } from "./koluRoot.ts";
@@ -107,16 +106,13 @@ describe("recycleKaval on a contract skew — refuse typed, versions as data", (
     }).toEqual({ daemonVersion: "5.0", requiredVersion: "5.2" });
   });
 
-  it("rethrows a refused restart as the DECLARED KavalNotReplaced carrying its reason and pid", async () => {
-    vi.mocked(recycleLocalKaval).mockReturnValue(
-      Effect.fail(
-        new DaemonNotReplacedError({
-          socketPath: "/tmp/kaval-test/pty-host.sock",
-          reason: "pid-not-a-holder",
-          pid: 4242,
-        }),
-      ),
-    );
+  it("passes a refused restart through as the DECLARED KavalNotReplaced, with its reason, pid and what happened to the terminals", async () => {
+    const refused = new KavalNotReplaced({
+      reason: "pid-not-a-holder",
+      pid: 4242,
+      terminals: "untouched",
+    });
+    vi.mocked(recycleLocalKaval).mockReturnValue(Effect.fail(refused));
     const recycle = recycleKavalHandler();
 
     const refusal = await endedWith(recycle({ input: undefined }));
@@ -124,9 +120,14 @@ describe("recycleKaval on a contract skew — refuse typed, versions as data", (
     expect(refusal).toBeInstanceOf(KavalNotReplaced);
     const notReplaced = refusal as KavalNotReplaced;
     expect(notReplaced._tag).toBe("KavalNotReplaced");
-    expect({ reason: notReplaced.reason, pid: notReplaced.pid }).toEqual({
+    expect({
+      reason: notReplaced.reason,
+      pid: notReplaced.pid,
+      terminals: notReplaced.terminals,
+    }).toEqual({
       reason: "pid-not-a-holder",
       pid: 4242,
+      terminals: "untouched",
     });
   });
 

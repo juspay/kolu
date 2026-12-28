@@ -34,6 +34,7 @@
  * See `docs/atlas/src/content/atlas/pty-daemon.mdx` (B3.2 — supervised restart).
  */
 
+import { KavalNotReplaced } from "@kolu/padi-client/surface";
 import {
   isContractSkewError,
   isDaemonNotReplacedError,
@@ -55,13 +56,13 @@ import { restoreAfterOwnRestart } from "../session/sessionRestore.ts";
 import { killAllTerminals, snapshotSession } from "../terminals.ts";
 import { Effect } from "effect";
 import { HANDSHAKE_READ_DEADLINE_MS } from "./connect.ts";
-import { currentKavalProcessTarget, restartLocalEndpoint } from "./index.ts";
+import { restartLocalEndpoint } from "./index.ts";
 
 /** Put the captured session back — park it and restore it by itself — and mark
  *  the roster a complete census again. The ONE routine both ends of a restart
- *  run: `reattach` against the fresh daemon, and a REFUSED restart against the
- *  daemon that is still running (nothing was stopped, so the terminals the
- *  drain cleared come back on it). */
+ *  run: `reattach` against the fresh daemon, and a restart REFUSED after its
+ *  drain against the daemon that is still running (the drain ended the
+ *  terminals, so they are started again on it). */
 function restoreCapturedSession(): void {
   restoreAfterOwnRestart();
   // The roster is a complete census again: what is listed now (the restored
@@ -72,12 +73,21 @@ function restoreCapturedSession(): void {
 /** Restart the local kaval daemon, preserving the session. Succeeds once the
  *  fresh daemon is connected (or fails if the recycle failed — the endpoint
  *  has already reported `dead`, and the captured session is safe on disk for the
- *  user to retry or restore). A REFUSED restart (`DaemonNotReplacedError`: the
- *  running kaval could not be proven the process to stop) stopped nothing; the
- *  captured session is put back on that daemon before this fails with the same
- *  error. Concurrent calls coalesce onto one restart. */
+ *  user to retry or restore). Concurrent calls coalesce onto one restart.
+ *
+ *  A REFUSED restart (the running kaval could not be proven the process to
+ *  stop) fails with the declared {@link KavalNotReplaced}, whose `terminals` says
+ *  which of two things happened:
+ *   - `untouched` — the supervisor's proof refused BEFORE `capture`: nothing was
+ *     captured, drained, frozen or marked settling; every program still runs.
+ *   - `restarted` — the daemon changed between that proof and the kill's own
+ *     proof, so the refusal came AFTER the drain had ended the terminals: the
+ *     captured session is started again on the daemon that is still running. */
 export function restartLocalDaemon(): Effect.Effect<void, unknown> {
   return Effect.suspend(() => {
+    // Whether `capture` ran — the one fact that tells a refusal before the drain
+    // from one after it. Written and read by this restart alone, in order.
+    let captured = false;
     // This restart's own freeze lease, captured at `capture` and released in the
     // `ensuring` — releasing THIS token only, never a concurrent restore's lease.
     // A closure `let` rather than a `Ref`: it is written and read by ONE restart's
@@ -85,6 +95,7 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
     let freeze: AutosaveFreeze | undefined;
     return restartLocalEndpoint({
       capture: Effect.sync(() => {
+        captured = true;
         log.info({}, "session-trace restart: capture");
         // THE ROSTER STOPS BEING EVIDENCE HERE. The drain below empties the
         // registry on purpose and the park re-seeds it; between the two, "that
@@ -164,26 +175,29 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           restoreCapturedSession();
         }),
     }).pipe(
-      // A REFUSED restart (the running kaval could not be proven the process to
-      // stop) stopped nothing, and the drain already cleared kolu's terminals off
-      // it. While the endpoint still holds that daemon, put the captured session
-      // back on it — BEFORE the freeze lifts below, so no autosave can null the
-      // capture in between — then fail with the same error.
-      Effect.tapError((err) =>
-        Effect.sync(() => {
-          if (
-            !isDaemonNotReplacedError(err) ||
-            currentKavalProcessTarget() === undefined
-          ) {
-            return;
-          }
+      // A REFUSED restart becomes the declared `KavalNotReplaced`, with what
+      // happened to the terminals set HERE, where it is known. Refused after the
+      // drain: the drain already ended kolu's terminals, so the captured session
+      // is started again on the daemon that is still running — BEFORE the freeze
+      // lifts below, so no autosave can null the capture in between.
+      Effect.catch((err) => {
+        if (!isDaemonNotReplacedError(err)) return Effect.fail(err);
+        const terminals = captured ? "restarted" : "untouched";
+        if (terminals === "restarted") {
           log.warn(
             { reason: err.reason },
-            "session-trace restart: refused — restoring the captured session on the kaval that is still running",
+            "session-trace restart: refused after the drain — starting the captured session again on the kaval that is still running",
           );
           restoreCapturedSession();
-        }),
-      ),
+        }
+        return Effect.fail(
+          new KavalNotReplaced({
+            reason: err.reason,
+            terminals,
+            ...(err.pid === undefined ? {} : { pid: err.pid }),
+          }),
+        );
+      }),
       // Restore has re-seeded the registry (a parked entry `hasParkedTerminals()`
       // guards), OR the restart FAILED before it — either way lift THIS restart's
       // freeze lease (undefined if it failed before `capture` ran) and cancel any
@@ -243,8 +257,12 @@ export function recycleLocalKaval(
         { err, trigger },
         isContractSkewError(err)
           ? `recycle kaval (${trigger}) failed — endpoint reported incompatible (contract skew); captured session is safe on disk`
-          : isDaemonNotReplacedError(err)
-            ? `recycle kaval (${trigger}) refused — the running kaval could not be proven the process to stop (${err.reason}); nothing was stopped and the captured session is back on it`
+          : err instanceof KavalNotReplaced
+            ? `recycle kaval (${trigger}) refused — the running kaval could not be proven the process to stop (${err.reason}); ${
+                err.terminals === "untouched"
+                  ? "nothing was stopped and the terminals are untouched"
+                  : "the drain had ended the terminals, and they were started again on the kaval that is still running"
+              }`
             : `recycle kaval (${trigger}) failed — endpoint reported dead/degraded; captured session is safe on disk`,
       );
       return Effect.fail(err);

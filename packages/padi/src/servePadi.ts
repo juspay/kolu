@@ -23,7 +23,6 @@ import {
   DEFAULT_PADI_VERSION,
   isPadiDeclaredError,
   KavalContractSkew,
-  KavalNotReplaced,
   PADI_SURFACE_VERSION,
   type PadiIdentity,
   type PadiProgramNotification,
@@ -46,10 +45,7 @@ import {
   streamFromAbortableSource,
 } from "@kolu/surface/server";
 import type { DaemonLifetimeInfo } from "@kolu/surface-daemon";
-import {
-  isContractSkewError,
-  isDaemonNotReplacedError,
-} from "@kolu/surface-daemon-supervisor";
+import { isContractSkewError } from "@kolu/surface-daemon-supervisor";
 import {
   DEFAULT_SCROLLBACK,
   UNKNOWN_HOST_LISTENERS,
@@ -1141,17 +1137,10 @@ export function buildPadiSurfaceDeps(deps: {
                     }),
                   );
                 }
-                // The restart's refusal: the running kaval could not be proven the
-                // process to stop, so nothing was stopped and the session is back
-                // on it. Its missing proof rides as typed data, like the skew's.
-                if (isDaemonNotReplacedError(err)) {
-                  return Effect.fail(
-                    new KavalNotReplaced({
-                      reason: err.reason,
-                      ...(err.pid === undefined ? {} : { pid: err.pid }),
-                    }),
-                  );
-                }
+                // The restart's refusal is already the declared `KavalNotReplaced`
+                // — `restartLocalDaemon` sets it where it knows what happened to
+                // the terminals — so it passes through as typed data, like the
+                // skew's.
                 return Effect.fail(err);
               });
             }),

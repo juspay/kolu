@@ -961,9 +961,10 @@ export * from "./transcriptSchema.ts";
  *  7.22 (additive · minor) — RESTART KAVAL SAYS WHEN IT DID NOT RESTART.
  *  `lifecycle.recycleKaval`'s declared error gains `KavalNotReplaced` beside
  *  `KavalContractSkew`: the kaval it was asked to replace answered as ours and
- *  could not be proven the process to stop, so nothing was stopped and the
- *  terminals were put back on it — `reason` names the missing proof, `pid` the
- *  pid it reported. A NEW EMITTED VARIANT, the 7.19 class: a newer binder
+ *  could not be proven the process to stop, so no daemon was stopped — `reason`
+ *  names the missing proof, `pid` the pid it reported, `terminals` whether the
+ *  programs were left untouched (refused before the drain) or restarted on the
+ *  old daemon (refused after it). A NEW EMITTED VARIANT, the 7.19 class: a newer binder
  *  against an older padi fails the minor rule and drains it first, and an
  *  older binder against a newer padi is build-mismatched and drained by the
  *  build axis, so no client schema without the tag ever reads it. kaval and
@@ -3079,7 +3080,8 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         // `_tag`; nothing re-parses prose): a proven contract skew
         // (`KavalContractSkew`, both versions), and a running kaval the restart
         // could not prove it may stop (`KavalNotReplaced`, the missing proof —
-        // nothing was stopped, the terminals are back on it). An undeclared
+        // no daemon was stopped; `terminals` says whether the programs were
+        // left alone or restarted on it). An undeclared
         // throw stays a DEFECT — the fail-fast channel for genuinely unexpected
         // failures. `Rpc.make` takes ONE error schema, so the two tagged classes
         // ride as one union.

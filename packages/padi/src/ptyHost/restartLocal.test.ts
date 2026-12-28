@@ -27,10 +27,8 @@ import type {
   SavedActiveTerminal,
   SavedSession,
 } from "@kolu/padi-client/surface";
-import { LOCAL_LOCATION } from "@kolu/padi-client/surface";
 import {
   destructiveRecycleSteps,
-  isDaemonNotReplacedError,
   recycle,
 } from "@kolu/surface-daemon-supervisor";
 import { createEndpointForKoluTest as createEndpoint } from "@kolu/surface-daemon-supervisor/createEndpoint.kolu.testlib";
@@ -44,6 +42,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import {
   createFleetGate,
@@ -98,6 +97,23 @@ const S_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 /** Every id the fake daemon was asked to spawn, in order — reset per test. */
 const spawned: string[] = [];
+/** How many times the fake daemon was told to kill every terminal (the drain). */
+let killAllCalls = 0;
+
+// The restart's autosave freeze, observed: the real gate, with `freezeAutosave`
+// counted on its way through.
+const freezes = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../session/autosaveGate.ts", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../session/autosaveGate.ts")>();
+  return {
+    ...real,
+    freezeAutosave: (...args: Parameters<typeof real.freezeAutosave>) => {
+      freezes.calls += 1;
+      return real.freezeAutosave(...args);
+    },
+  };
+});
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -183,23 +199,27 @@ const epServers: Server[] = [];
  * publishes terminals:dirty so the drain arms autosave.
  *
  * No live gate pid is written, so recycle never SIGTERMs this vitest process and
- * no sleep child is needed (daemon-test-gate hygiene). What makes `ensure` take
- * the free→spawn path is the DRAIN: `killAll` closes the fake daemon's listener,
- * exactly as a reaped daemon's socket stops accepting. Without that, the socket
- * is still serving a compatible gate-less daemon when the recovery looks, and
- * the recovery ADOPTS it (correctly — that is SQUAT1's PTY-preserving arm), so
- * no second spawn happens and the drain→park window collapses to a few ms.
- *
- * That used to work by accident: the holder was this very vitest process, and
- * the recovery excluded its own pid before identifying anyone, so an in-process
- * serve looked like an unheld socket and short-circuited to `free`. OSF4 moved
- * that self-exclusion to the kill decision where it belongs, which turned the
- * accident into an adoption — so the fake now has to model the daemon actually
- * going away, which is what the real one does.
+ * no sleep child is needed (daemon-test-gate hygiene). What makes the restart
+ * take the free→spawn path is the fake's listener being CLOSED before the
+ * restart runs, exactly as a reaped daemon's socket stops accepting: the
+ * restart's proof and its kill both find a free socket, and the recycle spawns
+ * (the window this whole fixture exists to open). A real recycle gets a free
+ * socket from reaping the gate holder; this fake writes no gate, so it closes
+ * the socket itself. The held connection is the fake's own dispatch, so the
+ * drain still reaches it. Left serving, an in-process listener is a compatible
+ * daemon no gate names whose pid this spec cannot read — a restart refuses it,
+ * which is what `daemonStaysUp` and `daemonAppearsAtDrain` pin.
  */
 async function realEndpoint(
   recycleMs: number,
-  opts: { daemonStaysUp?: boolean } = {},
+  opts: {
+    /** The daemon keeps serving across the drain — what a refused restart meets. */
+    daemonStaysUp?: boolean;
+    /** The socket is free when the restart's proof looks, and a daemon that
+     *  cannot be proven replaceable is serving it by the time the kill's own
+     *  proof does: the drain itself brings it up. A refusal AFTER the drain. */
+    daemonAppearsAtDrain?: boolean;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "restart-local-ep-"));
   epTmpDirs.push(dir);
@@ -260,29 +280,10 @@ async function realEndpoint(
   });
 
   const killAll = async () => {
+    killAllCalls += 1;
     // The PTYs die with the daemon → a genuine dirty arms the autosave.
     terminalsDirtyChannel.publish({});
-    // A daemon that STAYS UP across the drain is what a refused restart meets:
-    // still serving, answering as ours, and not provably replaceable.
-    if (opts.daemonStaysUp) return { killed: 2 };
-    // …and the daemon goes with them: its listener stops accepting, so
-    // the recycle's `ensure` finds a genuinely free rendezvous and spawns
-    // (the window this whole fixture exists to open). A real recycle gets
-    // this from reaping the gate holder; this fake writes no gate, so it
-    // closes the socket itself rather than relying on the recovery to
-    // mistake an in-process serve for a free socket.
-    for (const s of epServers.splice(0)) {
-      try {
-        s.close();
-      } catch {
-        // already closed
-      }
-    }
-    try {
-      rmSync(socketPath, { force: true });
-    } catch {
-      // absent
-    }
+    if (opts.daemonAppearsAtDrain) await listen();
     return { killed: 2 };
   };
 
@@ -333,6 +334,11 @@ async function realEndpoint(
 
   // Warm so current() is held before restart (drain's killAll needs it).
   await Effect.runPromise(recycle(ep, destructiveRecycleSteps()));
+  if (!opts.daemonStaysUp) {
+    // Nothing serves the socket when the restart's proof looks (see above).
+    for (const s of epServers.splice(0)) s.close();
+    rmSync(socketPath, { force: true });
+  }
   // Minimal client shape for the restart path; production Endpoint is wider.
   // biome-ignore lint/suspicious/noExplicitAny: test stand-in for recycle timing
   return ep as any;
@@ -365,6 +371,8 @@ beforeAll(() => {
 beforeEach(async () => {
   autosaveEvals = null;
   spawned.length = 0;
+  killAllCalls = 0;
+  freezes.calls = 0;
   cancelPendingAutosave();
   setPadiSurfaceCtx(sessionBackedCtx());
   seedActive(A_ID, "/a");
@@ -392,11 +400,48 @@ afterAll(() => {
   cancelPendingAutosave();
 });
 
-describe("restartLocalDaemon — a REFUSED restart puts the session back on the daemon that kept running", () => {
-  it("rejects with the refusal, every captured terminal is live again under its own id, and the autosave freeze is released", async () => {
+describe("restartLocalDaemon — a REFUSED restart", () => {
+  it("refused before anything is touched: no terminal killed or spawned, no autosave freeze, the roster never settling — and it says the terminals are untouched", async () => {
     // A daemon that stays up and cannot be proven replaceable (this endpoint's
-    // spec has no way to read the daemon's own pid): the restart stops nothing.
+    // spec has no way to read the daemon's own pid): the restart's proof refuses
+    // before `capture`.
     __setEndpointForTest(await realEndpoint(0, { daemonStaysUp: true }));
+    spawned.length = 0;
+    freezes.calls = 0;
+    const rosters: PadiRoster[] = [];
+    const gate = createFleetGate({
+      publish: (roster) => rosters.push(roster),
+      census: terminalIds,
+    });
+    setServingFleetGate(gate);
+    try {
+      gate.establish();
+      const exit = await Effect.runPromiseExit(restartLocalDaemon());
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (!Exit.isFailure(exit)) return;
+      const err = Cause.squash(exit.cause);
+      expect(err).toBeInstanceOf(KavalNotReplaced);
+      expect(err).toMatchObject({
+        reason: "no-self-report",
+        terminals: "untouched",
+      });
+      await spawnsSettled();
+      expect(killAllCalls).toBe(0);
+      expect(spawned).toEqual([]);
+      expect(freezes.calls).toBe(0);
+      expect(rosters.some((r) => r.kind === "settling")).toBe(false);
+      // The two terminals were never touched: the same live entries as before.
+      expect(getTerminal(A_ID)?.meta.state).toBe("active");
+      expect(getTerminal(B_ID)?.meta.state).toBe("active");
+    } finally {
+      setServingFleetGate(null);
+      gate.dispose();
+    }
+  });
+
+  it("refused after the drain: the captured terminals are started again on the daemon that kept running, and the autosave freeze is released", async () => {
+    __setEndpointForTest(await realEndpoint(0, { daemonAppearsAtDrain: true }));
     spawned.length = 0;
 
     const exit = await Effect.runPromiseExit(restartLocalDaemon());
@@ -404,8 +449,13 @@ describe("restartLocalDaemon — a REFUSED restart puts the session back on the 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) return;
     const err = Cause.squash(exit.cause);
-    expect(isDaemonNotReplacedError(err)).toBe(true);
+    expect(err).toBeInstanceOf(KavalNotReplaced);
+    expect(err).toMatchObject({
+      reason: "no-self-report",
+      terminals: "restarted",
+    });
     await spawnsSettled();
+    expect(killAllCalls).toBe(1);
     // The drain cleared them; the refusal put them back, each under its own id.
     expect(getTerminal(A_ID)?.meta.state).toBe("active");
     expect(getTerminal(B_ID)?.meta.state).toBe("active");
