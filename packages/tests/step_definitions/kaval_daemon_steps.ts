@@ -303,9 +303,11 @@ function capturedKaval(world: KoluWorld): number {
 /** Damage THIS worker's kaval gate, after asserting it still names `pid` —
  *  every record-damage step below damages the record of the daemon it captured,
  *  never a gate some other process wrote in between. The record is opened `r+`
- *  (no create): a record that vanished fails the step instead of being made. */
+ *  (no create): a record that vanished fails the step instead of being made.
+ *  The owner-only mode changes nothing without `O_CREAT`; it is there because
+ *  CodeQL's temp-file query reads any open without one as a loose creation. */
 function damageRecordOf(pid: number, damage: (fd: number) => void): void {
-  const fd = fs.openSync(kavalGate(), "r+");
+  const fd = fs.openSync(kavalGate(), "r+", 0o600);
   try {
     const body = fs.readFileSync(fd, "utf8");
     assert.strictEqual(
