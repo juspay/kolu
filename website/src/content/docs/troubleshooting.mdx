@@ -96,8 +96,8 @@ Run the same command again:
 nix --refresh run github:juspay/kolu -- web
 ```
 
-`--refresh` busts Nix's flake cache, so you pull the latest commit. It is the
-[Quickstart](/quickstart) command.
+The `--refresh` flag busts Nix's flake cache so you pull the latest commit. It
+is the same command as in [Quickstart](/quickstart).
 
 A release that changes the protocol the long-lived daemons speak is a flag day,
 and kolu handles it for you. Daemons running from before are restarted or taken
@@ -176,24 +176,9 @@ names the file.
 
 ## Why did my terminal daemon restart?
 
-padi logs to `padi.log` in its data folder, and the daemon to `kaval.log`
-beside its socket. Grep them in order.
-
-| Line | Where | What it means |
-| --- | --- | --- |
-| `kaval supervision: the daemon answered slowly` | `padi.log` | A check took over five seconds: the notice. Nothing restarts. |
-| `kaval supervision: probe got no answer (run 2 of 3)` | `padi.log` | A check went unanswered. Enough in a row and padi replaces the daemon. |
-| `kaval supervision: … recycling the daemon` | `padi.log` | The ceiling was reached. It names the verdict, run, probe time and silence. |
-| `sending SIGTERM to the daemon` | `padi.log` | padi asks the daemon (`holderPid`) to stop, as `byPid`. |
-| `daemon stopped by SIGTERM after 8123ms` | `padi.log` | The old daemon is gone: which signal ended it, and the wait. |
-| `shutdown signal received` | `kaval.log` | The old daemon got the signal named by `signal`. |
-| `convergence: TOOK OVER` | `padi.log` | padi replaced a daemon it could not read, such as one from before an update. |
-| `recycle kaval (Restart kaval) refused` | `padi.log` | kolu could not prove which process to stop, so it stopped nothing. The toast says why. |
-| `clock moved; the kernel shows this pid holding the socket` | `padi.log` | The clock moved, but the daemon still holds its socket. |
-| `gate file was removed; restored` | `kaval.log` | The pid record was deleted, and the daemon wrote it back. |
-
-padi's line about a daemon no pid record names carries `gateRecord`, what the
-record read.
+padi and the terminal daemon both log every step of a replacement.
+[Operations](/operations#why-a-terminal-daemon-restarted) lists the lines to
+grep and what each one means.
 
 ## Something looks stuck, and I want to report it
 
