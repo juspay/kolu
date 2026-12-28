@@ -58,6 +58,7 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And I restart kaval from the rail dialog
     Then the daemon returns to running
     And the captured kaval process is gone
+    And padi named the captured kaval through the kernel, not the gate-less recovery
     And the kaval daemon has been recycled with a fresh pid
     And the padi daemon pid is unchanged
     And there should be 1 workspace switcher entries
@@ -76,6 +77,7 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And I restart kaval from the rail dialog
     Then the daemon returns to running
     And the captured kaval process is gone
+    And padi stopped the captured kaval as a daemon no pid record named, its record read as malformed
     And the kaval daemon has been recycled with a fresh pid
     And the padi daemon pid is unchanged
     And there should be 1 workspace switcher entries

@@ -15,6 +15,7 @@ import {
   isPidLive,
   kavalGate,
   killKavalDaemon,
+  readPadiLogRecords,
   readKavalGatePid,
   readPadiGatePid,
 } from "../support/hooks.ts";
@@ -299,17 +300,23 @@ function capturedKaval(world: KoluWorld): number {
   return world.capturedKavalPid;
 }
 
-/** Read this worker's kaval gate as text, asserting it still names `pid` — every
- *  record-damage step below damages the record of the daemon it captured, never
- *  a gate some other process wrote in between. */
-function gateNaming(pid: number): string {
-  const body = fs.readFileSync(kavalGate(), "utf8");
-  assert.strictEqual(
-    Number.parseInt(body, 10),
-    pid,
-    `the kaval gate names ${JSON.stringify(body)}, not the captured pid ${pid}`,
-  );
-  return body;
+/** Damage THIS worker's kaval gate, after asserting it still names `pid` —
+ *  every record-damage step below damages the record of the daemon it captured,
+ *  never a gate some other process wrote in between. The record is opened `r+`
+ *  (no create): a record that vanished fails the step instead of being made. */
+function damageRecordOf(pid: number, damage: (fd: number) => void): void {
+  const fd = fs.openSync(kavalGate(), "r+");
+  try {
+    const body = fs.readFileSync(fd, "utf8");
+    assert.strictEqual(
+      Number.parseInt(body, 10),
+      pid,
+      `the kaval gate names ${JSON.stringify(body)}, not the captured pid ${pid}`,
+    );
+    damage(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // The record a clock step leaves: the pid is right, the start instant can no
@@ -318,8 +325,10 @@ When(
   "the kaval daemon's pid record is given a start time that cannot match",
   async function (this: KoluWorld) {
     const pid = capturedKaval(this);
-    gateNaming(pid);
-    fs.writeFileSync(kavalGate(), `${pid}\t1\n`);
+    damageRecordOf(pid, (fd) => {
+      fs.ftruncateSync(fd, 0);
+      fs.writeSync(fd, `${pid}\t1\n`, 0);
+    });
   },
 );
 
@@ -329,8 +338,7 @@ When(
 When(
   "the kaval daemon's pid record is emptied",
   async function (this: KoluWorld) {
-    gateNaming(capturedKaval(this));
-    fs.truncateSync(kavalGate(), 0);
+    damageRecordOf(capturedKaval(this), (fd) => fs.ftruncateSync(fd, 0));
   },
 );
 
@@ -338,8 +346,70 @@ When(
 When(
   "the kaval daemon's pid record is removed",
   async function (this: KoluWorld) {
-    gateNaming(capturedKaval(this));
-    fs.unlinkSync(kavalGate());
+    damageRecordOf(capturedKaval(this), () => fs.unlinkSync(kavalGate()));
+  },
+);
+
+/** Poll padi's own log until a record satisfies `want`, or fail naming `what`. */
+async function padiLogShows(
+  what: string,
+  want: (record: Record<string, unknown>) => boolean,
+): Promise<Record<string, unknown>[]> {
+  const deadline = Date.now() + POLL_TIMEOUT;
+  let records: Record<string, unknown>[] = [];
+  do {
+    records = readPadiLogRecords();
+    if (records.some(want)) return records;
+    await new Promise((r) => setTimeout(r, 100));
+  } while (Date.now() < deadline);
+  throw new Error(`padi's log never showed ${what}`);
+}
+
+const msgOf = (r: Record<string, unknown>): string =>
+  typeof r.msg === "string" ? r.msg : "";
+
+// The witness for the "no usable record" path: the gate-less recovery's kill
+// line, naming the captured daemon and what the record read.
+Then(
+  "padi stopped the captured kaval as a daemon no pid record named, its record read as malformed",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    await padiLogShows(
+      `the gate-less recovery stopping kaval ${pid} with gateRecord "malformed"`,
+      (r) =>
+        msgOf(r).startsWith("recovered a gate-less daemon") &&
+        r.holderPid === pid &&
+        r.gateRecord === "malformed",
+    );
+  },
+);
+
+// The witness for the "record no longer matches" path: the gate reader named the
+// captured daemon through the kernel, so the ordinary recycle stopped it — and the
+// gate-less recovery never ran for it.
+Then(
+  "padi named the captured kaval through the kernel, not the gate-less recovery",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    const records = await padiLogShows(
+      `the clock-moved line naming kaval ${pid}`,
+      (r) =>
+        msgOf(r).includes(
+          "clock moved; the kernel shows this pid holding the socket",
+        ) && r.holderPid === pid,
+    );
+    const names = (r: Record<string, unknown>): boolean =>
+      r.holderPid === pid ||
+      r.reportedPid === pid ||
+      (Array.isArray(r.holders) && r.holders.includes(pid));
+    const gateless = records.filter(
+      (r) => msgOf(r).includes("gate-less") && names(r),
+    );
+    assert.deepStrictEqual(
+      gateless.map(msgOf),
+      [],
+      `the gate-less recovery ran for kaval ${pid}`,
+    );
   },
 );
 
