@@ -44,6 +44,18 @@ export type TakeoverResult =
  *  takes the corroborated peer. */
 export type EndpointPrivateBinds = {
   ensure: Effect.Effect<void, Error>;
+  /**
+   * `ensure`'s DECISION with nothing signalled and nothing spawned: succeeds when
+   * `ensure` would replace whatever serves the held rendezvous (a gate-proven
+   * holder, a daemon whose own pid the kill proof establishes, or a free socket),
+   * and fails with the same errors `ensure` would. With a held connection it
+   * reports no state of its own: `connected` stays `connected` and the held
+   * connection is untouched. With none, it reports what `ensure` would:
+   * `connecting`, then `dead` on a failure. Every probe connection it opens is
+   * closed before it answers. `recycle` runs it before `capture`, so a restart
+   * that cannot happen stops nothing.
+   */
+  proveReplaceable: Effect.Effect<void, Error>;
   adoptOrEnsure: Effect.Effect<BindResult, Error>;
   adoptOrSpawnOrRefuse: Effect.Effect<BindResult, Error>;
   /** The corroborated-unspeakable disposition (PLAN D6 / Wave A) — see

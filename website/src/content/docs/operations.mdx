@@ -82,6 +82,38 @@ carry the Conductor's conversation or the files a finished work kept, which are
 copies on disk rather than state in this file. To restore one, see
 [Troubleshooting](/troubleshooting#kolu-lost-my-session-or-my-settings-look-wrong).
 
+### Why a terminal daemon restarted
+
+When padi replaces your terminal daemon by itself, it writes what it saw to its
+own log (`padi.log`, in its data folder), and the daemon writes its side to
+`kaval.log`, beside its socket. Grep these lines in the order they appear.
+
+| Line | Where | What it means |
+| --- | --- | --- |
+| `kaval supervision: the daemon answered slowly` | padi's log | A check took more than five seconds to answer. Nothing is restarted, and this is the notice you saw. |
+| `kaval supervision: probe got no answer (run 2 of 3)` | padi's log | One check went unanswered. The run counts consecutive misses; at the ceiling padi replaces the daemon. |
+| `kaval supervision: … recycling the daemon` | padi's log | The ceiling was reached. The line carries the evidence: the verdict, the run, the probe's time, and how long the daemon had been silent. |
+| `sending SIGTERM to the daemon` | padi's log | padi is asking the old daemon to stop. `holderPid` is the daemon's process, and `byPid` is padi's. |
+| `daemon stopped by SIGTERM after 8123ms` | padi's log | The old daemon is gone: which signal ended it, and how long the wait took. |
+| `shutdown signal received` | the terminal daemon's log | The old daemon received the signal, and `signal` names which one. |
+| `convergence: TOOK OVER` | padi's log | padi replaced a daemon it could not read at all, such as one left running from before a kolu update. |
+| `restart refused` | padi's log | **Restart kaval** could not prove which process to stop, so it stopped nothing. `reason` names the missing proof, and `reportedPid` the pid the daemon gave. [What to do](/sessions#when-restart-kaval-does-not-restart). |
+| `clock moved; the kernel shows this pid holding the socket` | padi's log | The pid record's start time no longer matches, as after a clock correction, but the system shows that pid holding the daemon's socket. padi treats it as the daemon. |
+| `recovered a gate-less daemon … stopping it` | padi's log | padi stopped a daemon no pid record named, once the daemon's own pid and the system agreed. `gateRecord` says what the record read. |
+| `gate file was removed; restored` | the terminal daemon's log | The pid record was deleted while the daemon ran, and the daemon wrote it back. |
+
+The `gateRecord` field on padi's lines about a daemon no pid record names says
+what the record read:
+
+| `gateRecord` | What the record was |
+| --- | --- |
+| `absent` | There was no record file. |
+| `malformed` | The file was there, but held nothing kolu could read as a pid. |
+| `pid-gone` | The record named a process that has exited. |
+| `start-mismatch-not-holder` | The record named a live process with a different start time, and the system does not show it holding the socket. Most likely another program now has that pid. |
+| `start-mismatch-unattributed` | The same mismatch, and the system would not say which process holds the socket. |
+| `legacy-not-serving` | An old one-field record named a live process, but nothing was serving the socket. |
+
 ## Stop the stack
 
 <Aside type="caution" title="`pkill padi` matches nothing">

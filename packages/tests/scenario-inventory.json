@@ -15028,6 +15028,42 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "955713ff83872cd76eb2762e8ef36e72859c3bf5"
+    },
+    {
+      "revisionId": "revision-01473d2c0dec28e24cd9",
+      "scenarioKey": "scenario-5c67002e6f07a94ee93e",
+      "feature": "features/kaval-daemon.feature",
+      "scenario": "A terminal daemon puts its pid record back when it is removed",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "4f6d48665e6607d420af0b7a62f7d9208b658192886311c2b39a2f6f0a8e17f2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9b4addfcbae18ea885536322a8c64745182c0b07"
+    },
+    {
+      "revisionId": "revision-7726671eb4a7bc5ca704",
+      "scenarioKey": "scenario-55310a5238cf5953f37e",
+      "feature": "features/kaval-daemon.feature",
+      "scenario": "Restart replaces a daemon that has no usable pid record",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "13e90e197bad65c668a9659fd72008974e6ba36c726dccee36b4ae165754c449",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9b4addfcbae18ea885536322a8c64745182c0b07"
+    },
+    {
+      "revisionId": "revision-3c3a531f345f0419a7bc",
+      "scenarioKey": "scenario-b712ce661af8eaff1ed6",
+      "feature": "features/kaval-daemon.feature",
+      "scenario": "Restart replaces a daemon whose pid record no longer matches",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "e29677ebca84655991a9761f6ea60c2bc85254cba6812dae93847fe06d38018d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9b4addfcbae18ea885536322a8c64745182c0b07"
     }
   ]
 }

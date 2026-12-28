@@ -13,7 +13,10 @@ silence bound — which is what a handshake nobody speaks any more looks like, a
 also what a stalled daemon of this epoch looks like) rather than
 guessed at as a version skew, and — only once the endpoint has corroborated that
 it owns the gate and verified the pid the gate names — taken over by signal
-instead of left standing. Depends only on `@kolu/surface-daemon` (the daemon-half
+instead of left standing. `recycle` is the replace verb: it ends on a different
+daemon process, or fails with `DaemonNotReplacedError` naming the missing proof
+and kills nothing. It proves first, before the caller's capture and drain run,
+so a refusal normally touches nothing. It never adopts the daemon it found. Depends only on `@kolu/surface-daemon` (the daemon-half
 twin), `@kolu/surface` for the frozen control-core transport, and `ts-pattern`
 for exhaustive policy dispatch; no app package.
 

@@ -1137,6 +1137,10 @@ export function buildPadiSurfaceDeps(deps: {
                     }),
                   );
                 }
+                // The restart's refusal is already the declared `KavalNotReplaced`
+                // — `restartLocalDaemon` sets it where it knows what happened to
+                // the terminals — so it passes through as typed data, like the
+                // skew's.
                 return Effect.fail(err);
               });
             }),

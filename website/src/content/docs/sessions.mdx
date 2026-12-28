@@ -33,6 +33,45 @@ Conductor](/conductor)'s pieces of work, still name the same terminal after a
 kaval restart. It stays a member of its work the whole time, and the Conductor
 is told when it is back.
 
+Pressing **Restart kaval** stops the terminal daemon only once kolu has proven
+which process it is. When it cannot, it stops nothing, as [below](#when-restart-kaval-does-not-restart).
+
+## When Restart kaval does not restart
+
+When kolu cannot prove which process the old terminal daemon is, **Restart
+kaval** stops nothing. The message names the machine and the reason, and the
+old daemon keeps running, and so do your terminals.
+
+| The message says | What it means |
+| --- | --- |
+| this kolu cannot read the running daemon's own process id | This kolu build has no way to ask the daemon for its pid. |
+| the running daemon did not say which process it is | The daemon answered as kaval but gave no pid. Every kaval sends its pid, so this should not happen; please report it. |
+| the process the daemon named is not the one holding its socket | The pid it gave does not match what the system sees on its socket. |
+| the system would not say which process holds the daemon's socket | The system named no process kolu may inspect as holding the socket, as when it belongs to another user, or its search could not finish. |
+| the daemon runs inside this very process | The daemon is served by padi itself, as in a test setup. Stopping it would stop padi. |
+
+In a rare case the daemon changes while the restart runs, after your terminals
+were already stopped. The message then says your terminals are coming back on
+the daemon that kept running. They come back as after any restart, and one that
+cannot start waits behind **Restore**.
+
+To replace the daemon anyway, stop it by hand, then press Restart kaval again.
+With no daemon running, kolu starts a fresh one and brings your session back.
+Stopping it ends the programs in your terminals.
+
+The pid record cannot tell you which process to stop here, because the record
+is what failed. Find the pid another way:
+
+- padi's `restart refused` line in `padi.log` carries the pid the daemon
+  reported, as `reportedPid`, when it reported one.
+- `ss -xlp` on Linux, or `lsof -U` on macOS, names the process holding the
+  daemon's socket, `pty-host.sock` in the `kaval-*` folder.
+
+Send that pid SIGTERM, as in [Stop the stack](/operations#stop-the-stack).
+
+Update & restart kaval does not help here. It replaces padi, and the fresh padi
+keeps a running daemon that speaks its contract, so the same daemon stays.
+
 ## The restore card
 
 The **Restore session** card appears when kolu starts and finds no terminal

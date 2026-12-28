@@ -4,7 +4,9 @@ The **durable-daemon spine** — the daemon *binary* half every long-lived proce
 that owns a unix socket and serves a typed [`@kolu/surface`](../surface) repeats.
 **Serve it**: a pid-gated single-instance entry with a `gate → serve → teardown`
 skeleton (`daemonMain`), a lifetime policy, and a bin half (`daemonProcessMain`)
-that owns the process exit. **Tie it to a run**: `runTieFromEnv` reads the run a
+that owns the process exit. A serving daemon keeps its gate record: a daemon's claim
+(`claimPidGate`) never reaps a live pid beside a serving socket, and a removed gate file is
+linked back while the socket lives. **Tie it to a run**: `runTieFromEnv` reads the run a
 process was started for (`KOLU_DAEMON_BIND_PID`) as a pid AND a start instant,
 and pins that identity for everything the process starts, so a test, dev or
 evidence run's processes end with it and a reused pid never passes for the run

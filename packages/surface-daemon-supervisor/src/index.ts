@@ -24,6 +24,8 @@
 export {
   type DaemonConnection,
   DaemonContractSkewError,
+  DaemonNotReplacedError,
+  type DaemonNotReplacedReason,
   type Endpoint,
   type EndpointSpec,
   type EndpointState,
@@ -34,6 +36,7 @@ export {
   createEndpoint,
   DEFAULT_SOCKET_READY_MS,
   isContractSkewError,
+  isDaemonNotReplacedError,
   isSocketProbeIndeterminateError,
   isSocketSquatterForeignError,
   SocketProbeIndeterminateError,
@@ -52,10 +55,12 @@ export type {
   SocketHolder,
   SocketOccupancy,
 } from "./socketHolder.ts";
-// The down/terminal classification lives at the states' home (the browser-safe
-// `/states` leaf, like `ENDPOINT_STATES` itself) and is re-exported here for
+// The down/terminal classification and the restart's closed reason set live at
+// the states' home (the browser-safe
+// `/states` leaf, like `ENDPOINT_STATES` itself) and are re-exported here for
 // Node-side supervisor consumers.
 export {
+  DAEMON_NOT_REPLACED_REASONS,
   ENDPOINT_STATE_DOWN,
   isDownEndpointState,
 } from "./endpointStates.ts";

@@ -470,6 +470,10 @@ export function ensureLocalEndpoint(opts: {
         driver: localKavalDriver(home.socketPath),
         // the framework hands you the path
         connect: (path) => connectKaval(path),
+        // kaval's own pid, from the validated `system.version` handshake — a
+        // REQUIRED field there, so a kaval of any build this handshake accepts
+        // reports it. The restart needs it to replace a kaval no gate names.
+        selfReportedPid: (connection) => connection.metadata.pid,
         log,
         // Intercepted, never intercepted-away: the healer OBSERVES every status
         // (it only re-reads a cell and arms a timer — the emit is synchronous, so

@@ -46,6 +46,54 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And the session restore card should not be shown
     And there should be no page errors
 
+  # Restart is the REPLACE verb: it ends on a different kaval process or fails by
+  # name. A record whose start instant cannot match (what a wall-clock step leaves)
+  # must not turn the press into an adoption of the same process.
+  @kaval-restart
+  Scenario: Restart replaces a daemon whose pid record no longer matches
+    Given the terminal is ready
+    When I capture the padi and kaval daemon pids
+    And the kaval daemon's pid record is given a start time that cannot match
+    And I open the kaval rail dialog
+    And I restart kaval from the rail dialog
+    Then the daemon returns to running
+    And the captured kaval process is gone
+    And padi named the captured kaval through the kernel, not the gate-less recovery
+    And the kaval daemon has been recycled with a fresh pid
+    And the padi daemon pid is unchanged
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
+    And there should be no page errors
+
+  # A present record with nothing usable in it: no record names the serving
+  # daemon, so the restart meets it through the gate-less recovery — and must
+  # still replace it, proven by the daemon's own pid and the kernel's word.
+  @kaval-restart
+  Scenario: Restart replaces a daemon that has no usable pid record
+    Given the terminal is ready
+    When I capture the padi and kaval daemon pids
+    And the kaval daemon's pid record is emptied
+    And I open the kaval rail dialog
+    And I restart kaval from the rail dialog
+    Then the daemon returns to running
+    And the captured kaval process is gone
+    And padi stopped the captured kaval as a daemon no pid record named, its record read as malformed
+    And the kaval daemon has been recycled with a fresh pid
+    And the padi daemon pid is unchanged
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
+    And there should be no page errors
+
+  # A serving daemon keeps its record: a removed gate file is linked back.
+  @kaval-restart
+  Scenario: A terminal daemon puts its pid record back when it is removed
+    Given the terminal is ready
+    When I capture the padi and kaval daemon pids
+    And the kaval daemon's pid record is removed
+    Then the kaval daemon's pid record comes back naming the same pid
+    And the kaval daemon still has the same pid
+    And there should be no page errors
+
   # W2.2 — the LIVE-but-stuck arm, the crux of the fix. A running (not dead) kaval
   # must still be RECYCLED by Restart — killed + respawned — not adopted. The old
   # `daemon.restart` → drain path ADOPTED a live kaval, so a wedged-but-alive daemon

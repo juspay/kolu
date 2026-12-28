@@ -146,6 +146,14 @@ const poolStub = (entries: Array<[string, HostStub]>): PoolStub => {
  *  map) rather than by dialling this tag itself. */
 const TERMINALS_KEYS = surfaceTag(padiSurface.tagPrefix, "terminals", "keys");
 
+/** The tag a host's own padi serves the "Restart kaval" verb at — minted the
+ *  same way, so the routing pin below lands where production binds it. */
+const RECYCLE_KAVAL = surfaceTag(
+  padiSurface.tagPrefix,
+  "lifecycle",
+  "recycleKaval",
+);
+
 /** kolu-server's padi mounting, verbatim from `index.ts`: the real map, the
  *  real per-entry dispatch, the real failure classifier and the real fine
  *  connection projection. Only the pool, the sessions and the per-host MIRROR
@@ -157,6 +165,7 @@ const TERMINALS_KEYS = surfaceTag(padiSurface.tagPrefix, "terminals", "keys");
 const serveMap = (
   pool: RemotePool<PadiSession, undefined>,
   terminalsByHost: Readonly<Record<string, readonly string[]>>,
+  recycledHosts: string[] = [],
 ) => {
   const siblingTagPrefixes = Object.keys(padiHostMap.siblings).map(
     siblingTagPrefix,
@@ -169,6 +178,10 @@ const serveMap = (
         mirror: directDispatch({
           handlers: {
             [TERMINALS_KEYS]: () => Stream.make(terminalsByHost[enc] ?? []),
+            [RECYCLE_KAVAL]: () =>
+              Effect.sync(() => {
+                recycledHosts.push(enc);
+              }),
           } as unknown as SurfaceHandlers,
         }),
         link: () => session.currentDispatch?.(),
@@ -289,6 +302,38 @@ describe("the fleet's view of kolu's host map", () => {
         Stream.runHead(other!.surface.terminals.keys(undefined)),
       ),
     ).toEqual(Option.some(["t-prod-1"]));
+  });
+
+  test("a Restart kaval press for one host reaches that host's padi and no other", async () => {
+    // The press travels the same seams a browser's does: padi's face, the
+    // map's `{ mapKey, input }` envelope, the per-entry dispatch, the mirror.
+    // A fold that lost or defaulted the key would land it on the other host.
+    const local = sessionStub("connected");
+    const prod = sessionStub("connected", true);
+    const { pool } = poolStub([
+      ["local", local],
+      ["remote:prod", prod],
+    ]);
+    const recycled: string[] = [];
+    const hosts = fleetHostsOver({
+      pool,
+      padiMap: serveMap(pool, {}, recycled),
+      localName: "sparrow",
+    });
+
+    const prodPadi = hosts.padi("remote:prod");
+    expect(prodPadi).not.toBeNull();
+    await Effect.runPromise(
+      prodPadi!.surface.lifecycle.recycleKaval(undefined),
+    );
+    expect(recycled).toEqual(["remote:prod"]);
+
+    const localPadi = hosts.padi("local");
+    expect(localPadi).not.toBeNull();
+    await Effect.runPromise(
+      localPadi!.surface.lifecycle.recycleKaval(undefined),
+    );
+    expect(recycled).toEqual(["remote:prod", "local"]);
   });
 
   test("wakes on reachability AND membership, and never merely on attaching", () => {

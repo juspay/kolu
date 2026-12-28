@@ -7,10 +7,11 @@
  * machinery padi's `padi.pid` rides.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describeDaemon } from "@kolu/daemon-test-gate";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   testAcquireReadIdentity,
@@ -102,6 +103,38 @@ describe("claimLocalSupervisor", () => {
       ...identityDeps,
     });
     expect(claim).toEqual({ kind: "dir-not-private", dir: "/tmp/evil" });
+  });
+});
+
+// Forks a real, live process to stand in for the unrelated one that reused the
+// pid, so it sits behind the daemon-test gate.
+describeDaemon("claimLocalSupervisor over a reused pid", () => {
+  it("a record naming a LIVE process whose start cannot match (a reused pid) is reaped and the server claims `self`", async () => {
+    // The crashed supervisor's pid now belongs to an unrelated live process. The
+    // record has no socket beside it, so its start instant is the only witness —
+    // and it says "not the process that wrote this".
+    const unrelated = spawn(
+      process.execPath,
+      ["-e", "setTimeout(()=>{},60000)"],
+      {
+        stdio: "ignore",
+      },
+    );
+    try {
+      await new Promise<void>((resolve, reject) => {
+        unrelated.once("spawn", () => resolve());
+        unrelated.once("error", reject);
+      });
+      writeFileSync(gatePath(), `${unrelated.pid}\t1\n`);
+      const claim = claimLocalSupervisor("ignored", {
+        resolveGatePath,
+        ...identityDeps,
+      });
+      expect(claim.kind).toBe("self");
+      if (claim.kind === "self") claim.release();
+    } finally {
+      unrelated.kill("SIGKILL");
+    }
   });
 });
 

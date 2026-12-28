@@ -434,10 +434,35 @@ function padiGate(): string {
 
 /** The kaval gate path for THIS worker — `kaval.pid` beside padi's kaval socket.
  *  Read-only counterpart to `killKavalDaemon`'s gate resolution. */
-function kavalGate(): string {
+export function kavalGate(): string {
   return withWorkerRuntimeDir(() =>
     path.join(path.dirname(padiKavalSocketPath(padiStateDir)), "kaval.pid"),
   );
+}
+
+/** Every JSON record in padi's own rolled log for THIS worker, oldest file first.
+ *  The daemon logs through `pino-roll`, which writes `padi.log.<n>` beside the
+ *  empty `padi.log` probe file, inside the worker's throwaway state root — read
+ *  while the scenario runs, before teardown removes it. */
+export function readPadiLogRecords(): Array<Record<string, unknown>> {
+  const rolled = fs
+    .readdirSync(padiStateDir)
+    .map((name) => ({ name, n: /^padi\.log\.(\d+)$/.exec(name)?.[1] }))
+    .filter((f): f is { name: string; n: string } => f.n !== undefined)
+    .sort((a, b) => Number(a.n) - Number(b.n));
+  const records: Array<Record<string, unknown>> = [];
+  for (const { name } of rolled) {
+    const lines = fs
+      .readFileSync(path.join(padiStateDir, name), "utf8")
+      .split("\n");
+    // The segment after the last newline is a line still being written.
+    lines.pop();
+    for (const line of lines) {
+      if (line.trim() === "") continue;
+      records.push(JSON.parse(line) as Record<string, unknown>);
+    }
+  }
+  return records;
 }
 
 /** THIS worker's kaval unix-socket path — the SAME daemon the server's pty-host

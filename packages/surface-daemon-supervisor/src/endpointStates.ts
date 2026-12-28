@@ -1,5 +1,6 @@
 /**
- * The set of daemon states the endpoint reports — the single source of truth.
+ * The closed sets the endpoint publishes — the daemon states it reports (the
+ * single source of truth), and the reasons a restart could not replace a daemon.
  *
  * This leaf deliberately imports NOTHING (no `node:*`, no transport, no gate) so
  * it is **browser-safe**: a browser-shared consumer (kolu's `DaemonStatusSchema`
@@ -15,7 +16,7 @@ export const ENDPOINT_STATES = [
   "connecting",
   "connected",
   // A session-preserving restart in flight (B3.2): the supervisor reports this
-  // across the whole capture → drain → recycle → reattach sequence instead of
+  // across the whole prove → capture → drain → recycle → reattach sequence instead of
   // the bare recycle's connecting→connected flicker, so an observer (kolu's
   // KAVAL rail, the DegradedCanvas) shows one honest "restarting" while the old
   // daemon is torn down and a fresh one is brought up. Transient, not a down
@@ -34,6 +35,26 @@ export const ENDPOINT_STATES = [
 ] as const;
 
 export type EndpointState = (typeof ENDPOINT_STATES)[number];
+
+/** Why a RESTART could not replace the daemon it found serving its socket —
+ *  one member per proof the replace verb could not complete. Here, in the
+ *  browser-safe leaf, so a wire schema can declare the same closed set as
+ *  literals without importing the supervisor's Node-only graph. */
+export const DAEMON_NOT_REPLACED_REASONS = [
+  // The endpoint's spec has no way to read a compatible daemon's own pid.
+  "no-self-report",
+  // The daemon answered, but reported no pid of its own.
+  "no-pid",
+  // The pid the daemon reported is not one the OS names holding this socket.
+  "pid-not-a-holder",
+  // The OS would not say who holds the socket, so the pid cannot be checked.
+  "holders-unattributed",
+  // The pid is this supervising process — never a kill target.
+  "holder-is-self",
+] as const;
+
+export type DaemonNotReplacedReason =
+  (typeof DAEMON_NOT_REPLACED_REASONS)[number];
 
 /** The TOTAL down/terminal classification of the endpoint states — "does this
  *  state end a dial / count the daemon as down?" — declared at the states' HOME

@@ -89,7 +89,9 @@ handshaken connection, and reports what it finds while it does.
 | [`SocketSquatterForeignError` · `isSocketSquatterForeignError(err)`](#socketsquatterforeignerror--issocketsquatterforeignerrorerr) | `.` | A foreign holder of the rendezvous socket, never killed. |
 | [`SocketProbeIndeterminateError` · `isSocketProbeIndeterminateError(err)`](#socketprobeindeterminateerror--issocketprobeindeterminateerrorerr) | `.` | A connect probe that timed out, proving nothing. |
 | [`DaemonContractSkewError` · `isContractSkewError(err)`](#daemoncontractskewerror--iscontractskewerrorerr) | `.`, `/dial` | The one typed connect rejection that proves incompatibility. |
+| [`DaemonNotReplacedError` · `isDaemonNotReplacedError(err)`](#daemonnotreplacederror--isdaemonnotreplacederrorerr) | `.` | A restart that could not prove which process to stop, and stopped no daemon. |
 | [`ENDPOINT_STATES` · `ENDPOINT_STATE_DOWN` · `isDownEndpointState(s)`](#endpoint_states--endpoint_state_down--isdownendpointstates) | `/states`, `.` | The state tuple and its down/terminal classification. |
+| [`DAEMON_NOT_REPLACED_REASONS` · `DaemonNotReplacedReason`](#daemon_not_replaced_reasons--daemonnotreplacedreason) | `/states`, `.` | The closed set of reasons a restart was refused. |
 
 ### `createEndpoint`
 
@@ -108,6 +110,7 @@ Builds the state machine and returns an unforgeable public `Endpoint`.
 | `policy` | Your whole convergence surface: who I am, and how I converge. |
 | `probe` | The convergence probe, usually [`probeDaemonIdentity`](#probedaemonidentityoptssocketpath). |
 | `connect` | Receives the socket path from the framework, so callers never re-thread it. |
+| `selfReportedPid` | Optional. Reads a compatible connection's own pid off its handshake. Without it, a restart that meets a compatible daemon no gate names fails with `no-self-report`. |
 | `socketReadyMs` | Ceiling for a freshly spawned daemon's socket to start accepting. Default [`DEFAULT_SOCKET_READY_MS`](#default_socket_ready_ms) (30 s). A daemon that converges a child of its own before it binds passes a larger budget. |
 
 - All three OS-fact readers are required, never defaulted, because the endpoint
@@ -129,6 +132,20 @@ exhaustively. An unreadable gate (EACCES or EIO) is not free and not stale.
   any unlink, kill or spawn.
 - Status still emits `connecting → dead`, then rethrows, so the UI never wedges.
 - A mode-`000` gate is the unit pin (`recycleForeignGate.test.ts`).
+
+#### When a gate names its daemon
+
+A two-field gate names its daemon when the recorded pid is alive and either its
+start instant matches (±2 s) or the kernel shows that pid holding the gate's own
+socket (`readSocketHolders`). A clock step after boot therefore never un-names a
+serving daemon, and a reused pid holds no socket of ours.
+
+- Every "names no holder" answer is logged and carried to the gate-less
+  recovery, whose lines then carry it as `gateRecord`: `absent`, `malformed`,
+  `pid-gone`, `start-mismatch-not-holder`, `start-mismatch-unattributed` or
+  `legacy-not-serving`.
+- A mismatched start the kernel confirms logs one `warn` (`clock moved; the
+  kernel shows this pid holding the socket`) and names the pid.
 
 #### The `incompatible` state
 
@@ -215,6 +232,23 @@ one `Effect`. `serializeRestart` returns a single-flight `triggerRestart`.
 
 - `RestartSteps`' three members are `Effect`s too. `capture` is a value,
   because an effect is already the description of work not yet done.
+- The recycle step is the replace verb: it ends on a different daemon process
+  or fails. It never adopts the daemon it found.
+- A daemon no gate names is stopped only under the kill law: its own pid
+  (`DaemonContractSkewError.pid`, or `selfReportedPid`), a fresh handshake still
+  reporting it, and a fresh OS reading naming it a holder of this socket. It is
+  never this process.
+- `recycle` runs that proof first, before `capture`: `ensure`'s decision with
+  nothing signalled and nothing spawned, every probe connection closed. With a
+  held connection it reports no state; with none it reports `connecting`, then
+  `dead` on a failure, as `ensure` does. When it cannot be completed, the
+  recycle fails with
+  [`DaemonNotReplacedError`](#daemonnotreplacederror--isdaemonnotreplacederrorerr)
+  and `capture`, `drain` and `reattach` never run.
+- The kill proves again. When the daemon changed in between and that second
+  proof fails, the recycle fails with the same error after the drain: nothing is
+  killed, `reattach` does not run, and a held connection is re-reported
+  `connected`.
 - `triggerRestart` coalesces rather than queues: a second caller joins the
   restart already in flight and gets its outcome, instead of waiting and then
   running a second one.
@@ -337,6 +371,36 @@ from [`/dial`](#the-dial-leaf--dial).
   gate-less-squatter recovery of an old orphan throws here before a connection
   exists, and this is its identity attestation.
 - The guard is brand-checked (realm-robust), never `instanceof`.
+
+### `DaemonNotReplacedError` · `isDaemonNotReplacedError(err)`
+
+A restart found a daemon serving its socket that answered the handshake as
+ours, and could not prove which process to stop, so it stopped no daemon. It
+lives in `endpoint.ts` beside the endpoint's other refusals, and only the barrel
+exports it.
+
+| Field | What it is |
+| --- | --- |
+| `socketPath` | The rendezvous socket the serving daemon holds. |
+| `reason` | The missing proof, one of [`DAEMON_NOT_REPLACED_REASONS`](#daemon_not_replaced_reasons--daemonnotreplacedreason). |
+| `pid?` | The pid the daemon reported as its own, when it reported one. |
+
+- It is not the foreign-squatter refusal: the holder spoke our contract.
+- The message is derived from the fields. The guard is brand-checked and attests
+  every field.
+
+### `DAEMON_NOT_REPLACED_REASONS` · `DaemonNotReplacedReason`
+
+The closed set of reasons, in the browser-safe `/states` leaf so a wire schema
+can declare them as literals.
+
+| Reason | What could not be proven |
+| --- | --- |
+| `no-self-report` | The spec has no `selfReportedPid` to read a compatible daemon's pid. |
+| `no-pid` | The daemon reported no pid of its own. |
+| `pid-not-a-holder` | The OS does not name the reported pid as a holder of this socket. |
+| `holders-unattributed` | The OS would not say who holds the socket. |
+| `holder-is-self` | The daemon is served by this process. |
 
 ### `ENDPOINT_STATES` · `ENDPOINT_STATE_DOWN` · `isDownEndpointState(s)`
 

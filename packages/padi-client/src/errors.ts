@@ -20,6 +20,7 @@
  * with `surface.ts` (the #1005 shape).
  */
 
+import { DAEMON_NOT_REPLACED_REASONS } from "@kolu/surface-daemon-supervisor/states";
 import { Schema } from "effect";
 
 // ── Terminal identity ─────────────────────────────────────────────────────
@@ -342,6 +343,66 @@ export class KavalContractSkew extends Schema.TaggedError<KavalContractSkew>(
   }
 }
 
+/** `lifecycle.recycleKaval` found the kaval it was asked to replace still
+ *  serving, answering as ours, and could not PROVE which process to stop — so it
+ *  stopped no daemon. `reason` is the supervisor's closed set
+ *  (`DAEMON_NOT_REPLACED_REASONS`), as literals; `pid` is what the daemon
+ *  reported as its own, when it did (the key is absent otherwise). `terminals` is padi's account of the
+ *  programs ({@link KavalNotReplacedTerminals}). */
+export class KavalNotReplaced extends Schema.TaggedError<KavalNotReplaced>(
+  "padi/KavalNotReplaced",
+)("KavalNotReplaced", {
+  reason: Schema.Literals(DAEMON_NOT_REPLACED_REASONS),
+  pid: Schema.optionalKey(Schema.Number),
+  terminals: Schema.Literals(["untouched", "coming-back"]),
+}) {
+  override get message(): string {
+    return `kaval was not restarted — ${kavalNotReplacedWhy(this.reason)}. The old daemon is still running; ${kavalNotReplacedTerminals(this.terminals)}`;
+  }
+}
+
+/** What a refused restart did to the terminals, as padi set it:
+ *  - `untouched` — refused before anything was captured: every program runs on.
+ *  - `coming-back` — the daemon changed after the drain had ended the terminals;
+ *    padi has started bringing the captured session back on the daemon that is
+ *    still running. That restore finishes in the background, may wait for the
+ *    agents setting, and leaves a terminal that cannot start parked behind
+ *    Restore — so this promises what the success message does, no more. */
+export type KavalNotReplacedTerminals = KavalNotReplaced["terminals"];
+
+/** The plain-words account of {@link KavalNotReplacedTerminals} — the second
+ *  sentence every face reads off the declared field. */
+export function kavalNotReplacedTerminals(
+  terminals: KavalNotReplacedTerminals,
+): string {
+  switch (terminals) {
+    case "untouched":
+      return "nothing was stopped, and your terminals are untouched.";
+    case "coming-back":
+      return "your terminals are coming back on it.";
+  }
+}
+
+/** The plain-words reason a restart could not replace a running kaval — the one
+ *  sentence the client's toast and this error's own `message` read off the
+ *  declared field. */
+export function kavalNotReplacedWhy(
+  reason: KavalNotReplaced["reason"],
+): string {
+  switch (reason) {
+    case "no-self-report":
+      return "this kolu cannot read the running daemon's own process id";
+    case "no-pid":
+      return "the running daemon did not say which process it is";
+    case "pid-not-a-holder":
+      return "the process the daemon named is not the one holding its socket";
+    case "holders-unattributed":
+      return "the system would not say which process holds the daemon's socket";
+    case "holder-is-self":
+      return "the daemon runs inside this very process";
+  }
+}
+
 // ── fs / git ──────────────────────────────────────────────────────────────
 
 /** The file is GONE — deleted under an open preview, a build output cleaned
@@ -461,6 +522,7 @@ const PADI_ERROR_CLASSES = [
   TranscriptNoAgent,
   TranscriptNotFound,
   KavalContractSkew,
+  KavalNotReplaced,
   FileGone,
   WorktreeBaseBranchMissing,
   WorktreeNameCollision,

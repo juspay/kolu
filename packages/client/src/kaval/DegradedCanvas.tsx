@@ -30,8 +30,9 @@ import { WarningIcon } from "../ui/Icons";
 import type { DaemonDownState } from "./daemonPresentation";
 import RestartKavalButton from "./RestartKavalButton";
 import UpdateKavalButton from "./UpdateKavalButton";
+import { activeHost } from "../wire";
 import { restartDaemon, restartInFlight } from "./useDaemonRestart";
-import { localDaemonStatus } from "./useDaemonStatus";
+import { daemonChannelLive, localDaemonStatus } from "./useDaemonStatus";
 
 /** The restartable down card — `dead` (never came up) / `degraded` (died
  *  mid-session). `downState()` in useDaemonStatus.ts is the single source that
@@ -71,9 +72,20 @@ const RestartableCard: Component<{ state: "dead" | "degraded" }> = (props) => {
       }
       action={
         <RestartKavalButton
-          inFlight={restartInFlight(localDaemonStatus())}
+          host={activeHost()}
+          // The active host's status and its own liveness — the canvas is the
+          // active host's by definition.
+          inFlight={restartInFlight(
+            activeHost(),
+            localDaemonStatus(),
+            daemonChannelLive(),
+          )}
           tone="danger"
-          onConfirm={() => runAction("restart kaval", restartDaemon())}
+          // The canvas is the ACTIVE host's by definition; the host is read at
+          // the click, so the restart goes where the card was shown.
+          onConfirm={() =>
+            runAction("restart kaval", restartDaemon(activeHost()))
+          }
         />
       }
     >
@@ -129,7 +141,7 @@ const IncompatibleCard: Component<{
         <span class="font-semibold text-ok">{props.requiredVersion}</span>
       </p>
     }
-    action={<UpdateKavalButton tone="danger" />}
+    action={<UpdateKavalButton host={activeHost()} tone="danger" />}
   >
     <p class="mt-2 text-sm leading-relaxed text-fg-2">
       Restarting can’t fix this — the host’s kaval binary is from an older kolu

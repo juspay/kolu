@@ -9,10 +9,13 @@
  */
 
 import * as assert from "node:assert";
+import * as fs from "node:fs";
 import { Then, When } from "@cucumber/cucumber";
 import {
   isPidLive,
+  kavalGate,
   killKavalDaemon,
+  readPadiLogRecords,
   readKavalGatePid,
   readPadiGatePid,
 } from "../support/hooks.ts";
@@ -284,6 +287,161 @@ Then(
         `the recycled kaval's gate pid ${current} names no live process`,
       );
     }
+  },
+);
+
+/** The captured kaval pid, or a loud failure naming the step that captures it. */
+function capturedKaval(world: KoluWorld): number {
+  if (world.capturedKavalPid === undefined) {
+    throw new Error(
+      "no captured kaval pid — run 'I capture the padi and kaval daemon pids' first",
+    );
+  }
+  return world.capturedKavalPid;
+}
+
+/** Damage THIS worker's kaval gate, after asserting it still names `pid` —
+ *  every record-damage step below damages the record of the daemon it captured,
+ *  never a gate some other process wrote in between. The record is opened `r+`
+ *  (no create): a record that vanished fails the step instead of being made.
+ *  The owner-only mode changes nothing without `O_CREAT`; it is there because
+ *  CodeQL's temp-file query reads any open without one as a loose creation. */
+function damageRecordOf(pid: number, damage: (fd: number) => void): void {
+  const fd = fs.openSync(kavalGate(), "r+", 0o600);
+  try {
+    const body = fs.readFileSync(fd, "utf8");
+    assert.strictEqual(
+      Number.parseInt(body, 10),
+      pid,
+      `the kaval gate names ${JSON.stringify(body)}, not the captured pid ${pid}`,
+    );
+    damage(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// The record a clock step leaves: the pid is right, the start instant can no
+// longer match any reading of the live process.
+When(
+  "the kaval daemon's pid record is given a start time that cannot match",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    damageRecordOf(pid, (fd) => {
+      fs.ftruncateSync(fd, 0);
+      fs.writeSync(fd, `${pid}\t1\n`, 0);
+    });
+  },
+);
+
+// A present record with nothing usable in it — the reader answers `malformed`,
+// and the daemon leaves a PRESENT file alone, so the restart meets a serving
+// daemon no record names.
+When(
+  "the kaval daemon's pid record is emptied",
+  async function (this: KoluWorld) {
+    damageRecordOf(capturedKaval(this), (fd) => fs.ftruncateSync(fd, 0));
+  },
+);
+
+// What an age-based temp cleaner does: the regular file goes, the socket stays.
+When(
+  "the kaval daemon's pid record is removed",
+  async function (this: KoluWorld) {
+    damageRecordOf(capturedKaval(this), () => fs.unlinkSync(kavalGate()));
+  },
+);
+
+/** Poll padi's own log until a record satisfies `want`, or fail naming `what`. */
+async function padiLogShows(
+  what: string,
+  want: (record: Record<string, unknown>) => boolean,
+): Promise<Record<string, unknown>[]> {
+  const deadline = Date.now() + POLL_TIMEOUT;
+  let records: Record<string, unknown>[] = [];
+  do {
+    records = readPadiLogRecords();
+    if (records.some(want)) return records;
+    await new Promise((r) => setTimeout(r, 100));
+  } while (Date.now() < deadline);
+  throw new Error(`padi's log never showed ${what}`);
+}
+
+const msgOf = (r: Record<string, unknown>): string =>
+  typeof r.msg === "string" ? r.msg : "";
+
+// The witness for the "no usable record" path: the gate-less recovery's kill
+// line, naming the captured daemon and what the record read.
+Then(
+  "padi stopped the captured kaval as a daemon no pid record named, its record read as malformed",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    await padiLogShows(
+      `the gate-less recovery stopping kaval ${pid} with gateRecord "malformed"`,
+      (r) =>
+        msgOf(r).startsWith("recovered a gate-less daemon") &&
+        r.holderPid === pid &&
+        r.gateRecord === "malformed",
+    );
+  },
+);
+
+// The witness for the "record no longer matches" path: the gate reader named the
+// captured daemon through the kernel, so the ordinary recycle stopped it — and the
+// gate-less recovery never ran for it.
+Then(
+  "padi named the captured kaval through the kernel, not the gate-less recovery",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    const records = await padiLogShows(
+      `the clock-moved line naming kaval ${pid}`,
+      (r) =>
+        msgOf(r).includes(
+          "clock moved; the kernel shows this pid holding the socket",
+        ) && r.holderPid === pid,
+    );
+    const names = (r: Record<string, unknown>): boolean =>
+      r.holderPid === pid ||
+      r.reportedPid === pid ||
+      (Array.isArray(r.holders) && r.holders.includes(pid));
+    const gateless = records.filter(
+      (r) => msgOf(r).includes("gate-less") && names(r),
+    );
+    assert.deepStrictEqual(
+      gateless.map(msgOf),
+      [],
+      `the gate-less recovery ran for kaval ${pid}`,
+    );
+  },
+);
+
+Then("the captured kaval process is gone", async function (this: KoluWorld) {
+  const pid = capturedKaval(this);
+  const deadline = Date.now() + POLL_TIMEOUT;
+  while (isPidLive(pid) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (isPidLive(pid)) {
+    throw new Error(
+      `the captured kaval process ${pid} is still running — the restart kept the old daemon instead of replacing it`,
+    );
+  }
+});
+
+Then(
+  "the kaval daemon's pid record comes back naming the same pid",
+  async function (this: KoluWorld) {
+    const pid = capturedKaval(this);
+    let current: number | undefined;
+    const deadline = Date.now() + POLL_TIMEOUT;
+    do {
+      current = readKavalGatePid();
+      if (current === pid) return;
+      await new Promise((r) => setTimeout(r, 100));
+    } while (Date.now() < deadline);
+    throw new Error(
+      `the kaval gate was not restored — it reads ${String(current)}, expected the serving daemon ${pid}`,
+    );
   },
 );
 

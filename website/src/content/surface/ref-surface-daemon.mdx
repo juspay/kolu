@@ -268,7 +268,7 @@ that decide when a daemon stops.
 | [`acquirePidGate(gatePath, self, readProcessIdentity)`](#acquirepidgategatepath-self-readprocessidentity) | `.` | The atomic single-instance claim. |
 | [`ProcessIdentity` · `ReadProcessIdentity`](#processidentity--readprocessidentity) | `.` | The start-qualified identity and its injected reader. |
 | [`readGateIdentity` · `gatePid` · `gateIdentity` · `liveHolderFromRecord` · `liveHolderPid` · `throwIfGateUnreadable` · `identitiesMatch` · `startTimesMatch` · `START_TIME_TOLERANCE_US`](#the-gate-reader) | `.` | The pid-first tolerant gate reader. |
-| [`confirmHeldGate(held, …)`](#confirmheldgateheld-) | `.` | The socket fence for a one-field holder. |
+| [`confirmHeldGate(held, …)`](#confirmheldgateheld-) | `.` | The socket fence for a held gate the record alone cannot decide. |
 | [`isHolderLive(pid)`](#isholderlivepid) | `.` | A `kill(0)` liveness probe. |
 | [`socketServeState(socketPath)` · `SOCKET_SERVE_PROBE_MS`](#socketservestatesocketpath--socket_serve_probe_ms) | `.` | The four-way socket probe. |
 | [`stderrLogger()` · `Logger` · `DaemonExit`](#stderrlogger--logger--daemonexit) | `.` | The logging contract and the exit record. |
@@ -295,6 +295,11 @@ options are `{ home, processIdentity, readProcessIdentity, … }`.
 - Identity is injected, never defaulted.
 - It resolves a `DaemonExit` and never calls `process.exit`, so the whole
   lifecycle is drivable in-process from a test.
+- While it serves, it re-asserts its gate on the anchor poll's cadence. A gate
+  file removed while the socket is still a socket inode is linked back
+  (`gate file was removed; restored`). A present file is never touched; one that
+  does not name this daemon is logged once and left. A pre-claimed `gate` is
+  re-asserted the same way.
 
 ### `daemonProcessMain({ name, run })`
 
@@ -333,14 +338,30 @@ When the process is `boundToPid` (`KOLU_DAEMON_BIND_PID` set),
 
 ### `claimPidGate(gatePath, socketPath, self, readProcessIdentity)`
 
-The named full claim: `acquirePidGate`, then `confirmHeldGate` when the gate is
-held. Composition roots use this, rather than the two steps by convention.
+The named full claim for a daemon: the atomic claim, then `confirmHeldGate`
+when the gate is held. Composition roots use this, rather than the two steps by
+convention.
+
+- Its witnesses are the recorded start instant and the socket beside the
+  record.
+- A live pid whose start instant no longer matches is never reaped on the
+  record alone. The claim yields it to `confirmHeldGate`, which asks the socket,
+  so a daemon still serving after a clock step keeps its record.
 
 ### `acquirePidGate(gatePath, self, readProcessIdentity)`
 
 The atomic single-instance claim, via `link(2)`. It writes
-`${pid}\t${startUnixUs}\n` and returns `{ kind: "acquired", release }`,
+`${pid}\t${startUnixUs}\n` and returns `{ kind: "acquired", release, reassert }`,
 `{ kind: "held", pid }`, or `{ kind: "dir-not-private", dir }`.
+
+- It is the record-only claim, for a record with no socket beside it, such as
+  kolu-server's `supervisor.pid`. Its one witness is the recorded start instant.
+- An absent, malformed or dead-pid gate is reaped and the claim retried. So is a
+  live pid whose start instant no longer matches, which this claim takes for a
+  reused pid.
+- `reassert()` links this process's record back if the gate file is absent,
+  and answers `intact`, `restored` or `not-ours` (`GateReassertion`). It never
+  overwrites a present file.
 
 ### `ProcessIdentity` · `ReadProcessIdentity`
 
@@ -377,12 +398,17 @@ case into free or stale.
 
 ### `confirmHeldGate(held, …)`
 
-The socket fence for a one-field (legacy) holder, and nothing more. One gate
-observation drives both liveness and generation.
+The socket fence for a held gate the record alone cannot decide, and the one
+place a daemon's record naming a live pid may be reaped. Its witness is the
+socket. One gate observation drives both liveness and generation.
 
-- A dead socket reclaims.
-- An absent or indeterminate socket waits.
-- A two-field match skips the fence, because identity is truth.
+| Record | Socket | Verdict |
+| --- | --- | --- |
+| two-field, start instant matches | any | held, because identity is truth |
+| two-field, live pid, start instant differs (only inside `claimPidGate`) | serving or indeterminate | held, the file untouched |
+| two-field, live pid, start instant differs | dead or absent | reaped, then claimed (a reused pid) |
+| one-field, live pid | dead | reaped, then claimed |
+| one-field, live pid | absent or indeterminate | held (mid-boot, or not proven dead) |
 
 ### `isHolderLive(pid)`
 

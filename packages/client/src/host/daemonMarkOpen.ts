@@ -31,14 +31,14 @@ export function useDaemonMarkOpen(host: HostKey): DaemonMarkOpen {
   // canvas: an open panel describes the ACTIVE host.
   //
   // The dialog's active-host-scoped rows (memory, running-daemon inventory,
-  // convergence, kaval restart) ride the switch-first contract: opening
-  // SWITCHES the canvas to `host`, so those rows describe it. But the active
-  // host can later move OFF `host` while the panel stays open WITHOUT an
-  // outside click — wire.ts's `hostReconcileTarget` auto-switches to LOCAL when
-  // `host` silently departs the pool, and that path never triggers
+  // convergence) ride the switch-first contract: opening SWITCHES the canvas
+  // to `host`, so those rows describe it. (Its daemon ACTIONS do not ride it:
+  // Restart and Update & restart name `host` themselves.) But the active host
+  // can later move OFF `host` while the panel stays open WITHOUT an outside
+  // click — wire.ts's `hostReconcileTarget` auto-switches to LOCAL when `host`
+  // silently departs the pool, and that path never triggers
   // useAnchoredPopover's outside-click/Escape dismiss. Shown, the panel would
-  // blend this host's props-scoped status with another host's active-host rows
-  // (and restart would recycle the newly-active host).
+  // blend this host's props-scoped status with another host's active-host rows.
   //
   // So it is a DERIVATION, not a correction: the panel stops showing in the
   // same flush the canvas moves, with no frame of the stale mix in between and

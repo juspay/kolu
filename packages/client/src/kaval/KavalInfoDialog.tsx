@@ -7,10 +7,14 @@
  *  (`HostDaemonChips`) over the active host's RETAINED per-host `daemonStatus` (W9) and
  *  its channel liveness (`daemonChannelLive()`, `padiMap.entry(activeHost())`), and
  *  `boundHostKavals()`/`localScanKavals()` ride `useHostInventory`/`useDaemonInventory`
- *  per that same table. */
+ *  per that same table. Its two daemon ACTIONS — Restart and Update & restart — do
+ *  not ride that convention: they take `props.host`, the host the dialog describes,
+ *  and send the call to that host's padi whichever host is active when it lands. */
 
+import { hostLabel } from "../host/hostChipTone";
 import { runAction } from "../runAction";
 import { isCleanRef } from "@kolu/surface-app";
+import type { HostKey } from "kolu-common/hostKey";
 import type { RunningKaval } from "kolu-common/surface";
 import type { Component } from "solid-js";
 import { createMemo, Show } from "solid-js";
@@ -123,8 +127,9 @@ const KavalInfoDialog: Component<{
    *  call site (`restartInFlight`), so the dialog needs no raw status for it. */
   restartInFlight: boolean;
   triggerRef: () => HTMLElement | undefined;
-  /** Host this panel describes — shown under the title so the anchor is obvious. */
-  hostLabel: string;
+  /** The host this panel describes — the host its Restart and Update & restart
+   *  act on, and whose label shows under the title so the anchor is obvious. */
+  host: HostKey;
 }> = (props) => {
   const clockNow = getClockNow();
   // The presence's dot + word + text tone, as ONE value from ONE match — a single memo
@@ -160,7 +165,7 @@ const KavalInfoDialog: Component<{
       size="md"
       logoSrc={KAVAL_LOGO_URL}
       name="Kaval"
-      contextLabel={props.hostLabel}
+      contextLabel={hostLabel(props.host)}
       triggerRef={props.triggerRef}
       version={
         // The contract badge is a connected-era FACT — read off the `connected` arm only,
@@ -317,11 +322,12 @@ const KavalInfoDialog: Component<{
           <Show when={offerRestartVerb(props.presence)}>
             <div class="space-y-2">
               <RestartKavalButton
+                host={props.host}
                 inFlight={props.restartInFlight}
                 tone="neutral"
                 onConfirm={() => {
                   props.onOpenChange(false);
-                  runAction("restart kaval", restartDaemon());
+                  runAction("restart kaval", restartDaemon(props.host));
                 }}
               />
               <p class="text-[11px] leading-relaxed text-fg-3">
@@ -339,6 +345,7 @@ const KavalInfoDialog: Component<{
       >
         <div class="space-y-2">
           <UpdateKavalButton
+            host={props.host}
             tone="neutral"
             onConfirm={() => props.onOpenChange(false)}
           />

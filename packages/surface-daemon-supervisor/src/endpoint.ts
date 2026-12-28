@@ -90,7 +90,12 @@ import {
   registerEndpointPrivate,
   type TakeoverResult,
 } from "./endpoint.private.ts";
-import { ENDPOINT_STATES, type EndpointState } from "./endpointStates.ts";
+import {
+  DAEMON_NOT_REPLACED_REASONS,
+  type DaemonNotReplacedReason,
+  ENDPOINT_STATES,
+  type EndpointState,
+} from "./endpointStates.ts";
 import type {
   ReadSocketHolders,
   SocketHolder,
@@ -109,7 +114,7 @@ import type { ReadProcessState } from "./processState.ts";
 // so a browser-shared consumer (kolu's `DaemonStatusSchema`) can derive its enum
 // from them without pulling this Node-only module's transport/gate graph. The
 // endpoint re-exports them so existing supervisor consumers keep their import.
-export { ENDPOINT_STATES, type EndpointState };
+export { type DaemonNotReplacedReason, ENDPOINT_STATES, type EndpointState };
 
 /**
  * Supervisor inject for start-qualified process identity. Off the serving event
@@ -270,6 +275,81 @@ export function isSocketSquatterForeignError(
 }
 
 /**
+ * A restart found a daemon serving its socket that answered the handshake as
+ * ours, and could not PROVE which process to stop — so it stopped nothing.
+ *
+ * The replace verb ends on a different process or fails with this; it never
+ * quietly keeps the old one. It is not the foreign-squatter refusal: the holder
+ * spoke our contract. What it lacked is the kill law's proof — the daemon's own
+ * pid, a fresh handshake still reporting it, and the OS naming that pid as a
+ * holder of this exact socket. `reason` says which link was missing.
+ */
+export class DaemonNotReplacedError extends Error {
+  readonly isDaemonNotReplaced = true as const;
+  /** The rendezvous socket the serving daemon holds. */
+  readonly socketPath: string;
+  /** Which part of the proof could not be completed. */
+  readonly reason: DaemonNotReplacedReason;
+  /** The pid the daemon reported, when it reported one. */
+  readonly pid?: number;
+  constructor(fields: {
+    socketPath: string;
+    reason: DaemonNotReplacedReason;
+    pid?: number;
+  }) {
+    super(
+      `the daemon serving ${fields.socketPath} was not replaced — ${notReplacedClause(fields.reason, fields.pid)}; nothing was stopped`,
+    );
+    this.name = "DaemonNotReplacedError";
+    this.socketPath = fields.socketPath;
+    this.reason = fields.reason;
+    this.pid = fields.pid;
+  }
+}
+
+/** The plain-words clause for each reason — derived from the field, never
+ *  parsed back out of the message. */
+function notReplacedClause(
+  reason: DaemonNotReplacedReason,
+  pid: number | undefined,
+): string {
+  const who = pid === undefined ? "" : ` (pid ${pid})`;
+  switch (reason) {
+    case "no-self-report":
+      return "this supervisor cannot read a compatible daemon's own pid";
+    case "no-pid":
+      return "the daemon did not report its own pid";
+    case "pid-not-a-holder":
+      return `the pid the daemon reported${who} is not a holder of the socket by the OS's own reading`;
+    case "holders-unattributed":
+      return `the OS would not say which process holds the socket, so the daemon's pid${who} could not be checked`;
+    case "holder-is-self":
+      return "the daemon is served by this very process";
+  }
+}
+
+/** True iff `err` is a {@link DaemonNotReplacedError}. Brand-checked like
+ *  {@link isContractSkewError}, and it attests every field the narrowed type
+ *  promises — `reason` must be one of the closed set. */
+export function isDaemonNotReplacedError(
+  err: unknown,
+): err is DaemonNotReplacedError {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as {
+    isDaemonNotReplaced?: unknown;
+    socketPath?: unknown;
+    reason?: unknown;
+    pid?: unknown;
+  };
+  return (
+    e.isDaemonNotReplaced === true &&
+    typeof e.socketPath === "string" &&
+    (DAEMON_NOT_REPLACED_REASONS as readonly unknown[]).includes(e.reason) &&
+    (e.pid === undefined || (Number.isInteger(e.pid) && (e.pid as number) > 0))
+  );
+}
+
+/**
  * A one-shot socket connect probe timed out (`SocketServeState` =
  * `"indeterminate"`). That is NOT proof the holder is free or dead — under load
  * a live listener can leave connect pending. The endpoint must never kill,
@@ -335,6 +415,36 @@ export function isSocketProbeIndeterminateError(
  *  incompatible, never killing a running daemon. The compatible-adopt and
  *  foreign-refusal arms are identical across both. */
 type GatelessSkewPolicy = "recycle" | "refuse";
+
+/** Every outcome a gate-less recovery pass can decide on besides `free`. Each
+ *  disposition narrows it to its own (see `GatelessDisposition`). */
+type RecoveryOutcome = "adopted" | "refused" | "recycled" | "proven";
+
+/** What the gate record read was, when it named NO serving daemon — one member
+ *  per arm of the reader that answers "no holder". Carried as a value from the
+ *  reader to the gate-less recovery, so the recovery's journal line says WHY the
+ *  record could not name the daemon it then found serving (never a second read
+ *  of the gate). */
+type GateRecordMiss =
+  /** No gate file. */
+  | "absent"
+  /** A gate file whose body has no valid leading pid (empty, garbage). */
+  | "malformed"
+  /** The recorded pid is no longer a live process. */
+  | "pid-gone"
+  /** Alive, start instant differs, and the kernel does not show that pid
+   *  holding the socket — a reused pid, or not the holder. */
+  | "start-mismatch-not-holder"
+  /** Alive, start instant differs, and the OS would not say who holds the socket. */
+  | "start-mismatch-unattributed"
+  /** A legacy one-field gate naming a live pid whose socket is not serving. */
+  | "legacy-not-serving";
+
+/** The gate reader's answer: the pid a gate names as its serving daemon, or why
+ *  it names none. */
+type GateHolderRead =
+  | { kind: "holder"; pid: number }
+  | { kind: "none"; record: GateRecordMiss };
 
 export interface EndpointSpec<
   C,
@@ -412,6 +522,19 @@ export interface EndpointSpec<
   connect: (
     socketPath: string,
   ) => Effect.Effect<DaemonConnection<C, I, M>, Error>;
+  /**
+   * Read the daemon's OWN pid off a compatible connection — what it said about
+   * itself over the handshake (kaval's `system.version.pid`, carried in
+   * padi's connection metadata). The restart's replace verb needs it to stop a
+   * compatible daemon no gate names: the pid must be self-reported, re-reported
+   * by a fresh handshake, and named by the OS as a holder of this exact socket
+   * before anything is signalled. Absent → such a restart fails with
+   * {@link DaemonNotReplacedError} (`no-self-report`) rather than adopt.
+   * A skewed daemon carries its pid on {@link DaemonContractSkewError} instead.
+   */
+  selfReportedPid?: (
+    connection: DaemonConnection<C, I, M>,
+  ) => number | undefined;
   log: Logger;
   /** Called on every state transition — the supervisor publishes it. */
   onStatus(hostId: string, status: EndpointStatus<I, M>): void;
@@ -704,17 +827,23 @@ export function createEndpoint<
   // wedges on `connecting` (R4-2). This wrapper is the only spelled path to
   // the probe from boot policies.
   //
-  // Identity law: two-field ±2 s match / one-field kill-0, then for one-field
-  // only an exhaustive {@link SocketServeState} fold:
+  // Identity law (two-field): a gate names its daemon when the recorded pid is
+  // alive AND either its start instant matches (±2 s — the only witness before a
+  // socket is bound, so identity is truth even mid-boot) OR the kernel shows that
+  // pid holding the gate's own socket. The second witness is what keeps a
+  // wall-clock step after boot from un-naming a serving daemon for the rest of
+  // its life; a reused pid holds no socket of ours, so it is never named.
+  // One-field: kill-0, then an exhaustive {@link SocketServeState} fold:
   //   serving       → occupied (safe kill/adopt target)
   //   dead / absent → not a safe target (stale / mid-boot); do not SIGTERM
   //   indeterminate → fail loud (never kill / unlink / spawn) with the gate
   //                   observation retained (R4-1)
-  // Two-field identity is truth even mid-boot (socket not yet accepting).
+  // When no holder is named, the answer carries WHY ({@link GateRecordMiss}), so
+  // the gate-less recovery's journal line can say what the record read was.
   const liveServingHolder = (rv: {
     gatePath: string;
     socketPath: string;
-  }): Effect.Effect<number | undefined, Error> =>
+  }): Effect.Effect<GateHolderRead, Error> =>
     liveServingHolderProbe(rv).pipe(
       Effect.tapError(() =>
         Effect.sync(() => {
@@ -737,8 +866,12 @@ export function createEndpoint<
   const liveServingHolderProbe = (rv: {
     gatePath: string;
     socketPath: string;
-  }): Effect.Effect<number | undefined, Error> =>
+  }): Effect.Effect<GateHolderRead, Error> =>
     Effect.gen(function* () {
+      const none = (record: GateRecordMiss): GateHolderRead => ({
+        kind: "none",
+        record,
+      });
       // One gate read + one identity resolve — never reassemble pid from a
       // second file read that can race a rewrite (fact-check: wrong SIGTERM).
       // Three-way law (A1-1): absent/malformed → no holder; unreadable → FAIL.
@@ -748,7 +881,7 @@ export function createEndpoint<
           break;
         case "absent":
         case "malformed":
-          return undefined;
+          return none(recorded.kind);
         case "unreadable":
           return yield* Effect.fail(
             new Error(
@@ -772,24 +905,91 @@ export function createEndpoint<
         // used to be an `Effect.tryPromise`-not-`Effect.promise` argument in
         // prose; it is the signature now.
         const current = yield* spec.readProcessIdentity(recorded.pid);
-        if (
-          current === undefined ||
-          !identitiesMatch(
-            { pid: recorded.pid, startUnixUs: recorded.startUnixUs },
-            current,
-          )
-        ) {
-          return undefined;
+        const line = {
+          hostId: spec.hostId,
+          gatePath: rv.gatePath,
+          holderPid: recorded.pid,
+        };
+        if (current === undefined) {
+          spec.log.info(line, "the gate names a pid that is gone");
+          return none("pid-gone");
         }
-        // Two-field: identity is truth even when the socket is not accepting.
-        return recorded.pid;
+        const recordedIdentity = {
+          pid: recorded.pid,
+          startUnixUs: recorded.startUnixUs,
+        };
+        // Two-field match: identity is truth even when the socket is not accepting.
+        if (identitiesMatch(recordedIdentity, current)) {
+          return { kind: "holder", pid: recorded.pid };
+        }
+        // Alive, start differs: a reused pid, or the clock moved under a daemon
+        // that is still serving. The kernel decides — a fresh reading of who holds
+        // THIS gate's socket. A failed read stays a failure (`liveServingHolder`
+        // reports `dead`, then rethrows).
+        const starts = {
+          recordedStartUnixUs: recorded.startUnixUs,
+          currentStartUnixUs: current.startUnixUs,
+        };
+        const reading = yield* spec.readSocketHolders(rv.socketPath);
+        switch (reading.kind) {
+          case "held":
+            // `externalHolders`, as the kill proof reads it: this process is
+            // never a kill target, so it is never the witness either. Any OTHER
+            // pid in the list is safe to name even where the list includes
+            // connected clients (darwin): a client can only carry the recorded
+            // pid if the daemon that wrote the record died and the kernel reused
+            // its pid — and then the socket has no listener, so no client is
+            // connected to it. A listener that bound the socket since claimed the
+            // record first (`claimPidGate` reaps a dead-socket record), so the
+            // record names it, not a client.
+            if (externalHolders(reading).some((h) => h.pid === recorded.pid)) {
+              spec.log.warn(
+                { ...line, ...starts, socketPath: rv.socketPath },
+                "the gate's start instant no longer matches its pid — clock moved; the kernel shows this pid holding the socket",
+              );
+              return { kind: "holder", pid: recorded.pid };
+            }
+            spec.log.warn(
+              {
+                ...line,
+                ...starts,
+                socketPath: rv.socketPath,
+                holders: reading.holders.map((h) => h.pid),
+              },
+              "the gate's start instant no longer matches its pid, and the kernel does not show it holding the socket — pid reused or not the holder",
+            );
+            return none("start-mismatch-not-holder");
+          case "none":
+            spec.log.warn(
+              { ...line, ...starts, socketPath: rv.socketPath, holders: [] },
+              "the gate's start instant no longer matches its pid, and nothing holds the socket — pid reused or not the holder",
+            );
+            return none("start-mismatch-not-holder");
+          case "unattributed":
+            spec.log.warn(
+              {
+                ...line,
+                ...starts,
+                socketPath: rv.socketPath,
+                detail: reading.detail,
+              },
+              "the gate's start instant no longer matches its pid, and the OS would not say who holds the socket — not naming it",
+            );
+            return none("start-mismatch-unattributed");
+          default: {
+            const _exhaustive: never = reading;
+            return yield* Effect.fail(
+              new Error(`unreachable socket reading: ${String(_exhaustive)}`),
+            );
+          }
+        }
       }
 
-      if (!isHolderLive(recorded.pid)) return undefined;
+      if (!isHolderLive(recorded.pid)) return none("pid-gone");
       const state: SocketServeState = yield* serveStateOf(rv.socketPath);
       switch (state) {
         case "serving":
-          return recorded.pid;
+          return { kind: "holder", pid: recorded.pid };
         case "dead":
         case "absent":
           spec.log.warn(
@@ -803,7 +1003,7 @@ export function createEndpoint<
               "treating gate as stale (not killing the pid: it may be an unrelated " +
               "reused pid)",
           );
-          return undefined;
+          return none("legacy-not-serving");
         case "indeterminate":
           return yield* Effect.fail(
             new SocketProbeIndeterminateError(rv, recorded.pid),
@@ -912,13 +1112,14 @@ export function createEndpoint<
               return Effect.fail(err);
             }),
             Effect.flatMap((holder) => {
-              if (holder === undefined) {
+              if (holder.kind === "none") {
                 spec.log.warn(
                   {
                     hostId: spec.hostId,
                     socketPath: primaryRv.socketPath,
                     gatePath: primaryRv.gatePath,
                     trigger: err.evidence.trigger,
+                    gateRecord: holder.record,
                   },
                   "a peer proved unspeakable at our rendezvous, but no gate of ours names a verified holder — refusing to treat a stranger as our daemon",
                 );
@@ -928,7 +1129,7 @@ export function createEndpoint<
                 new UnspeakablePeerError({
                   socketPath: primaryRv.socketPath,
                   gatePath: primaryRv.gatePath,
-                  pid: holder,
+                  pid: holder.pid,
                   evidence: err.evidence,
                   cause: err,
                 }),
@@ -1169,9 +1370,10 @@ export function createEndpoint<
     });
 
   // The gate-less-squatter recovery (SQUAT1). Run by `recoverGuarded` at exactly
-  // the boot points where NO live gate holder was found yet the endpoint is about
+  // the points where NO live gate holder was found yet the endpoint is about
   // to spawn — `ensure`'s else branch and `adoptSurvivor`'s no-survivor branch
-  // (hence, via converge and renew, every wedge path). It is DELIBERATELY not on
+  // (hence, via converge and renew, every wedge path) — and directly by
+  // `proveReplaceable`, which spawns nothing. It is DELIBERATELY not on
   // the `recycle` path, which has already reaped its holder and freed the socket.
   // When the rendezvous socket is ACCEPTING but no gate holder routed us here, a
   // gate-less orphan holds it — the state that wedged kolu forever (`liveServingHolder`
@@ -1180,7 +1382,7 @@ export function createEndpoint<
   //
   // It identifies the holder over the OS (`spec.readSocketHolders`, the injected
   // three-way reading), then proves what it is
-  // over the SAME handshake the adopt path trusts, returning a FOUR-way outcome the
+  // over the SAME handshake the adopt path trusts, returning an outcome the
   // caller acts on:
   //   - `free`     → the socket is PROVEN not accepting: a fresh probe found it
   //                  dead or absent, so the caller may spawn (or fall to a next
@@ -1188,12 +1390,17 @@ export function createEndpoint<
   //                  socket we cannot attribute fails loud, and so does one held
   //                  by our OWN process, because `free` is what sends the caller
   //                  to spawn and a second daemon must never land on a live socket.
-  //   - `adopted`  → a COMPATIBLE gate-less holder: its already-proven connection is
-  //                  HELD directly (PTYs preserved), so the caller reconciles the session.
+  //   - `adopted`  → a COMPATIBLE gate-less holder under a BOOT verb: its
+  //                  already-proven connection is HELD directly (PTYs preserved), so
+  //                  the caller reconciles the session.
   //   - `refused`  → a SKEW under the REFUSE policy (padi #1313): left STANDING and
   //                  reported `incompatible`; NEVER killed.
-  //   - `recycled` → a SKEW under the RECYCLE policy (kaval): the verified orphan was
-  //                  SIGTERM'd, so the caller spawns fresh.
+  //   - `recycled` → the verified holder was stopped, so the caller spawns fresh: a
+  //                  SKEW under the RECYCLE policy (kaval), or — under the RESTART's
+  //                  replace disposition — ANY daemon that answered as ours.
+  //   Which of these a caller can receive is fixed by the disposition it passes
+  //   ({@link GatelessDisposition}): the restart's `replaceDisposition` admits only
+  //   `free` and `recycled`, at the type level.
   //   A holder that never completes the handshake (a stranger, or a non-conforming
   //   speaker) is NEVER killed; but because a single unreachable pass is NOT proof of
   //   foreign (a slow/loaded legitimate kaval presents identically — the same verdict
@@ -1201,18 +1408,25 @@ export function createEndpoint<
   //   the re-decision loop retries it, and only a holder that stays unreachable across
   //   EVERY attempt reaches the tail's `freeOrFailLoud`, which THROWS
   //   `SocketSquatterForeignError` on a still-accepting socket.
-  const recoverGatelessSquatter = (
+  //   `gateRecord` is what the gate reader saw — why no record named a holder —
+  //   and rides every line the recovery writes once it finds the socket serving.
+  const recoverGatelessSquatter = <O extends RecoveryOutcome>(
     rv: { gatePath: string; socketPath: string },
     connect: () => Effect.Effect<DaemonConnection<C, I, M>, Error>,
-    skewPolicy: GatelessSkewPolicy,
-  ): Effect.Effect<"free" | "refused" | "adopted" | "recycled", Error> =>
+    d: GatelessDisposition<O>,
+    gateRecord: GateRecordMiss,
+  ): Effect.Effect<O | "free", Error> =>
     Effect.gen(function* () {
+      // The missing proof of the LAST pass, if its daemon answered as ours and
+      // could not be proven — what the replace verb's refusal names.
+      let lastUnproven: Unproven | undefined;
       // Bounded re-decision loop: a holder can CHANGE between our identify and our
       // kill (it exits; the pid is reused; a fresh daemon binds). Rather than trust a
       // stale snapshot, each pass re-reads the OS holders and re-runs the handshake,
       // and the kill only fires when a FRESH handshake — followed by a FRESH OS
-      // corroboration — still attests the same skewed daemon.
+      // corroboration — still attests the same daemon ({@link proveDaemon}).
       for (let attempt = 1; attempt <= RECOVERY_DECISION_ATTEMPTS; attempt++) {
+        lastUnproven = undefined;
         // Exhaustive fold — indeterminate is NOT free (R4-1).
         const serveState: SocketServeState = yield* serveStateOf(rv.socketPath);
         switch (serveState) {
@@ -1238,7 +1452,11 @@ export function createEndpoint<
         const reading: SocketOccupancy = yield* spec.readSocketHolders(
           rv.socketPath,
         );
-        if (reading.kind === "unattributed") {
+        // The replace verb still HANDSHAKES a holder the OS will not name — the
+        // socket is bound but no process the reader may inspect holds it, or the
+        // holder search could not complete — so a daemon that answers as ours
+        // is refused by name (`holders-unattributed`) rather than as a stranger.
+        if (reading.kind === "unattributed" && !d.handshakeUnattributed) {
           // Accepting, and the OS would not name who holds it. NOT proof of
           // freedom — do not let the caller spawn onto it. Re-probe: only a
           // not-accepting socket is `free`; still-accepting fails loud (F5).
@@ -1247,6 +1465,7 @@ export function createEndpoint<
               hostId: spec.hostId,
               socketPath: rv.socketPath,
               detail: reading.detail,
+              gateRecord,
             },
             "the OS would not name the rendezvous socket's holder — resolving the socket safely rather than guessing",
           );
@@ -1272,8 +1491,17 @@ export function createEndpoint<
         // empty holder set, which was then reported as `free` — and `free` sends
         // the caller to spawn a second daemon onto a socket that is live and
         // serving. The kill site refuses our own pid explicitly instead.
-        const holders = reading.holders;
+        // (Empty only for a restart disposition's unattributed reading.)
+        const holders = reading.kind === "held" ? reading.holders : [];
         const holderPids = holders.map((h) => h.pid);
+        const pass: RecoveryPass = {
+          rv,
+          connect,
+          reading,
+          holderPids,
+          attempt,
+          gateRecord,
+        };
 
         // Prove what the holder is, reusing the adopt path's three-way handshake
         // verdict (the dial targets `rv.socketPath`; the pids are LOG CONTEXT — a SET,
@@ -1281,26 +1509,6 @@ export function createEndpoint<
         // labelled "the daemon" until a skew self-reports its pid).
         const verdict = yield* connectSurvivor(holderPids, connect);
 
-        if (verdict.kind === "adopted") {
-          // Compatible gate-less orphan → ADOPT the already-proven connection directly
-          // (its PTYs preserved). Holding it reports `connected` and returns `adopted`,
-          // so the caller RECONCILES the surviving session instead of parking it (F1).
-          // Record `rv` as the HELD rendezvous — exactly as `adoptAt` does for a
-          // gate-recorded survivor — so a later `ensure()` recycles the daemon we
-          // actually adopted (e.g. the legacy hint), never abandons it by operating on
-          // the primary (F4).
-          setRef(held, rv);
-          spec.log.info(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              holders: holderPids,
-            },
-            "gate-less holder speaks a compatible contract — adopting it (PTYs preserved)",
-          );
-          holdConnection(verdict.conn);
-          return "adopted";
-        }
         if (verdict.kind === "unreachable") {
           // A NON-skew, deadline-exhausted handshake failure is NOT proof of foreign —
           // it is the very "alive but we cannot reach it RIGHT NOW" verdict `adoptAt`
@@ -1316,172 +1524,458 @@ export function createEndpoint<
               socketPath: rv.socketPath,
               holders: holderPids,
               attempt,
+              gateRecord,
             },
             "gate-less holder did not complete the handshake this pass (non-skew, not proven foreign) — re-deciding rather than branding it foreign",
           );
           continue;
         }
 
-        // `skew`: a daemon of this estate we cannot serve through. What we do with it is
-        // the ONE policy that differs by boot mode — the SAME split `adoptSurvivor`'s
-        // `onSkew` makes for a GATE-recorded skew, applied here to a gate-less one:
-        if (skewPolicy === "refuse") {
-          // The padi binder policy (#1313): a client NEVER SIGTERMs a running padi, even
-          // a skewed gate-less one — a second binder must not kill the daemon that owns
-          // the real PTYs. Leave it STANDING and report the proven skew (SK4).
-          spec.log.error(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              holders: holderPids,
-              daemonVersion: verdict.err.daemonVersion,
-              requiredVersion: verdict.err.requiredVersion,
-            },
-            "gate-less survivor is a contract skew under a REFUSE policy — leaving it " +
-              "standing (never killing a running daemon), reporting incompatible",
-          );
-          emit({
-            state: "incompatible",
-            daemonVersion: verdict.err.daemonVersion,
-            requiredVersion: verdict.err.requiredVersion,
-          });
-          return "refused";
+        // A daemon that answered as ours. What happens next is the disposition's:
+        //   compatible → boot ADOPTS it; the restart proves its pid (and, when it
+        //                means it, stops it).
+        //   skew       → the ONE boot policy that differs by mode — the SAME split
+        //                `adoptSurvivor`'s `onSkew` makes for a GATE-recorded skew:
+        //                refuse (padi #1313) leaves it standing; recycle (kaval, and
+        //                the restart) proves its pid, then the disposition's `stop`.
+        // The ONE holder identity a recycle may never act on: ourselves. The
+        // supervisor spawns its daemon as a separate process, so a real squatter is
+        // never us — but an in-process serve is, and "recycling" it means SIGTERMing
+        // the supervisor. Not `free` (the caller would spawn a second daemon onto a
+        // live socket) and not foreign (the handshake completed): the disposition's
+        // refusal — `incompatible` at boot, `holder-is-self` for the restart.
+        const result: PassResult<O> =
+          verdict.kind === "adopted"
+            ? yield* d.compatible(pass, verdict.conn)
+            : d.skewPolicy === "refuse"
+              ? yield* d.leaveSkew(pass, verdict.err, "refuse-policy")
+              : holders.length > 0 && holders.every(isSelf)
+                ? yield* d.leaveSkew(pass, verdict.err, "self")
+                : yield* proveThenStop(d.stop, pass, {
+                    verdict: "skew",
+                    reportedPid: verdict.err.pid,
+                    why: "a re-attested gate-less skewed squatter holds our rendezvous",
+                    context: {
+                      daemonVersion: verdict.err.daemonVersion,
+                      requiredVersion: verdict.err.requiredVersion,
+                    },
+                  });
+        switch (result.kind) {
+          case "decided":
+            return result.outcome;
+          case "redecide":
+            lastUnproven = result.unproven;
+            continue;
+          default:
+            result satisfies never;
         }
-
-        // `recycle` policy (kaval / always-recycle): the wedge (the 25494 case). The kill
-        // target is the daemon's OWN self-reported pid (attestation 3), which MUST be
-        // corroborated by the OS as a holder of THIS exact socket (attestation 2). A skew
-        // that carries no pid, or a pid the OS does not name, is not a verified daemon of
-        // this rendezvous — refuse rather than kill.
-        // The ONE holder identity a recycle policy may never act on: ourselves.
-        // The supervisor spawns its daemon as a separate process, so a real
-        // squatter is never us — but an in-process serve is, and "recycling" it
-        // means SIGTERMing the supervisor. It is a REFUSAL, taking the same arm
-        // a refuse-policy skew takes: left standing, reported `incompatible`.
-        // Not `free` (the caller would spawn a second daemon onto a live socket)
-        // and not foreign (the handshake completed and proved a skew).
-        if (holders.every(isSelf)) {
-          spec.log.error(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              holders: holderPids,
-              daemonVersion: verdict.err.daemonVersion,
-              requiredVersion: verdict.err.requiredVersion,
-            },
-            "the gate-less skew is served by THIS process — never recycling ourselves; leaving it standing and reporting incompatible",
-          );
-          emit({
-            state: "incompatible",
-            daemonVersion: verdict.err.daemonVersion,
-            requiredVersion: verdict.err.requiredVersion,
-          });
-          return "refused";
-        }
-        const reportedPid = verdict.err.pid;
-        if (reportedPid === undefined || !holderPids.includes(reportedPid)) {
-          // The skew's self-reported pid is absent, or not (yet) among the OS holders —
-          // an identity we cannot corroborate THIS pass (a non-conforming speaker, or the
-          // OS lookup racing the handshake). Re-decide rather than kill or brand foreign
-          // on the first miss; a holder that stays uncorroborated across every attempt
-          // reaches the tail's fail-loud (still-accepting → foreign).
-          spec.log.warn(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              reportedPid,
-              holders: holderPids,
-              attempt,
-            },
-            "gate-less skew's self-reported pid is not OS-corroborated this pass — re-deciding rather than killing or branding foreign",
-          );
-          continue;
-        }
-
-        // Re-attest identity IMMEDIATELY before the kill, in the order the guarantee
-        // needs (F3): (1) a FRESH complete handshake — the holder must STILL be a skew
-        // reporting the SAME self-reported pid; THEN (2) a FRESH OS corroboration taken
-        // AFTER that handshake — that pid must still hold this exact socket. If either
-        // changed (the daemon exited, the pid was reused, it became compatible/foreign,
-        // or it moved between the handshake and now) do NOT kill — re-decide next pass.
-        const reverify = yield* connectSurvivor([reportedPid], connect);
-        if (reverify.kind === "adopted") {
-          // The holder became COMPATIBLE between identify and re-attest — dispose the
-          // probe connection we just opened (never leak it, F11) and re-decide.
-          reverify.conn.dispose();
-          spec.log.warn(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              holderPid: reportedPid,
-            },
-            "gate-less squatter became compatible between identify and kill — re-deciding",
-          );
-          continue;
-        }
-        if (reverify.kind !== "skew" || reverify.err.pid !== reportedPid) {
-          spec.log.warn(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              holderPid: reportedPid,
-            },
-            "gate-less squatter changed between identify and kill — re-deciding against the fresh snapshot",
-          );
-          continue;
-        }
-        // OS corroboration AFTER the fresh handshake (F3 order): the just-attested pid
-        // must still be a live holder of THIS socket right now. Flattening the
-        // reading's unnamed arms to `[]` is lossless HERE: the question is "is this
-        // specific pid among the holders", and `none` / `unattributed` both answer no.
-        const finalHolders = externalHolders(
-          yield* spec.readSocketHolders(rv.socketPath),
-        );
-        if (!finalHolders.some((h) => h.pid === reportedPid)) {
-          spec.log.warn(
-            {
-              hostId: spec.hostId,
-              socketPath: rv.socketPath,
-              holderPid: reportedPid,
-            },
-            "gate-less squatter moved after its fresh handshake — re-deciding",
-          );
-          continue;
-        }
-
-        spec.log.warn(
-          {
-            hostId: spec.hostId,
-            socketPath: rv.socketPath,
-            holderPid: reportedPid,
-            daemonVersion: reverify.err.daemonVersion,
-            requiredVersion: reverify.err.requiredVersion,
-          },
-          "recovered a gate-less skewed daemon squatter — re-attested by a fresh handshake then a fresh OS corroboration (still a skew, same self-reported pid, still the holder) — recycling it",
-        );
-        // NOTE: only the tiny window between that final OS corroboration and the SIGTERM
-        // inside `killLiveHolder` is IRREDUCIBLE — there is no atomic check-and-kill
-        // syscall — so it is a bounded, considered race, NOT an oversight, and the SAME
-        // race `killLiveHolder` already lives with on a gate pid.
-        yield* killLiveHolder(
-          reportedPid,
-          "a re-attested gate-less skewed squatter holds our rendezvous",
-        );
-        return "recycled";
       }
-      // The holder kept changing across every attempt — a pathological flap. `free`
-      // (→ spawn) is only safe when a fresh probe PROVES the socket free; a still-
-      // accepting socket fails loud rather than spawning onto an unstable holder (F5) —
-      // the same rule the empty-holder branch uses, so both go through `freeOrFailLoud`.
+      // The holder kept changing (or stayed unprovable) across every attempt.
+      // `free` (→ spawn) is only safe when a fresh probe PROVES the socket free; a
+      // still-accepting socket is refused rather than spawned onto (F5) — loud as a
+      // foreign squatter, or by name when the last pass's daemon answered as ours
+      // under a restart disposition (the disposition's `exhausted`).
       spec.log.warn(
         { hostId: spec.hostId, socketPath: rv.socketPath },
         "gate-less squatter kept changing across every recovery attempt — resolving the socket safely",
       );
       // No reading handed over here, deliberately: reaching this line means the
       // holder changed under us on every pass, so the last reading we took is by
-      // construction STALE. `freeOrFailLoud` takes a fresh one.
-      return yield* freeOrFailLoud(rv);
+      // construction STALE. The tail takes a fresh one.
+      return yield* d.exhausted(rv, lastUnproven, gateRecord);
     });
+
+  // A recovery pass's facts, handed to the disposition and to the kill proof so
+  // neither re-derives what the loop already read.
+  type RecoveryPass = {
+    rv: { gatePath: string; socketPath: string };
+    connect: () => Effect.Effect<DaemonConnection<C, I, M>, Error>;
+    reading: SocketOccupancy;
+    holderPids: number[];
+    attempt: number;
+    gateRecord: GateRecordMiss;
+  };
+
+  // The link of the kill proof a pass could not complete, and the pid the daemon
+  // reported, if it reported one.
+  type Unproven = { reason: DaemonNotReplacedReason; pid?: number };
+
+  // How one recovery pass ends: DECIDED (the disposition's outcome stands), or
+  // re-decide on a fresh reading, naming the missing proof when there was one.
+  type PassResult<O extends RecoveryOutcome> =
+    | { kind: "decided"; outcome: O }
+    | { kind: "redecide"; unproven?: Unproven };
+
+  // What a kill proof establishes: the pid to stop, or re-decide.
+  type Proof =
+    | { kind: "proven"; pid: number }
+    | { kind: "redecide"; unproven?: Unproven };
+
+  // A daemon that answered as ours, as the proof needs it: which kind of answer,
+  // the pid it reported, and — for a stop — why and what to log beside it.
+  type ProofRequest = {
+    verdict: "compatible" | "skew";
+    reportedPid: number | undefined;
+    why: string;
+    context?: Record<string, unknown>;
+  };
+
+  /**
+   * What the gate-less recovery DOES with a daemon that answered as ours — the
+   * one thing that differs between the boot verbs and the restart. `O` is the
+   * set of outcomes the disposition can end a pass on beyond `free`: the boot
+   * verbs' `adopted` / `refused` / `recycled`; the restart's `recycled` alone;
+   * the restart PROOF's `proven` alone. That is how `ensure` cannot receive
+   * `adopted` or `refused`, and how the proof cannot have stopped anything.
+   */
+  interface GatelessDisposition<O extends RecoveryOutcome> {
+    /** The skew split: refuse leaves a skewed daemon standing (padi #1313). */
+    readonly skewPolicy: GatelessSkewPolicy;
+    /** Handshake a holder the OS would not name, rather than fail loud first. */
+    readonly handshakeUnattributed: boolean;
+    /** A compatible daemon, with the probe connection the pass opened. */
+    compatible(
+      pass: RecoveryPass,
+      conn: DaemonConnection<C, I, M>,
+    ): Effect.Effect<PassResult<O>, Error>;
+    /** A skew this disposition will not stop: the refuse policy, or ourselves. */
+    leaveSkew(
+      pass: RecoveryPass,
+      err: DaemonContractSkewError,
+      why: "refuse-policy" | "self",
+    ): Effect.Effect<PassResult<O>, Error>;
+    /** A daemon whose pid the proof established: stop it, or (the proof
+     *  disposition) only report that it could be stopped. */
+    stop(
+      pass: RecoveryPass,
+      pid: number,
+      request: ProofRequest,
+    ): Effect.Effect<O, Error>;
+    /** Every pass spent: the last pass's missing proof, if a daemon answered. */
+    exhausted(
+      rv: { gatePath: string; socketPath: string },
+      last: Unproven | undefined,
+      gateRecord: GateRecordMiss,
+    ): Effect.Effect<"free", Error>;
+  }
+
+  // The daemon's own pid as a verdict carries it: a skew on its error, a
+  // compatible connection through the spec's reader.
+  const selfReportOf = (v: SurvivorConnect): number | undefined =>
+    v.kind === "skew"
+      ? v.err.pid
+      : v.kind === "adopted"
+        ? spec.selfReportedPid?.(v.conn)
+        : undefined;
+
+  /**
+   * THE kill proof for a daemon no gate names, used by every arm that would stop
+   * one — the skew recycle, the restart's replace, and the restart's proof that
+   * runs before anything is captured. The target is the daemon's OWN
+   * self-reported pid (attestation 3), which must be corroborated by the OS as a
+   * holder of THIS exact socket (attestation 2) and must never be this process.
+   * Then identity is re-attested, in the order the guarantee needs (F3): (1) a
+   * FRESH complete handshake — same kind of daemon, SAME self-reported pid; THEN
+   * (2) a FRESH OS reading taken AFTER it — that pid still holds this socket. If
+   * anything changed (it exited, the pid was reused, it changed contract, it
+   * moved) the pass re-decides, and names the missing link when there was one.
+   *
+   * It signals nothing and reports no state; every probe connection it opens is
+   * closed before it answers. The stop is {@link stopDaemon}, run only right after
+   * a proof — so a kill always proves again, immediately before it.
+   */
+  const proveDaemon = (
+    pass: RecoveryPass,
+    verdict: "compatible" | "skew",
+    reportedPid: number | undefined,
+  ): Effect.Effect<Proof, Error> =>
+    Effect.gen(function* () {
+      const line = (extra: Record<string, unknown>) => ({
+        hostId: spec.hostId,
+        socketPath: pass.rv.socketPath,
+        holders: pass.holderPids,
+        reportedPid,
+        attempt: pass.attempt,
+        gateRecord: pass.gateRecord,
+        ...extra,
+      });
+      const unproven = (
+        reason: DaemonNotReplacedReason,
+        message: string,
+      ): Proof => {
+        spec.log.warn(line({ reason }), message);
+        return {
+          kind: "redecide",
+          unproven:
+            reportedPid === undefined
+              ? { reason }
+              : { reason, pid: reportedPid },
+        };
+      };
+      const notNamed = (reading: SocketOccupancy): DaemonNotReplacedReason =>
+        reading.kind === "unattributed"
+          ? "holders-unattributed"
+          : "pid-not-a-holder";
+
+      if (reportedPid === undefined) {
+        return unproven(
+          "no-pid",
+          "the gate-less daemon reported no pid of its own this pass — re-deciding rather than killing",
+        );
+      }
+      if (reportedPid === process.pid) {
+        return unproven(
+          "holder-is-self",
+          "the gate-less daemon reports THIS process's pid — never a kill target; re-deciding",
+        );
+      }
+      if (!pass.holderPids.includes(reportedPid)) {
+        // Absent from the OS holders — an identity we cannot corroborate THIS pass
+        // (a non-conforming speaker, or the OS lookup racing the handshake).
+        return unproven(
+          notNamed(pass.reading),
+          "the gate-less daemon's self-reported pid is not OS-corroborated this pass — re-deciding rather than killing or branding foreign",
+        );
+      }
+
+      const reverify = yield* connectSurvivor([reportedPid], pass.connect);
+      const reverifiedPid = selfReportOf(reverify);
+      // Never leak the re-attest's probe connection (F11): it was only a witness.
+      if (reverify.kind === "adopted") reverify.conn.dispose();
+      const nowReads =
+        reverify.kind === "adopted" ? "compatible" : reverify.kind;
+      if (nowReads !== verdict || reverifiedPid !== reportedPid) {
+        spec.log.warn(
+          line({ holderPid: reportedPid, nowReads }),
+          "gate-less daemon changed between identify and kill — re-deciding against the fresh snapshot",
+        );
+        return { kind: "redecide" };
+      }
+      // Flattening the reading's unnamed arms to `[]` is lossless HERE: the question
+      // is "is this specific pid among the holders", and `none` / `unattributed` both
+      // answer no.
+      const finalReading = yield* spec.readSocketHolders(pass.rv.socketPath);
+      if (!externalHolders(finalReading).some((h) => h.pid === reportedPid)) {
+        return unproven(
+          notNamed(finalReading),
+          "gate-less daemon moved after its fresh handshake — re-deciding",
+        );
+      }
+      return { kind: "proven", pid: reportedPid };
+    });
+
+  // Stop a daemon the proof just established. Only the window between the
+  // proof's final OS reading and the SIGTERM inside `killLiveHolder` is
+  // irreducible — there is no atomic check-and-kill syscall — and it is the same
+  // race `killLiveHolder` already lives with on a gate pid.
+  const stopDaemon = (
+    pass: RecoveryPass,
+    pid: number,
+    request: ProofRequest,
+  ): Effect.Effect<"recycled", Error> =>
+    Effect.gen(function* () {
+      spec.log.warn(
+        {
+          hostId: spec.hostId,
+          socketPath: pass.rv.socketPath,
+          holders: pass.holderPids,
+          holderPid: pid,
+          verdict: request.verdict,
+          attempt: pass.attempt,
+          gateRecord: pass.gateRecord,
+          ...request.context,
+        },
+        "recovered a gate-less daemon — re-attested by a fresh handshake then a fresh OS corroboration (same self-reported pid, still the holder) — stopping it",
+      );
+      yield* killLiveHolder(pid, request.why);
+      return "recycled" as const;
+    });
+
+  // Prove, then hand a proven pid to the disposition's `stop`.
+  const proveThenStop = <O extends RecoveryOutcome>(
+    stop: GatelessDisposition<O>["stop"],
+    pass: RecoveryPass,
+    request: ProofRequest,
+  ): Effect.Effect<PassResult<O>, Error> =>
+    Effect.gen(function* () {
+      const proof = yield* proveDaemon(
+        pass,
+        request.verdict,
+        request.reportedPid,
+      );
+      if (proof.kind === "redecide") return proof;
+      return {
+        kind: "decided",
+        outcome: yield* stop(pass, proof.pid, request),
+      };
+    });
+
+  // The boot verbs' disposition: a compatible gate-less daemon is ADOPTED (its
+  // PTYs preserved); a skew is recycled or refused by the boot policy.
+  const bootDisposition = (
+    skewPolicy: GatelessSkewPolicy,
+  ): GatelessDisposition<"adopted" | "refused" | "recycled"> => ({
+    skewPolicy,
+    handshakeUnattributed: false,
+    compatible: (pass, c) =>
+      Effect.sync(() => {
+        // Holding it reports `connected` and returns `adopted`, so the caller
+        // RECONCILES the surviving session instead of parking it (F1). Record `rv`
+        // as the HELD rendezvous — exactly as `adoptAt` does for a gate-recorded
+        // survivor — so a later `ensure()` targets the daemon we actually adopted
+        // (e.g. the legacy hint), never abandons it by operating on the primary (F4).
+        setRef(held, pass.rv);
+        spec.log.info(
+          {
+            hostId: spec.hostId,
+            socketPath: pass.rv.socketPath,
+            holders: pass.holderPids,
+            gateRecord: pass.gateRecord,
+          },
+          "gate-less holder speaks a compatible contract — adopting it (PTYs preserved)",
+        );
+        holdConnection(c);
+        return { kind: "decided", outcome: "adopted" } as const;
+      }),
+    leaveSkew: (pass, err, why) =>
+      Effect.sync(() => {
+        spec.log.error(
+          {
+            hostId: spec.hostId,
+            socketPath: pass.rv.socketPath,
+            holders: pass.holderPids,
+            daemonVersion: err.daemonVersion,
+            requiredVersion: err.requiredVersion,
+            gateRecord: pass.gateRecord,
+          },
+          why === "refuse-policy"
+            ? "gate-less survivor is a contract skew under a REFUSE policy — leaving it " +
+                "standing (never killing a running daemon), reporting incompatible"
+            : "the gate-less skew is served by THIS process — never recycling ourselves; leaving it standing and reporting incompatible",
+        );
+        emit({
+          state: "incompatible",
+          daemonVersion: err.daemonVersion,
+          requiredVersion: err.requiredVersion,
+        });
+        return { kind: "decided", outcome: "refused" } as const;
+      }),
+    stop: stopDaemon,
+    exhausted: (rv) => freeOrFailLoud(rv),
+  });
+
+  // The restart's refusal: logged, then failed as the typed error the caller
+  // narrows on. Nothing has been signalled when this runs.
+  const refuseReplace = (
+    rv: { gatePath: string; socketPath: string },
+    gateRecord: GateRecordMiss,
+    reason: DaemonNotReplacedReason,
+    pid?: number,
+  ): Effect.Effect<never, Error> =>
+    Effect.suspend(() => {
+      const err = new DaemonNotReplacedError({
+        socketPath: rv.socketPath,
+        reason,
+        ...(pid === undefined ? {} : { pid }),
+      });
+      spec.log.error(
+        {
+          hostId: spec.hostId,
+          socketPath: rv.socketPath,
+          reason,
+          reportedPid: pid,
+          gateRecord,
+        },
+        `restart refused: ${err.message}`,
+      );
+      return Effect.fail(err);
+    });
+
+  /**
+   * The RESTART's two dispositions, one shape: a daemon that answers as ours,
+   * compatible or skewed, must pass {@link proveDaemon}'s law or the restart fails
+   * with `DaemonNotReplacedError`; it is never adopted.
+   *
+   *  - `replace` (inside `ensure`) STOPS the proven daemon (`recycled`), and names
+   *    a proven skew served by this process `incompatible` before refusing.
+   *  - `prove` (`proveReplaceable`, before anything is captured) only reports
+   *    that the daemon could be stopped (`proven`). It signals nothing and reports
+   *    no state of its own — a failed proof leaves the endpoint as it was.
+   */
+  const restartDisposition = <O extends "recycled" | "proven">(
+    stop: GatelessDisposition<O>["stop"],
+    reportsState: boolean,
+  ): GatelessDisposition<O> => ({
+    skewPolicy: "recycle",
+    handshakeUnattributed: true,
+    compatible: (pass, c) =>
+      Effect.suspend(() => {
+        const read = spec.selfReportedPid;
+        // The pass's probe connection was only a witness — closed before any
+        // decision, so the endpoint's held connection is the only one left open.
+        const pid = read?.(c);
+        c.dispose();
+        if (read === undefined) {
+          return refuseReplace(pass.rv, pass.gateRecord, "no-self-report");
+        }
+        return proveThenStop(stop, pass, {
+          verdict: "compatible",
+          reportedPid: pid,
+          why: "a restart replaces the compatible daemon serving our rendezvous",
+        });
+      }),
+    // Only ourselves reaches here (a restart proves every other skew).
+    leaveSkew: (pass, err) =>
+      Effect.suspend(() => {
+        if (reportsState) {
+          emit({
+            state: "incompatible",
+            daemonVersion: err.daemonVersion,
+            requiredVersion: err.requiredVersion,
+          });
+        }
+        return refuseReplace(
+          pass.rv,
+          pass.gateRecord,
+          "holder-is-self",
+          process.pid,
+        );
+      }),
+    stop,
+    exhausted: (rv, last, gateRecord) =>
+      last === undefined
+        ? freeOrFailLoud(rv)
+        : Effect.gen(function* () {
+            const state: SocketServeState = yield* serveStateOf(rv.socketPath);
+            switch (state) {
+              case "dead":
+              case "absent":
+                return "free" as const;
+              case "indeterminate":
+                return yield* Effect.fail(
+                  new SocketProbeIndeterminateError(rv),
+                );
+              case "serving":
+                return yield* refuseReplace(
+                  rv,
+                  gateRecord,
+                  last.reason,
+                  last.pid,
+                );
+              default: {
+                const _exhaustive: never = state;
+                return yield* Effect.fail(
+                  new Error(`unreachable socket state: ${_exhaustive}`),
+                );
+              }
+            }
+          }),
+  });
+  const replaceDisposition = restartDisposition<"recycled">(stopDaemon, true);
+  const proveDisposition = restartDisposition<"proven">(
+    () => Effect.succeed("proven" as const),
+    false,
+  );
 
   // Spawn a fresh daemon, wait for its socket, run the injected handshake, and
   // hold the connection (wiring its mid-session close → `degraded`). Reports
@@ -1616,7 +2110,8 @@ export function createEndpoint<
       // both came from the primary rendezvous (`probeCorroborated`), so that is the
       // gate whose answer can be compared to `peer.pid` at all. Re-reading a
       // different rendezvous would compare two unrelated facts.
-      const holder = yield* liveServingHolder(primaryRv);
+      const read = yield* liveServingHolder(primaryRv);
+      const holder = read.kind === "holder" ? read.pid : undefined;
       if (holder === undefined || holder !== peer.pid) {
         spec.log.warn(
           {
@@ -1668,17 +2163,32 @@ export function createEndpoint<
   // foreign-squatter refusal — or a flapping-holder fail-loud — flips to `dead`
   // before rethrowing, unless the recovery already emitted its own terminal `dead`
   // (`killLiveHolder`'s reap-timeout), so one failure never surfaces two `dead`
-  // transitions (F10). Returns the recovery's four-way outcome for the caller to act
-  // on. Called ONLY where a boot policy found NO live gate holder — never the
+  // transitions (F10). Returns the recovery's outcome for the caller to act on.
+  // Called ONLY where a boot policy found NO live gate holder — never the
   // `recycle` path, which already reaped its holder.
-  const recoverGuarded = (
+  //
+  // The ONE failure that is not `dead`: a restart refused by name
+  // (`DaemonNotReplacedError`) stopped nothing, so while the endpoint still holds
+  // a live connection, that connection is the truth — it is re-reported, never
+  // painted dead over a daemon that is serving. A refusal that already named a
+  // proven skew (`incompatible`) keeps that verdict as the last word.
+  const recoverGuarded = <O extends RecoveryOutcome>(
     rv: { gatePath: string; socketPath: string },
     connect: () => Effect.Effect<DaemonConnection<C, I, M>, Error>,
-    skewPolicy: GatelessSkewPolicy,
-  ): Effect.Effect<"free" | "refused" | "adopted" | "recycled", Error> =>
-    recoverGatelessSquatter(rv, connect, skewPolicy).pipe(
-      Effect.tapError(() =>
+    d: GatelessDisposition<O>,
+    gateRecord: GateRecordMiss,
+  ): Effect.Effect<O | "free", Error> =>
+    recoverGatelessSquatter(rv, connect, d, gateRecord).pipe(
+      Effect.tapError((err) =>
         Effect.sync(() => {
+          if (isDaemonNotReplacedError(err)) {
+            const live = Ref.getUnsafe(conn);
+            if (live !== undefined) {
+              emit(connectedStatus(live));
+              return;
+            }
+            if (Ref.getUnsafe(lastReported) === "incompatible") return;
+          }
           if (Ref.getUnsafe(lastReported) !== "dead") emit({ state: "dead" });
         }),
       ),
@@ -1855,7 +2365,7 @@ export function createEndpoint<
   const adoptSurvivor = (
     // The ONE policy value for a proven contract skew — recycle (kaval) or refuse
     // (padi). BOTH enactment sites derive from it: the gate-recorded `onSkew`
-    // handler below, and the gate-less `recoverGuarded(rv, connect, policy)` at the
+    // handler below, and the gate-less `recoverGuarded(rv, connect, bootDisposition(policy), …)` at the
     // no-gate-holder branches. One statement of the policy, so the two paths can't
     // drift and the illegal cross-pairing (recycle-here + refuse-there) is unrepresentable.
     policy: GatelessSkewPolicy,
@@ -1897,10 +2407,10 @@ export function createEndpoint<
         });
       emit({ state: "connecting" });
       const primaryHolder = yield* liveServingHolder(primaryRv);
-      if (primaryHolder !== undefined) {
+      if (primaryHolder.kind === "holder") {
         return yield* adoptAt(
           primaryRv,
-          primaryHolder,
+          primaryHolder.pid,
           connectFor(primaryRv),
           undefined,
           onSkew,
@@ -1959,7 +2469,12 @@ export function createEndpoint<
         });
 
       const primary = yield* settle(
-        yield* recoverGuarded(primaryRv, connectFor(primaryRv), policy),
+        yield* recoverGuarded(
+          primaryRv,
+          connectFor(primaryRv),
+          bootDisposition(policy),
+          primaryHolder.record,
+        ),
       );
       if (primary !== undefined) return primary;
 
@@ -1971,10 +2486,10 @@ export function createEndpoint<
           socketPath: spec.adoptHint.home.socketPath,
         };
         const hintHolder = yield* liveServingHolder(hintRv);
-        if (hintHolder !== undefined) {
+        if (hintHolder.kind === "holder") {
           return yield* adoptAt(
             hintRv,
-            hintHolder,
+            hintHolder.pid,
             connectFor(hintRv),
             spec.adoptHint.onAdopted,
             onSkew,
@@ -1986,7 +2501,12 @@ export function createEndpoint<
         // not abandoned. On adopt, record the hint as the live location (`onAdopted`);
         // on recycle, the follow-on spawn lands at the PRIMARY, converging the migration.
         const hint = yield* settle(
-          yield* recoverGuarded(hintRv, connectFor(hintRv), policy),
+          yield* recoverGuarded(
+            hintRv,
+            connectFor(hintRv),
+            bootDisposition(policy),
+            hintHolder.record,
+          ),
           spec.adoptHint.onAdopted,
         );
         if (hint !== undefined) return hint;
@@ -2050,7 +2570,11 @@ export function createEndpoint<
 
   registerEndpointPrivate(endpoint, {
     ensure: Effect.gen(function* () {
-      emit({ state: "connecting" });
+      // Announced once: `recycle` runs `proveReplaceable` first, which already
+      // reported `connecting` when nothing was held.
+      if (Ref.getUnsafe(lastReported) !== "connecting") {
+        emit({ state: "connecting" });
+      }
       // ALWAYS RECYCLE (B2, "the door"): a live serving survivor is killed,
       // never adopted, so no survival hazard can open (no orphan, no skew older
       // than one boot). `liveServingHolder` proves a holder is really the daemon
@@ -2063,18 +2587,61 @@ export function createEndpoint<
       // bounded migration converges here.
       const at = Ref.getUnsafe(held);
       const holder = yield* liveServingHolder(at);
-      if (holder !== undefined) {
-        yield* recycle(holder);
+      if (holder.kind === "holder") {
+        yield* recycle(holder.pid);
       } else {
-        // No live GATE holder — but a gate-less squatter may still hold the HELD
-        // socket (the wedge). Recover it (at the held rendezvous, with its matching
-        // dialer); `ensure` is always-recycle, so a gate-less skew is RECYCLED (a
-        // foreign holder is still refused loud). Spawn fresh when the recovery reaped
-        // a squatter (`recycled`) or the socket was free (`free`); a compatible holder
-        // is adopted in place (`adopted`) and `refused` can't arise under recycle.
-        const o = yield* recoverGuarded(at, connectFor(at), "recycle");
-        if (o === "free" || o === "recycled") yield* spawnConnectHold();
+        // No live GATE holder — but a daemon may still hold the HELD socket (the
+        // wedge, or a live daemon whose record is gone / malformed / no longer
+        // matches). Recover it at the held rendezvous, with its matching dialer,
+        // under the REPLACE disposition: `ensure` is the restart, and a restart
+        // ends on a different process or fails by name. A daemon that answers as
+        // ours — compatible or skewed — is stopped once its own pid is re-attested
+        // and the OS names it a holder of this socket; otherwise the restart fails
+        // with `DaemonNotReplacedError` (nothing killed). A foreign holder is still
+        // refused loud. The disposition admits only `free` and `recycled`, so both
+        // spawn fresh — this verb can never adopt.
+        (yield* recoverGuarded(
+          at,
+          connectFor(at),
+          replaceDisposition,
+          holder.record,
+        )) satisfies "free" | "recycled";
+        yield* spawnConnectHold();
       }
+    }),
+
+    // The same decision as `ensure`, under the PROVE disposition: a gate-proven
+    // holder, or the gate-less recovery with a `stop` that only answers `proven`.
+    //
+    // What it reports depends on whether a connection is held. Held: nothing of
+    // its own — the probe and `recoverGatelessSquatter` directly, never
+    // `recoverGuarded`, so `connected` stays `connected` and a failed proof
+    // leaves the endpoint as it was. Not held (a boot recycle, or a restart of a
+    // daemon already lost): there is nothing to leave as it was, so it reports
+    // what `ensure` would — `connecting`, then `dead` on a failure — through the
+    // reporting probe and `recoverGuarded`.
+    proveReplaceable: Effect.gen(function* () {
+      const at = Ref.getUnsafe(held);
+      if (Ref.getUnsafe(conn) !== undefined) {
+        const holder = yield* liveServingHolderProbe(at);
+        if (holder.kind === "holder") return;
+        (yield* recoverGatelessSquatter(
+          at,
+          connectFor(at),
+          proveDisposition,
+          holder.record,
+        )) satisfies "free" | "proven";
+        return;
+      }
+      emit({ state: "connecting" });
+      const holder = yield* liveServingHolder(at);
+      if (holder.kind === "holder") return;
+      (yield* recoverGuarded(
+        at,
+        connectFor(at),
+        proveDisposition,
+        holder.record,
+      )) satisfies "free" | "proven";
     }),
 
     // ADOPT-OR-RECYCLE (B3.3): a live serving handshake-COMPATIBLE survivor is

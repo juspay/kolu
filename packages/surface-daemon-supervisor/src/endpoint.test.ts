@@ -19,7 +19,7 @@ import { fromAsync } from "./createEndpoint.testlib.ts";
 import { createEndpointForKoluTest as createEndpoint } from "./createEndpoint.kolu.testlib.ts";
 
 import { endpointPrivate } from "./endpoint.private.ts";
-import { serializeRestart } from "./restart.ts";
+import { type RestartSteps, serializeRestart } from "./restart.ts";
 
 const silentLog = {
   debug() {},
@@ -479,15 +479,22 @@ describeDaemon("createEndpoint — boot, status, death", () => {
 });
 
 describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
-  /** An endpoint over a persistent fake daemon (already listening, no gate
-   *  file), so a restart's recycle is spawn(no-op) → connect — the kill path is
-   *  covered by the boot-policy tests above; here we isolate the restart
+  /** An endpoint over a fake daemon (already listening, no gate file), adopted
+   *  at boot the way padi adopts a survivor. A restart is the REPLACE verb, and
+   *  it proves the old daemon replaceable before `capture` runs, so the fixture
+   *  models a restart of a daemon that is already gone: the fake stops accepting
+   *  once a handshake is done (as a reaped daemon's socket does), the proof and
+   *  the recycle find a free socket, and the driver's spawn listens again. Left
+   *  accepting, the fake would be a compatible daemon no gate names whose pid
+   *  this spec cannot read, which a restart rightly refuses. The kill path is
+   *  covered by the boot-policy and squatter tests; here we isolate the restart
    *  mechanism. `connect` hands back a fresh connection each call so a restart's
    *  re-connect is observable. */
   async function bootedEndpoint(): Promise<{
     endpoint: ReturnType<typeof createEndpoint<string, Identity>>;
     statuses: EndpointStatus<Identity>[];
     connectCount: () => number;
+    steps: RestartSteps<string, Identity, void>;
   }> {
     const d = dir();
     const socketPath = join(d, "x.sock");
@@ -495,6 +502,11 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
     const fake = fakeDaemon(socketPath);
     servers.push(fake.server);
     await fake.listen();
+    const steps: RestartSteps<string, Identity, void> = {
+      capture: Effect.void,
+      drain: () => Effect.void,
+      reattach: () => Effect.void,
+    };
 
     const statuses: EndpointStatus<Identity>[] = [];
     let connects = 0;
@@ -511,10 +523,14 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
         onBuildMismatch: { kind: "nudge-human" },
       },
       probe: () => fromAsync(async () => null),
-      driver: { spawn: fromAsync(async () => {}) }, // the fake is already serving
+      // The replacement daemon: the fake listens again once the drain closed it.
+      driver: { spawn: fromAsync(() => fake.listen()) },
       connect: (_socketPath) =>
         fromAsync(async () => {
           connects += 1;
+          await new Promise<void>((resolve) =>
+            fake.server.close(() => resolve()),
+          );
           return {
             client: `C${connects}`,
             identity: { staleKey: `k${connects}` },
@@ -527,9 +543,10 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
       onStatus: (_h, s) => statuses.push(s),
       socketPollMs: 5,
     });
-    await Effect.runPromise(endpointPrivate(endpoint).ensure); // boot: connecting → connected
+    // Boot: the gate-less compatible fake is ADOPTED (connecting → connected).
+    await Effect.runPromise(endpointPrivate(endpoint).adoptOrEnsure);
     statuses.length = 0; // focus the assertions on the restart
-    return { endpoint, statuses, connectCount: () => connects };
+    return { endpoint, statuses, connectCount: () => connects, steps };
   }
 
   const noopSteps = {
@@ -539,9 +556,9 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
   };
 
   it("reports one `restarting` across the recycle then `connected` — never a bare `connecting`", async () => {
-    const { endpoint, statuses } = await bootedEndpoint();
+    const { endpoint, statuses, steps } = await bootedEndpoint();
 
-    await Effect.runPromise(serializeRestart(endpoint)(noopSteps));
+    await Effect.runPromise(serializeRestart(endpoint)(steps));
 
     const seq = statuses.map((s) => s.state);
     // The emit-guard coerced the recycle's `connecting` to `restarting`.
@@ -553,13 +570,13 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
   });
 
   it("coalesces concurrent triggers into a single recycle", async () => {
-    const { endpoint, statuses, connectCount } = await bootedEndpoint();
+    const { endpoint, statuses, connectCount, steps } = await bootedEndpoint();
 
     const trigger = serializeRestart(endpoint);
     // Two callers fire in the same tick — the second must ride the first's
     // in-flight restart, not launch a second recycle.
     await Effect.runPromise(
-      Effect.all([trigger(noopSteps), trigger(noopSteps)], {
+      Effect.all([trigger(steps), trigger(steps)], {
         concurrency: "unbounded",
       }),
     );
@@ -577,11 +594,11 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
    * caller ride a finished one — a restart button that works once per process.
    */
   it("releases the in-flight token: a SECOND, later trigger really recycles again", async () => {
-    const { endpoint, connectCount } = await bootedEndpoint();
+    const { endpoint, connectCount, steps } = await bootedEndpoint();
 
     const trigger = serializeRestart(endpoint);
-    await Effect.runPromise(trigger(noopSteps));
-    await Effect.runPromise(trigger(noopSteps));
+    await Effect.runPromise(trigger(steps));
+    await Effect.runPromise(trigger(steps));
 
     // boot + two separate restarts — not boot + one restart ridden twice.
     expect(connectCount()).toBe(3);
@@ -610,11 +627,17 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
         onBuildMismatch: { kind: "nudge-human" },
       },
       probe: () => fromAsync(async () => null),
-      driver: { spawn: fromAsync(async () => {}) },
+      driver: { spawn: fromAsync(() => fake.listen()) },
       connect: (_socketPath) =>
         fromAsync(async () => {
           connects += 1;
           if (connects === 1) {
+            // The old daemon is gone once adopted (see `bootedEndpoint`), so
+            // the restart's proof finds a free socket and the failure lands in
+            // the recycle itself.
+            await new Promise<void>((resolve) =>
+              fake.server.close(() => resolve()),
+            );
             return {
               client: "C",
               identity: { staleKey: "k1" },
@@ -629,15 +652,14 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
       onStatus: (_h, s) => statuses.push(s),
       socketPollMs: 5,
     });
-    await Effect.runPromise(endpointPrivate(endpoint).ensure); // boot ok
+    await Effect.runPromise(endpointPrivate(endpoint).adoptOrEnsure); // boot ok
     statuses.length = 0;
 
     // WHICH error surfaces is scaffolding, not the guarantee: this fake's
-    // second connect throws a plain `Error`, so the recovery reads it as
-    // unreachable rather than as a proven skew, and the socket it cannot
-    // handshake is this very process's own in-process server. The guarantee
-    // under test is that a failed recycle ENDS — reported `dead`, rejected to
-    // the caller — instead of being coerced into a stuck `restarting`.
+    // second connect — the fresh daemon's handshake — throws a plain `Error`.
+    // The guarantee under test is that a failed recycle ENDS — reported
+    // `dead`, rejected to the caller — instead of being coerced into a stuck
+    // `restarting`.
     await expect(
       Effect.runPromise(serializeRestart(endpoint)(noopSteps)),
     ).rejects.toThrow();

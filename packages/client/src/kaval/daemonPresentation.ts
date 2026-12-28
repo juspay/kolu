@@ -186,8 +186,8 @@ function isWarming(state: DaemonState | undefined): boolean {
  *  Every consumer of "is the daemon warming" reads the floor through THIS one
  *  function — most via `daemonWarming()` (the App canvas, the ⌘T terminal-creation
  *  lockout `refuseIfWarming`, the command-palette gate), and `restartInFlight`
- *  (the Restart-kaval button gate) by calling `liveWarming` directly with the same
- *  `(state, daemonTransportLive())` pair, so its warming arm stays exactly
+ *  (the Restart-kaval button gate) by calling `liveWarming` directly with ITS
+ *  host's own `(state, live)` pair — for the active host exactly
  *  `daemonWarming()`'s body. The floor is therefore applied ONCE here, and no
  *  consumer can read an unfloored warming verdict. */
 export function liveWarming(
