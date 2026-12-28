@@ -212,18 +212,19 @@ describeDaemon("acquirePidGate", () => {
     );
   });
 
-  it("never reaps a live pid whose start time no longer matches on its own — that needs the socket's word", () => {
+  it("reaps a live reused pid whose start time no longer matches", () => {
     const path = gateIn();
     const pid = liveChild();
     const current = identities.get(pid)!;
-    // Plant a start time far outside tolerance — pid reuse, OR a clock step
-    // under a daemon that is still serving. The gate alone cannot tell which.
-    const body = `${pid}\t${current.startUnixUs - START_TIME_TOLERANCE_US - 1}\n`;
-    writeFileSync(path, body);
+    // Plant a start time far outside tolerance — pid-reuse.
+    writeFileSync(
+      path,
+      `${pid}\t${current.startUnixUs - START_TIME_TOLERANCE_US - 1}\n`,
+    );
 
     const gate = acquirePidGate(path, SELF, readIdentity);
-    expect(gate).toEqual({ kind: "held", pid });
-    expect(readFileSync(path, "utf8")).toBe(body);
+    expect(gate.kind).toBe("acquired");
+    expect(liveHolder(path)).toBe(process.pid);
   });
 });
 

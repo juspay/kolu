@@ -338,8 +338,15 @@ When the process is `boundToPid` (`KOLU_DAEMON_BIND_PID` set),
 
 ### `claimPidGate(gatePath, socketPath, self, readProcessIdentity)`
 
-The named full claim: `acquirePidGate`, then `confirmHeldGate` when the gate is
-held. Composition roots use this, rather than the two steps by convention.
+The named full claim for a daemon: the atomic claim, then `confirmHeldGate`
+when the gate is held. Composition roots use this, rather than the two steps by
+convention.
+
+- Its witnesses are the recorded start instant and the socket beside the
+  record.
+- A live pid whose start instant no longer matches is never reaped on the
+  record alone. The claim yields it to `confirmHeldGate`, which asks the socket,
+  so a daemon still serving after a clock step keeps its record.
 
 ### `acquirePidGate(gatePath, self, readProcessIdentity)`
 
@@ -347,9 +354,11 @@ The atomic single-instance claim, via `link(2)`. It writes
 `${pid}\t${startUnixUs}\n` and returns `{ kind: "acquired", release, reassert }`,
 `{ kind: "held", pid }`, or `{ kind: "dir-not-private", dir }`.
 
-- An absent, malformed or dead-pid gate is reaped and the claim retried.
-- A live pid whose start instant no longer matches answers `held`. It may be a
-  daemon still serving after a clock step, so only `confirmHeldGate` may reap it.
+- It is the record-only claim, for a record with no socket beside it, such as
+  kolu-server's `supervisor.pid`. Its one witness is the recorded start instant.
+- An absent, malformed or dead-pid gate is reaped and the claim retried. So is a
+  live pid whose start instant no longer matches, which this claim takes for a
+  reused pid.
 - `reassert()` links this process's record back if the gate file is absent,
   and answers `intact`, `restored` or `not-ours` (`GateReassertion`). It never
   overwrites a present file.
@@ -390,13 +399,13 @@ case into free or stale.
 ### `confirmHeldGate(held, …)`
 
 The socket fence for a held gate the record alone cannot decide, and the one
-place a record naming a live pid may be reaped. One gate observation drives
-both liveness and generation.
+place a daemon's record naming a live pid may be reaped. Its witness is the
+socket. One gate observation drives both liveness and generation.
 
 | Record | Socket | Verdict |
 | --- | --- | --- |
 | two-field, start instant matches | any | held, because identity is truth |
-| two-field, live pid, start instant differs | serving or indeterminate | held, the file untouched |
+| two-field, live pid, start instant differs (only inside `claimPidGate`) | serving or indeterminate | held, the file untouched |
 | two-field, live pid, start instant differs | dead or absent | reaped, then claimed (a reused pid) |
 | one-field, live pid | dead | reaped, then claimed |
 | one-field, live pid | absent or indeterminate | held (mid-boot, or not proven dead) |

@@ -32,6 +32,7 @@ import type { Logger } from "./logger.ts";
 import {
   claimPidGate,
   type GateAcquisition,
+  type GateReassertion,
   type ProcessIdentity,
   type ReadProcessIdentity,
 } from "./pidGate.ts";
@@ -536,44 +537,51 @@ function waitForShutdown(opts: {
     // claim that took it. A PRESENT file is never touched — this never overwrites
     // or fights another holder; it says so once per episode and leaves it.
     const registerGateReassert = (): void => {
+      // One flag per fact, each said once per episode: a present record that
+      // is not ours, and a re-assert that threw. A tick that ends either episode
+      // (the record is ours again, or a re-assert answered) clears its flag.
       let reportedNotOurs = false;
+      let reportedFailure = false;
       registerPoll(anchorPollMs ?? ANCHOR_POLL_MS, () => {
         if (!isSocketInode(opts.socketPath)) return;
+        let outcome: GateReassertion;
         try {
-          const outcome = gate.reassert();
-          switch (outcome.kind) {
-            case "intact":
-              reportedNotOurs = false;
-              return;
-            case "restored":
-              reportedNotOurs = false;
-              log.warn(
-                { gatePath: opts.gatePath, pid: process.pid },
-                "gate file was removed; restored",
-              );
-              return;
-            case "not-ours":
-              if (reportedNotOurs) return;
-              reportedNotOurs = true;
-              log.error(
-                {
-                  gatePath: opts.gatePath,
-                  pid: process.pid,
-                  recorded: outcome.recorded,
-                },
-                "gate file no longer names this serving daemon — leaving it as it is (never overwriting a record that is not ours)",
-              );
-              return;
-            default:
-              outcome satisfies never;
-          }
+          outcome = gate.reassert();
         } catch (err) {
-          if (reportedNotOurs) return;
-          reportedNotOurs = true;
+          if (reportedFailure) return;
+          reportedFailure = true;
           log.error(
             { gatePath: opts.gatePath, pid: process.pid, err: String(err) },
             "gate re-assert failed — the daemon keeps serving without restoring its record",
           );
+          return;
+        }
+        reportedFailure = false;
+        switch (outcome.kind) {
+          case "intact":
+            reportedNotOurs = false;
+            return;
+          case "restored":
+            reportedNotOurs = false;
+            log.warn(
+              { gatePath: opts.gatePath, pid: process.pid },
+              "gate file was removed; restored",
+            );
+            return;
+          case "not-ours":
+            if (reportedNotOurs) return;
+            reportedNotOurs = true;
+            log.error(
+              {
+                gatePath: opts.gatePath,
+                pid: process.pid,
+                recorded: outcome.recorded,
+              },
+              "gate file no longer names this serving daemon — leaving it as it is (never overwriting a record that is not ours)",
+            );
+            return;
+          default:
+            outcome satisfies never;
         }
       });
     };

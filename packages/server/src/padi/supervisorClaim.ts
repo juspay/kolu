@@ -17,7 +17,10 @@
  * liveness reap + owner-only-dir guard padi's own `padi.pid` uses — keyed at a
  * SIBLING `supervisor.pid` in the ephemeral runtime dir (boot-wiped, so a
  * crashed supervisor's stale pid never outlives it, and a same-boot crash is
- * reaped by the liveness probe). The pid-gate module's own doc names exactly this
+ * reaped by the liveness probe). It is the RECORD-ONLY claim: no socket sits
+ * beside `supervisor.pid`, so the recorded start instant is its one witness, and
+ * a live pid whose start differs is taken for a reused pid and reaped (a daemon's
+ * `claimPidGate` asks its socket instead). The pid-gate module's own doc names exactly this
  * composition: "the supervisor (kolu-server, from B2) composes these same
  * primitives where it lives."
  *

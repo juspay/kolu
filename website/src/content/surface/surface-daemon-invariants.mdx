@@ -41,7 +41,7 @@ How a daemon claims its scope, shuts down, and gets reaped.
 | --- | --- |
 | [Single-instance](#single-instance) | A second daemon for the same scope exits `0`. |
 | [Idempotent adopt](#idempotent-adopt) | A racing second claim is a clean no-op. |
-| [A serving daemon's record is never reaped](#a-serving-daemons-record-is-never-reaped) | A claimer yields to a live pid beside a serving socket, whatever its start instant says. |
+| [A serving daemon's record is never reaped](#a-serving-daemons-record-is-never-reaped) | A daemon's claim yields to a live pid beside a serving socket, whatever its start instant says. |
 | [A serving daemon keeps its record](#a-serving-daemon-keeps-its-record) | A removed gate file is linked back; a present one is never touched. |
 | [Teardown ordering](#teardown-ordering) | Shutdown always runs the same seven stages, in order. |
 | [No `process.exit` in the skeleton](#no-processexit-in-the-skeleton) | The value core returns `DaemonExit`; only the bin half exits. |
@@ -67,9 +67,13 @@ racing second claim is a clean no-op.
 ### A serving daemon's record is never reaped
 
 A gate whose pid is alive but whose start instant no longer matches may be a
-reused pid, or a daemon still serving after a clock step. `acquirePidGate` alone
-answers `held` for it. Only `confirmHeldGate` may reap it, and only when the
-socket is dead or absent. A serving or indeterminate socket keeps the record.
+reused pid, or a daemon still serving after a clock step. A daemon's claim,
+`claimPidGate`, never reaps it on the record alone: it yields it to
+`confirmHeldGate`, which reaps it only when the socket is dead or absent. A
+serving or indeterminate socket keeps the record.
+
+The record-only `acquirePidGate` has no socket to ask, so its one witness is
+the start instant, and it reaps that record as a reused pid.
 
 ### A serving daemon keeps its record
 

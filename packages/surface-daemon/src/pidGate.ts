@@ -229,8 +229,9 @@ export function identitiesMatch(
  *                        identity match, or a one-field pid that is alive)
  *   - `start-mismatch` — the pid is alive but its start instant differs: a
  *                        reused pid OR a clock step under a daemon that still
- *                        serves. The record alone cannot tell which, so only a
- *                        socket-aware sequence may reap it ({@link confirmHeldGate}).
+ *                        serves. The record alone cannot tell which: the
+ *                        record-only {@link acquirePidGate} takes it for a reused
+ *                        pid; {@link claimPidGate} asks the socket.
  * `unreadable` THROWS (three-way law — never free, never reap).
  */
 type GateRecordVerdict =
@@ -293,8 +294,8 @@ function judgeGateRecord(
  *
  * - **Two-field ok:** compare with the injected identity reader (±2 s). Match →
  *   the holder's pid; dead → `undefined` (reap); a live pid whose start differs
- *   → `undefined` too (not a match) — but a CLAIMER never reaps that one on the
- *   record alone: {@link confirmHeldGate} decides it against the socket.
+ *   → `undefined` too (not a match). {@link claimPidGate} never reaps that one
+ *   on the record alone: {@link confirmHeldGate} decides it against the socket.
  * - **One-field ok:** start time unknown — fall back to `kill(0)` only (cannot
  *   prove pid-reuse). Status quo for old gates; not a weaker default for new
  *   ones.
@@ -356,17 +357,31 @@ function linkIdentity(
 
 /** Take the gate for *this* process, atomically. Returns `acquired` (with a
  *  `release` to call at teardown) or `held` (a live process owns the gate).
- *  Bounded retry: each pass either acquires, observes a holder it must yield
- *  to, or clears one stale gate and tries again.
+ *  Bounded retry: each pass either acquires, observes a live holder, or clears
+ *  one stale gate and tries again.
  *
- *  A live pid whose start instant no longer matches is `held` HERE, never
- *  reaped: it may be a daemon still serving after a clock step, and only the
- *  socket can say which. Reaping that record is {@link confirmHeldGate}'s, inside
- *  {@link claimPidGate}'s socket-aware sequence — this function alone cannot. */
+ *  THE RECORD-ONLY CLAIM, for a record with no socket beside it (kolu-server's
+ *  "never two servers on one state folder"). Its one witness is the recorded
+ *  start instant, so a live pid whose start differs is a reused pid: stale,
+ *  reaped. A daemon's claim, whose socket can say more, is {@link claimPidGate}. */
 export function acquirePidGate(
   gatePath: string,
   self: ProcessIdentity,
   readProcessIdentity: ReadProcessIdentity,
+): GateAcquisition {
+  return acquireGate(gatePath, self, readProcessIdentity, "reap");
+}
+
+/** What the atomic claim does with a live pid whose start instant differs:
+ *  `reap` it (the record-only claim — the start is the only witness), or
+ *  `yield` to it as `held` (inside {@link claimPidGate}, where the socket decides). */
+type StartMismatch = "reap" | "yield";
+
+function acquireGate(
+  gatePath: string,
+  self: ProcessIdentity,
+  readProcessIdentity: ReadProcessIdentity,
+  startMismatch: StartMismatch,
 ): GateAcquisition {
   if (self.pid !== process.pid) {
     throw new Error(
@@ -393,12 +408,12 @@ export function acquirePidGate(
       return acquiredHandle(gatePath, self);
     }
 
-    // The gate exists. A live holder wins, and so does a live pid whose start
-    // instant differs (the socket-aware {@link confirmHeldGate} decides that
-    // one); an absent / garbage / dead-pid gate is stale — reap and retry.
-    // (Confirm one-field holders with {@link confirmHeldGate} too: socket dead →
-    // reclaim; socket absent → mid-boot wait. Two-field match is identity-truth
-    // — never reclaim on socket state at this layer.)
+    // The gate exists. A live matching holder wins; an absent / garbage /
+    // dead-pid gate is stale — reap and retry. A live pid whose start instant
+    // differs is the caller's `startMismatch`. (Confirm one-field holders with
+    // {@link confirmHeldGate}: socket dead → reclaim; socket absent → mid-boot
+    // wait. Two-field match is identity-truth — never reclaim on socket state
+    // at this layer.)
     const verdict = judgeGateRecord(
       readGateIdentity(gatePath),
       readProcessIdentity,
@@ -406,7 +421,6 @@ export function acquirePidGate(
     );
     switch (verdict.kind) {
       case "live":
-      case "start-mismatch":
         return { kind: "held", pid: verdict.pid };
       case "free":
       case "stale":
@@ -564,12 +578,13 @@ export function socketServeState(
 }
 
 /**
- * After {@link acquirePidGate} returns `held`, decide it against the socket —
- * the ONE place a record naming a live pid may be reaped. From the **same gate
- * observation**:
+ * After the claim returns `held`, decide it against the socket — the ONE place
+ * a daemon's record naming a live pid may be reaped. Its witness is the socket
+ * beside the record. From the **same gate observation**:
  *   - **two-field match** → identity is truth; keep held (never reclaim on socket)
  *   - **two-field, start instant differs** (a reused pid OR a clock step under a
- *     serving daemon) — the socket decides:
+ *     serving daemon; only {@link claimPidGate}'s claim yields this one here —
+ *     {@link acquirePidGate} alone reaps it) — the socket decides:
  *       - **serving** / **indeterminate** → a live daemon's record; keep held,
  *         the file untouched (the claimer yields)
  *       - **dead** / **absent** → a reused pid; reap and reclaim
@@ -597,9 +612,9 @@ export async function confirmHeldGate(
     try {
       unlinkSync(gatePath);
     } catch {
-      // Peer reaped — re-acquire.
+      // Peer reaped — re-acquire, still yielding to a mismatched live pid.
     }
-    return acquirePidGate(gatePath, self, readProcessIdentity);
+    return acquireGate(gatePath, self, readProcessIdentity, "yield");
   };
   // ONE observation: identity may rewrite the gate during resolve; do not
   // re-read for generation (R3-1). Unreadable throws (A1-1 three-way law).
@@ -636,10 +651,15 @@ export async function confirmHeldGate(
 }
 
 /**
- * Full single-instance claim: atomic {@link acquirePidGate}, then
+ * Full single-instance claim for a DAEMON: the atomic claim, then
  * {@link confirmHeldGate} when held. One named sequence for every composition
  * root (daemonMain, padi's pre-side-effect claim) so the acquire→confirm
  * ordering is not a call-site convention.
+ *
+ * Its witnesses are the recorded start instant AND the socket beside the
+ * record. A live pid whose start differs is never reaped on the record alone:
+ * the claim yields it to {@link confirmHeldGate}, which asks the socket — so a
+ * daemon still serving after a clock step keeps its record.
  */
 export async function claimPidGate(
   gatePath: string,
@@ -647,7 +667,7 @@ export async function claimPidGate(
   self: ProcessIdentity,
   readProcessIdentity: ReadProcessIdentity,
 ): Promise<GateAcquisition> {
-  const gate = acquirePidGate(gatePath, self, readProcessIdentity);
+  const gate = acquireGate(gatePath, self, readProcessIdentity, "yield");
   if (gate.kind !== "held") return gate;
   return confirmHeldGate(gate, gatePath, socketPath, self, readProcessIdentity);
 }
