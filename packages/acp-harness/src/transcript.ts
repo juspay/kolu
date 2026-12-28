@@ -1267,27 +1267,27 @@ export class Transcript<Row extends AnyRow> {
     // WHAT THE CALL WAS ASKED AND WHAT IT ANSWERED, each half as the last
     // frame that stated it said it: a frame that states one says nothing about
     // the other, so a frame refines the fold rather than retracting half of it.
-    // The fold is the arguments, then the answer, with three exceptions:
-    // - A FAILED CALL SAYS WHY ONCE: its content (`progress`) is the reason the
-    //   card shows, so the JSON under it is then what was ASKED and never the
-    //   answer again. A failure that said nothing in its content keeps its
-    //   answer, because that is the only place the error is — whoever draws
-    //   the answer of a call that did not fail.
-    // - A CALL WHOSE ANSWER THE PRODUCT DRAWS, while it has not failed, folds
-    //   the arguments alone, and nothing when it stated none.
-    // - A row that has stated neither half folds what the frame calls its body.
+    // The fold is the arguments, then the answer — LEFT OUT WHERE IT IS SHOWN
+    // SOMEWHERE ELSE. For a failed call that is its reason (`progress`) on the
+    // card, when it said one and has arguments to fold instead; a failure that
+    // said nothing keeps its answer, the only place its error is. For any
+    // other call it is the product's own card, when the product said it draws
+    // the answer. A row that has stated neither half folds the frame's body.
     const asked = this.#asked.get(key);
-    const stated = asked !== undefined || this.#answered.has(key);
-    const drawn = this.#drawn.has(key) && status !== "failed";
-    const answered = drawn ? undefined : this.#answered.get(key);
+    const answered = this.#answered.get(key);
+    const leftOut =
+      status === "failed"
+        ? progress !== undefined && asked !== undefined
+        : this.#drawn.has(key);
+    const folded = [asked, leftOut ? undefined : answered].filter(
+      (half) => half !== undefined,
+    );
     const detail =
-      status === "failed" && progress !== undefined && asked !== undefined
-        ? asked
-        : asked !== undefined || answered !== undefined
-          ? [asked, answered].filter((half) => half !== undefined).join("\n\n")
-          : stated
-            ? undefined
-            : (move.detail ?? held?.detail);
+      asked === undefined && answered === undefined
+        ? (move.detail ?? held?.detail)
+        : folded.length === 0
+          ? undefined
+          : folded.join("\n\n");
     const named = this.#named.has(key);
     const renamed =
       held === undefined ? undefined : this.#retitle?.(held, move);
@@ -1344,13 +1344,11 @@ export class Transcript<Row extends AnyRow> {
     // frame that says nothing about them — the class copies them and never
     // reads them, and "absent means unchanged" has to be true of them too. The
     // shared fields this frame DOES decide are written after, so none of them
-    // rides past the decision. Once a half is stated the row's `detail` is
-    // exactly the fold above, so the one it carries is dropped here and only
-    // the fold's own is written.
-    const before = (held === undefined
+    // rides past the decision. The fold above decides `detail`, so the one the
+    // row carried never rides past it.
+    const { detail: _carried, ...before } = (held === undefined
       ? {}
       : contentOf(held)) as unknown as Record<string, unknown>;
-    if (stated) delete before.detail;
     const content = {
       ...before,
       kind: "tool",
@@ -1635,6 +1633,17 @@ const untilNamed = (
 
 /** Whether a frame said anything the row does not already say. Structural, over
  *  the content alone — the derived fields are the writer's and comparing them
- *  would make every frame news. */
+ *  would make every frame news. The ORDER of an object's keys is not part of
+ *  what it says: a row is built by spreads, and where a field lands in that
+ *  object is the writer's business, not news. */
 const same = (left: unknown, right: unknown): boolean =>
-  JSON.stringify(left) === JSON.stringify(right);
+  JSON.stringify(left, byKey) === JSON.stringify(right, byKey);
+
+/** A `JSON.stringify` replacer that writes every plain object's keys in one
+ *  order, so two objects that say the same things serialize the same. */
+const byKey = (_key: string, value: unknown): unknown =>
+  value === null || typeof value !== "object" || Array.isArray(value)
+    ? value
+    : Object.fromEntries(
+        Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      );

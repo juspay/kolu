@@ -1617,7 +1617,8 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             update,
             notification.sessionId,
           );
-          // Recognition belongs to the leg; ownership belongs to the live catalogue.
+          // Recognition belongs to the leg; whose a call is belongs to the
+          // product's own reading of it.
           const recognized = options.leg.mcpCall(
             {
               title: update.title,
@@ -1650,6 +1651,8 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             _tag: "tool",
             turn,
             id,
+            // The same words twice, for two readers: `called` is only ever a
+            // tool-call frame's own title (`./events.ts` says why).
             title: update.title ?? undefined,
             called: update.title ?? undefined,
             // NO CAST. The protocol's four words and the panel's are the same

@@ -224,9 +224,9 @@ export interface ToolFrame {
   /** EVERY MCP server and tool this frame's call was positively recognised as,
    *  and empty where the agent's leg matched no server we handed over. A list
    *  rather than one, because an agent that dispatches every MCP tool through
-   *  ONE builtin names several in a frame, and a row's title and owner are
-   *  composed from all of them — a reader handed only the first would draw one
-   *  card for a call that did several things. */
+   *  ONE builtin names several in a frame, and a product composes its card
+   *  from all of them — a reader handed only the first would draw one card
+   *  for a call that did several things. */
   readonly mcp: ReadonlyArray<{
     readonly server: string;
     readonly tool: string;

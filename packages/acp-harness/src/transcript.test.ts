@@ -237,6 +237,20 @@ describe("the folded JSON of a call whose answer the product draws", () => {
     expect(detailOf(rowsOf(transcript))).toBe(ASKED);
   });
 
+  it("is not news when a frame of a call that stated its halves comes again", () => {
+    const transcript = conversation();
+    const settled = {
+      title: "Bash",
+      status: "completed",
+      asked: ASKED,
+      answered: ANSWER,
+      locations: ["notes.md:3"],
+      drawsAnswer: true,
+    } as const;
+    transcript.tool("c1", settled);
+    expect(transcript.tool("c1", structuredClone(settled)).upserts).toEqual([]);
+  });
+
   it("is forgotten with the conversation", () => {
     const transcript = conversation();
     transcript.tool("c1", {

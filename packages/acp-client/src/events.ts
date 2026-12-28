@@ -209,7 +209,11 @@ export type AgentEvent =
        *  `progress`, because a change flattened into a sentence is a change a
        *  panel can no longer draw. */
       readonly diffs: ReadonlyArray<FileDiff> | undefined;
-      /** What the agent CALLED it — the frame's own title, as it said it. */
+      /** What the agent CALLED it — the frame's own title, as it said it.
+       *  Beside `title` because `title` is also set on rows this client
+       *  composes itself (a child agent's card, a task); `called` only where a
+       *  tool-call frame of the agent's carried it, which is what a product's
+       *  reader is handed. */
       readonly called: string | undefined;
       /** Where it is working: the follow-along file locations. */
       readonly locations: ReadonlyArray<string> | undefined;
