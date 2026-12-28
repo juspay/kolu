@@ -349,11 +349,11 @@ export interface ToolMove<Row extends AnyRow> {
    *  about it, nor about a call made inside it while it is still running.
    *  Absent is "unchanged"; once said, a row keeps it. */
   readonly outlivesTurn?: true | undefined;
-  /** The call's ARGUMENTS alone, as folded JSON — what a FAILED call's
-   *  disclosure shows, so its error is said once, by its reason. */
+  /** The call's ARGUMENTS alone, as folded JSON. */
   readonly asked?: string | undefined;
   /** ... and its ANSWER alone, folded the same way. Each half is replaced only
-   *  by a frame that states it, and the row's `detail` is the two together
+   *  by a frame that states it, and the row's `detail` is folded from the two
+   *  — the answer left out where it is shown somewhere else
    *  ({@link Transcript.tool}). */
   readonly answered?: string | undefined;
   /** That the PRODUCT DRAWS THIS CALL'S ANSWER itself, so the row's `detail`
