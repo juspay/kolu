@@ -6,7 +6,13 @@
  * the daemon before snapshotting the session). So the sequence is composed once,
  * here, with the order fixed by the type:
  *
- *   capture → drain → recycle → reattach
+ *   prove → capture → drain → recycle → reattach
+ *
+ * `prove` is the endpoint's own private step (`proveReplaceable`), not the
+ * caller's: the recycle's decision with nothing signalled and nothing spawned.
+ * A restart that cannot replace the daemon fails there, before the caller's
+ * capture and drain have touched anything. The recycle proves again before it
+ * stops anything, because the daemon can change in between.
  *
  * **All steps are required by the type, even when a caller has nothing to do.**
  * That is the point: B2's boot recycle supplies *degenerate* steps (capture
@@ -19,7 +25,7 @@
  *
  * The `recycle` itself is private `ensure()` via the endpoint WeakMap — kill the
  * live holder, wait for it to actually go, spawn fresh, connect. This module only
- * sequences the caller's steps around it.
+ * sequences the proof and the caller's steps around it.
  */
 
 import { Effect, Fiber, Ref } from "effect";
@@ -60,8 +66,10 @@ export function destructiveRecycleSteps<C, I, M = undefined>(): RestartSteps<
   };
 }
 
-/** The public replace verb — capture → drain → recycle → reattach. Pairs with
- *  `converge` on the endpoint. Fails if the recycle leaves no connection. */
+/** The public replace verb — prove → capture → drain → recycle → reattach. Pairs
+ *  with `converge` on the endpoint. Fails with `DaemonNotReplacedError` from the
+ *  proof (no step has run) or from the recycle (after the drain), and fails if
+ *  the recycle leaves no connection. */
 export function recycle<C, I, Ctx, M = undefined>(
   endpoint: Endpoint<C, I, M>,
   steps: RestartSteps<C, I, Ctx, M>,

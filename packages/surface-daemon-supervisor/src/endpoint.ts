@@ -1451,8 +1451,9 @@ export function createEndpoint<
         const reading: SocketOccupancy = yield* spec.readSocketHolders(
           rv.socketPath,
         );
-        // The replace verb still HANDSHAKES a holder the OS will not name — on
-        // darwin that is the ordinary answer — so a daemon that answers as ours
+        // The replace verb still HANDSHAKES a holder the OS will not name — the
+        // socket is bound but no process the reader may inspect holds it, or the
+        // holder search could not complete — so a daemon that answers as ours
         // is refused by name (`holders-unattributed`) rather than as a stranger.
         if (reading.kind === "unattributed" && !d.handshakeUnattributed) {
           // Accepting, and the OS would not name who holds it. NOT proof of

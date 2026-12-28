@@ -749,8 +749,8 @@ describeDaemon(
       /** The spec reads the daemon's own pid, and the daemon reports none. */
       reportsNoPid?: boolean;
       gate?: string;
-      /** After boot, the OS stops naming who holds the socket (darwin's usual
-       *  answer), while the daemon keeps serving. */
+      /** After boot, the holder reading answers `unattributed` (no process the
+       *  reader may inspect holds the socket), while the daemon keeps serving. */
       blindAfterBoot?: boolean;
       /** The daemon exits during the restart's first probe — between passes. */
       exitsAtFirstRestartProbe?: boolean;
