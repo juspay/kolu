@@ -26,6 +26,7 @@ import {
   type DaemonConnection,
   DaemonContractSkewError,
   type EndpointStatus,
+  isDaemonNotReplacedError,
   isSocketSquatterForeignError,
 } from "./endpoint.ts";
 import { createEndpointForKoluTest as createEndpoint } from "./createEndpoint.kolu.testlib.ts";
@@ -40,7 +41,11 @@ import {
 } from "./createEndpoint.testlib.ts";
 
 import { endpointPrivate } from "./endpoint.private.ts";
-import { destructiveRecycleSteps, recycle } from "./restart.ts";
+import {
+  destructiveRecycleSteps,
+  recycle,
+  serializeRestart,
+} from "./restart.ts";
 
 const silentLog = {
   debug() {},
@@ -637,104 +642,269 @@ describeDaemon("SQUAT1 — gate-less socket-squatter recovery", () => {
     expect(endpoint.current()?.client).toBe("FRESH");
   });
 
-  it("Compatible gate-less holder is ADOPTED, not killed (no PTY-loss regression)", async () => {
-    const d = dir();
-    const socketPath = join(d, "pty.sock");
-    const gatePath = join(d, "kaval.pid");
-    const holderPid = await spawnSocketHolder(socketPath);
-
-    const statuses: EndpointStatus<Identity, Meta>[] = [];
-    const endpoint = createEndpoint<string, Identity, Meta>({
-      hostId: "local",
-      home: { dir: dirname(socketPath), gatePath, socketPath },
-      policy: {
-        capability: "not-drainable",
-        baked: {
-          contractVersion: "test",
-          build: { kind: "known", id: "test-build" },
-        },
-        onContractSkew: { kind: "recycle" },
-        onBuildMismatch: { kind: "nudge-human" },
-      },
-      probe: () => fromAsync(async () => null),
-      // The socket is already held by the compatible orphan, so the "spawn" is a
-      // no-op that leaves the holder's socket up (as a real fail-to-bind exit does).
-      driver: { spawn: fromAsync(async () => {}) },
-      connect: (_socketPath) => fromAsync(async () => compatibleConn()),
-      log: silentLog,
-      onStatus: (_h, s) => statuses.push(s),
-      socketPollMs: 5,
-    });
-
-    await Effect.runPromise(endpointPrivate(endpoint).ensure);
-
-    // The compatible holder is preserved (its PTYs survive) — NOT recycled.
-    expect(isHolderLive(holderPid)).toBe(true);
-    expect(statuses.map((s) => s.state)).toEqual(["connecting", "connected"]);
-  });
 });
 
-describeDaemon("a restart reaches only the endpoint it was asked of", () => {
-  /** One endpoint over its OWN home, with a real holder whose gate names it —
-   *  the shape every host's kaval has. Each `connect` mints a fresh object, so
-   *  "the same connection" is an identity question, not a value one. */
-  async function hostWithHolder(name: string) {
+/** Spawn a REAL idle child that holds nothing — a live pid that is NOT a holder
+ *  of any socket the test cares about. Tracked for teardown like the holders. */
+function spawnIdle(): Promise<number> {
+  assertDaemonSpawnAllowed("an idle process");
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ["-e", 'process.stdout.write("READY\\n"); setInterval(() => {}, 1 << 30);'],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    child.on("error", reject);
+    child.stdout?.on("data", (b: Buffer) => {
+      if (b.toString().includes("READY") && child.pid !== undefined) {
+        children.push(child.pid);
+        resolve(child.pid);
+      }
+    });
+  });
+}
+
+/** Every line a logger was handed, as `{ level, obj, msg }` — so a pin can say
+ *  WHICH path the endpoint took by the journal it wrote. */
+function recordingLog() {
+  const lines: Array<{
+    level: "debug" | "info" | "warn" | "error";
+    obj: Record<string, unknown>;
+    msg: string;
+  }> = [];
+  const at =
+    (level: "debug" | "info" | "warn" | "error") =>
+    (obj: Record<string, unknown>, msg: string) => {
+      lines.push({ level, obj, msg });
+    };
+  return {
+    lines,
+    log: {
+      debug: at("debug"),
+      info: at("info"),
+      warn: at("warn"),
+      error: at("error"),
+    },
+  };
+}
+
+/** A connection that carries the daemon's own pid in its metadata, the way
+ *  padi's kaval connection does, and records what is done to it. Disposing it
+ *  closes it, as a real link does, so "its close fired" is observable. */
+type PidMeta = { contractVersion: string; pid: number };
+type PidConn = DaemonConnection<string, Identity, PidMeta> & {
+  disposed: () => number;
+  closed: () => boolean;
+};
+function pidConn(client: string, pid: number): PidConn {
+  let disposals = 0;
+  let closed = false;
+  const onClose: Array<() => void> = [];
+  return {
+    client,
+    identity: { staleKey: client },
+    startedAt: 111,
+    metadata: { contractVersion: "5.2", pid },
+    dispose() {
+      disposals += 1;
+      if (closed) return;
+      closed = true;
+      for (const cb of onClose) cb();
+    },
+    onClose(cb) {
+      onClose.push(cb);
+    },
+    disposed: () => disposals,
+    closed: () => closed,
+  };
+}
+
+const NOT_DRAINABLE = {
+  capability: "not-drainable",
+  baked: {
+    contractVersion: "test",
+    build: { kind: "known", id: "test-build" },
+  },
+  onContractSkew: { kind: "recycle" },
+  onBuildMismatch: { kind: "nudge-human" },
+} as const;
+
+describeDaemon("restart is the REPLACE verb — it never adopts the daemon it was asked to replace", () => {
+  /** A compatible gate-less holder the endpoint already holds a connection to
+   *  (adopted at boot, exactly as padi does at start-up), and the knobs each
+   *  pin turns: what the daemon reports as its pid, and whether the spec can
+   *  read that report at all. */
+  async function heldCompatibleHolder(opts: {
+    reportedPid?: (holderPid: number) => number;
+    withSelfReport?: boolean;
+    gate?: string;
+  }) {
     const d = dir();
     const socketPath = join(d, "pty.sock");
     const gatePath = join(d, "kaval.pid");
+    if (opts.gate !== undefined) writeFileSync(gatePath, opts.gate);
     const holderPid = await spawnSocketHolder(socketPath);
-    writeFileSync(gatePath, `${holderPid}\t${testStartUnixUs(holderPid)}\n`);
-    let dials = 0;
-    const endpoint = createEndpoint<string, Identity, Meta>({
-      hostId: name,
+    const reported = opts.reportedPid?.(holderPid) ?? holderPid;
+    const statuses: EndpointStatus<Identity, PidMeta>[] = [];
+    const probes: PidConn[] = [];
+    let spawns = 0;
+    const fresh = freshDaemon(socketPath);
+    const { lines, log } = recordingLog();
+    const endpoint = createEndpoint<string, Identity, PidMeta>({
+      hostId: "local",
       home: { dir: d, gatePath, socketPath },
-      policy: {
-        capability: "not-drainable",
-        baked: {
-          contractVersion: "test",
-          build: { kind: "known", id: "test-build" },
-        },
-        onContractSkew: { kind: "recycle" },
-        onBuildMismatch: { kind: "nudge-human" },
-      },
+      policy: NOT_DRAINABLE,
       probe: () => fromAsync(async () => null),
-      driver: freshDaemon(socketPath),
+      driver: {
+        spawn: Effect.suspend(() => {
+          spawns += 1;
+          return fresh.spawn;
+        }),
+      },
       connect: () =>
         fromAsync(async () => {
-          dials += 1;
-          return { ...compatibleConn(), client: `${name}-${dials}` };
+          if (!isHolderLive(holderPid)) return pidConn("FRESH", 424242);
+          const c = pidConn(`OLD-${probes.length}`, reported);
+          probes.push(c);
+          return c;
         }),
-      log: silentLog,
-      onStatus: () => {},
+      ...(opts.withSelfReport === false
+        ? {}
+        : {
+            selfReportedPid: (c: DaemonConnection<string, Identity, PidMeta>) =>
+              c.metadata.pid,
+          }),
+      log,
+      onStatus: (_h, s) => statuses.push(s),
       socketPollMs: 5,
       adoptConnectRetryMs: 5,
     });
-    const adopted = await Effect.runPromise(
+    // Boot: the gate-less compatible holder is ADOPTED (the boot verb keeps
+    // doing that) — this is the connection a refused restart must leave alone.
+    const boot = await Effect.runPromise(
       endpointPrivate(endpoint).adoptOrEnsure,
     );
-    expect(adopted.kind).toBe("adopted-resident");
-    return { endpoint, holderPid };
+    expect(boot.kind).toBe("adopted-resident");
+    const held = endpoint.current() as PidConn;
+    expect(held.client).toBe("OLD-0");
+    return {
+      endpoint,
+      holderPid,
+      held,
+      probes,
+      statuses,
+      lines,
+      spawns: () => spawns,
+    };
   }
 
-  it("recycling B replaces B's daemon and leaves A's daemon and connection untouched", {
+  it("a compatible gate-less holder is STOPPED and a fresh daemon spawned in its place", {
     timeout: 15_000,
   }, async () => {
-    const a = await hostWithHolder("A");
-    const b = await hostWithHolder("B");
-    const aBefore = a.endpoint.current();
-    const bBefore = b.endpoint.current();
-    expect(aBefore).toBeDefined();
-    expect(bBefore).toBeDefined();
+    const f = await heldCompatibleHolder({});
 
-    await Effect.runPromise(recycle(b.endpoint, destructiveRecycleSteps()));
+    await Effect.runPromise(endpointPrivate(f.endpoint).ensure);
 
-    expect(isHolderLive(b.holderPid)).toBe(false);
-    const bAfter = b.endpoint.current();
-    expect(bAfter).toBeDefined();
-    expect(bAfter).not.toBe(bBefore);
-    expect(bAfter?.client).toBe("B-2");
-
-    expect(isHolderLive(a.holderPid)).toBe(true);
-    expect(a.endpoint.current()).toBe(aBefore);
+    expect(isHolderLive(f.holderPid)).toBe(false);
+    expect(f.spawns()).toBe(1);
+    expect(f.statuses.at(-1)?.state).toBe("connected");
+    expect(f.endpoint.current()?.client).toBe("FRESH");
+    // Every probe connection the recovery opened is closed again — only the
+    // boot's held one was ever handed to the endpoint.
+    for (const probe of f.probes.slice(1)) {
+      expect(probe.disposed()).toBeGreaterThan(0);
+    }
   });
+
+  it("refuses by name when the daemon's own pid is not a holder of the socket — nothing killed, the held connection untouched", {
+    timeout: 15_000,
+  }, async () => {
+    const stranger = await spawnIdle();
+    const f = await heldCompatibleHolder({ reportedPid: () => stranger });
+
+    const err = await Effect.runPromise(endpointPrivate(f.endpoint).ensure).then(
+      () => {
+        throw new Error("expected the restart to be refused");
+      },
+      (caught: unknown) => caught,
+    );
+
+    expect(isHolderLive(f.holderPid)).toBe(true);
+    expect(isHolderLive(stranger)).toBe(true);
+    expect(f.spawns()).toBe(0);
+    expect(f.endpoint.current()).toBe(f.held);
+    expect(f.held.disposed()).toBe(0);
+    expect(f.held.closed()).toBe(false);
+    expect(f.statuses.at(-1)?.state).not.toBe("dead");
+    expect(isDaemonNotReplacedError(err)).toBe(true);
+    if (!isDaemonNotReplacedError(err)) return;
+    expect(err.reason).toBe("pid-not-a-holder");
+    expect(err.pid).toBe(stranger);
+  });
+
+  it("refuses by name when the spec cannot read the daemon's own pid", {
+    timeout: 15_000,
+  }, async () => {
+    const f = await heldCompatibleHolder({ withSelfReport: false });
+
+    const err = await Effect.runPromise(endpointPrivate(f.endpoint).ensure).then(
+      () => {
+        throw new Error("expected the restart to be refused");
+      },
+      (caught: unknown) => caught,
+    );
+
+    expect(isHolderLive(f.holderPid)).toBe(true);
+    expect(f.spawns()).toBe(0);
+    expect(f.endpoint.current()).toBe(f.held);
+    expect(f.held.disposed()).toBe(0);
+    expect(f.statuses.at(-1)?.state).not.toBe("dead");
+    expect(isDaemonNotReplacedError(err)).toBe(true);
+    if (!isDaemonNotReplacedError(err)) return;
+    expect(err.reason).toBe("no-self-report");
+  });
+
+  it("recycle() on a refusal never reattaches and hands the error to its caller", {
+    timeout: 15_000,
+  }, async () => {
+    const f = await heldCompatibleHolder({ withSelfReport: false });
+    let reattached = 0;
+
+    const err = await Effect.runPromise(
+      recycle(f.endpoint, {
+        ...destructiveRecycleSteps<string, Identity, PidMeta>(),
+        reattach: () =>
+          Effect.sync(() => {
+            reattached += 1;
+          }),
+      }),
+    ).then(
+      () => {
+        throw new Error("expected the recycle to fail");
+      },
+      (caught: unknown) => caught,
+    );
+
+    expect(reattached).toBe(0);
+    expect(isHolderLive(f.holderPid)).toBe(true);
+    expect(isDaemonNotReplacedError(err)).toBe(true);
+  });
+
+  it("a refused restart under the restart hold ends on the true state — still connected", {
+    timeout: 15_000,
+  }, async () => {
+    const f = await heldCompatibleHolder({ withSelfReport: false });
+
+    await expect(
+      Effect.runPromise(
+        serializeRestart(f.endpoint)(
+          destructiveRecycleSteps<string, Identity, PidMeta>(),
+        ),
+      ),
+    ).rejects.toSatisfy(isDaemonNotReplacedError);
+
+    expect(f.statuses.at(-1)?.state).toBe("connected");
+    expect(f.endpoint.current()).toBe(f.held);
+  });
+
 });

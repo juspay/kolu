@@ -35,6 +35,26 @@ export const ENDPOINT_STATES = [
 
 export type EndpointState = (typeof ENDPOINT_STATES)[number];
 
+/** Why a RESTART could not replace the daemon it found serving its socket —
+ *  one member per proof the replace verb could not complete. Here, in the
+ *  browser-safe leaf, so a wire schema can declare the same closed set as
+ *  literals without importing the supervisor's Node-only graph. */
+export const DAEMON_NOT_REPLACED_REASONS = [
+  // The endpoint's spec has no way to read a compatible daemon's own pid.
+  "no-self-report",
+  // The daemon answered, but reported no pid of its own.
+  "no-pid",
+  // The pid the daemon reported is not one the OS names holding this socket.
+  "pid-not-a-holder",
+  // The OS would not say who holds the socket, so the pid cannot be checked.
+  "holders-unattributed",
+  // The pid is this supervising process — never a kill target.
+  "holder-is-self",
+] as const;
+
+export type DaemonNotReplacedReason =
+  (typeof DAEMON_NOT_REPLACED_REASONS)[number];
+
 /** The TOTAL down/terminal classification of the endpoint states — "does this
  *  state end a dial / count the daemon as down?" — declared at the states' HOME
  *  so it moves with the tuple. A `Record` over `EndpointState` (not a bare
