@@ -11,7 +11,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, unlinkSync } from "node:fs";
+import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -36,9 +36,11 @@ import {
   createEndpointForTest,
   fromAsync,
   testRunningProcessState,
+  testStartUnixUs,
 } from "./createEndpoint.testlib.ts";
 
 import { endpointPrivate } from "./endpoint.private.ts";
+import { destructiveRecycleSteps, recycle } from "./restart.ts";
 
 const silentLog = {
   debug() {},
@@ -669,5 +671,70 @@ describeDaemon("SQUAT1 — gate-less socket-squatter recovery", () => {
     // The compatible holder is preserved (its PTYs survive) — NOT recycled.
     expect(isHolderLive(holderPid)).toBe(true);
     expect(statuses.map((s) => s.state)).toEqual(["connecting", "connected"]);
+  });
+});
+
+describeDaemon("a restart reaches only the endpoint it was asked of", () => {
+  /** One endpoint over its OWN home, with a real holder whose gate names it —
+   *  the shape every host's kaval has. Each `connect` mints a fresh object, so
+   *  "the same connection" is an identity question, not a value one. */
+  async function hostWithHolder(name: string) {
+    const d = dir();
+    const socketPath = join(d, "pty.sock");
+    const gatePath = join(d, "kaval.pid");
+    const holderPid = await spawnSocketHolder(socketPath);
+    writeFileSync(gatePath, `${holderPid}\t${testStartUnixUs(holderPid)}\n`);
+    let dials = 0;
+    const endpoint = createEndpoint<string, Identity, Meta>({
+      hostId: name,
+      home: { dir: d, gatePath, socketPath },
+      policy: {
+        capability: "not-drainable",
+        baked: {
+          contractVersion: "test",
+          build: { kind: "known", id: "test-build" },
+        },
+        onContractSkew: { kind: "recycle" },
+        onBuildMismatch: { kind: "nudge-human" },
+      },
+      probe: () => fromAsync(async () => null),
+      driver: freshDaemon(socketPath),
+      connect: () =>
+        fromAsync(async () => {
+          dials += 1;
+          return { ...compatibleConn(), client: `${name}-${dials}` };
+        }),
+      log: silentLog,
+      onStatus: () => {},
+      socketPollMs: 5,
+      adoptConnectRetryMs: 5,
+    });
+    const adopted = await Effect.runPromise(
+      endpointPrivate(endpoint).adoptOrEnsure,
+    );
+    expect(adopted.kind).toBe("adopted-resident");
+    return { endpoint, holderPid };
+  }
+
+  it("recycling B replaces B's daemon and leaves A's daemon and connection untouched", {
+    timeout: 15_000,
+  }, async () => {
+    const a = await hostWithHolder("A");
+    const b = await hostWithHolder("B");
+    const aBefore = a.endpoint.current();
+    const bBefore = b.endpoint.current();
+    expect(aBefore).toBeDefined();
+    expect(bBefore).toBeDefined();
+
+    await Effect.runPromise(recycle(b.endpoint, destructiveRecycleSteps()));
+
+    expect(isHolderLive(b.holderPid)).toBe(false);
+    const bAfter = b.endpoint.current();
+    expect(bAfter).toBeDefined();
+    expect(bAfter).not.toBe(bBefore);
+    expect(bAfter?.client).toBe("B-2");
+
+    expect(isHolderLive(a.holderPid)).toBe(true);
+    expect(a.endpoint.current()).toBe(aBefore);
   });
 });
