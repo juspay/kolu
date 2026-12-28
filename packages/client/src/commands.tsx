@@ -734,7 +734,10 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
                 name: "Restart kaval",
                 description:
                   "Recycle the terminal daemon and restore your session",
-                onSelect: () => runAction("restart kaval", restartDaemon()),
+                // The palette's kaval facts are the active host's; the host is
+                // read at the selection, so the restart goes to that host.
+                onSelect: () =>
+                  runAction("restart kaval", restartDaemon(deps.activeHost())),
               },
             ]
           : []),

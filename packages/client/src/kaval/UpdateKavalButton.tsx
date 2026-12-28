@@ -8,18 +8,22 @@
  *
  * Destructive (drains the host's padi; its terminals restart on the fresh
  * stack), so it rides the same inline-confirm shell as Restart kaval. The
- * confirmed action is `renewDaemon(activeHost())` — the binder-owned drain →
- * re-realise → fresh correct-version kaval pipeline.
+ * confirmed action is `renewDaemon(props.host)` — the binder-owned drain →
+ * re-realise → fresh correct-version kaval pipeline — for the host the caller
+ * names, which the confirm copy names too.
  */
 
-import { runAction } from "../runAction";
+import type { HostKey } from "kolu-common/hostKey";
 import type { Component } from "solid-js";
+import { hostLabel } from "../host/hostChipTone";
+import { runAction } from "../runAction";
 import { RestartIcon } from "../ui/Icons";
 import InlineConfirmButton from "../ui/InlineConfirmButton";
-import { activeHost } from "../wire";
 import { renewDaemon, renewInFlight } from "./useDaemonRestart";
 
 const UpdateKavalButton: Component<{
+  /** The host whose daemon stack this updates & restarts. */
+  host: HostKey;
   tone: "neutral" | "danger";
   /** Runs before the confirmed renew (the dialog closes itself here). */
   onConfirm?: () => void;
@@ -27,19 +31,14 @@ const UpdateKavalButton: Component<{
   <InlineConfirmButton
     label="Update & restart kaval"
     inFlightLabel="Updating…"
-    confirmCopy="Update & restart this host's kaval? This drains the host daemon, re-provisions the current build on the host, and starts a correct-version kaval — the terminals on this host restart."
+    confirmCopy={`Update & restart kaval on ${hostLabel(props.host)}? This drains the host daemon, re-provisions the current build on the host, and starts a correct-version kaval — the terminals on this host restart.`}
     tone={props.tone}
-    inFlight={renewInFlight(activeHost())}
+    inFlight={renewInFlight(props.host)}
     icon={<RestartIcon class="h-3.5 w-3.5" />}
     testid="update-kaval"
     onConfirm={() => {
       props.onConfirm?.();
-      // `activeHost()` is correct by the dialog/canvas MOUNT CONVENTION:
-      // opening a daemon icon switches the canvas to that host first (see
-      // KavalInfoDialog's host-scoping header), and the skew canvas card only
-      // ever renders for the active host — so the presented facts and the
-      // renewed host agree by construction.
-      runAction("update kaval", renewDaemon(activeHost()));
+      runAction("update kaval", renewDaemon(props.host));
     }}
   />
 );
