@@ -1740,7 +1740,9 @@ export function createEndpoint<
       const reverifiedPid = selfReportOf(reverify);
       // Never leak the re-attest's probe connection (F11): it was only a witness.
       if (reverify.kind === "adopted") reverify.conn.dispose();
-      if (reverify.kind !== kind || reverifiedPid !== reportedPid) {
+      const nowReads =
+        reverify.kind === "adopted" ? "compatible" : reverify.kind;
+      if (nowReads !== verdict || reverifiedPid !== reportedPid) {
         spec.log.warn(
           line({ holderPid: reportedPid, nowReads }),
           "gate-less daemon changed between identify and kill — re-deciding against the fresh snapshot",

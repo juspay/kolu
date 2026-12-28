@@ -835,6 +835,71 @@ describeDaemon(
       };
     }
 
+    /** Run the restart's `ensure` expecting a refusal, and check the refusal
+     *  left everything as it was: the daemon running, nothing spawned, the held
+     *  connection still held and open. Answers the refusal. */
+    async function refused(
+      f: Awaited<ReturnType<typeof heldCompatibleHolder>>,
+    ) {
+      const err = await Effect.runPromise(
+        endpointPrivate(f.endpoint).ensure,
+      ).then(
+        () => {
+          throw new Error("expected the restart to be refused");
+        },
+        (caught: unknown) => caught,
+      );
+      expect(isHolderLive(f.holderPid)).toBe(true);
+      expect(f.spawns()).toBe(0);
+      expect(f.endpoint.current()).toBe(f.held);
+      expect(f.held.closed()).toBe(false);
+      expect(isDaemonNotReplacedError(err)).toBe(true);
+      if (!isDaemonNotReplacedError(err)) throw err;
+      return err;
+    }
+
+    it("refuses by name when the OS will not say who holds the socket", {
+      timeout: 15_000,
+    }, async () => {
+      const f = await heldCompatibleHolder({ blindAfterBoot: true });
+      const err = await refused(f);
+      expect(err.reason).toBe("holders-unattributed");
+      expect(err.pid).toBe(f.holderPid);
+    });
+
+    it("refuses by name when the daemon reports no pid of its own", {
+      timeout: 15_000,
+    }, async () => {
+      const f = await heldCompatibleHolder({ reportsNoPid: true });
+      const err = await refused(f);
+      expect(err.reason).toBe("no-pid");
+      expect(err.pid).toBeUndefined();
+    });
+
+    it("refuses by name when a compatible daemon reports THIS process's pid — this process is never signalled", {
+      timeout: 15_000,
+    }, async () => {
+      const f = await heldCompatibleHolder({ reportedPid: () => process.pid });
+      const err = await refused(f);
+      expect(err.reason).toBe("holder-is-self");
+      expect(err.pid).toBe(process.pid);
+    });
+
+    it("ends on `free` and spawns fresh when the daemon exits between passes", {
+      timeout: 15_000,
+    }, async () => {
+      const f = await heldCompatibleHolder({ exitsAtFirstRestartProbe: true });
+
+      await Effect.runPromise(endpointPrivate(f.endpoint).ensure);
+
+      expect(isHolderLive(f.holderPid)).toBe(false);
+      expect(f.spawns()).toBe(1);
+      expect(f.statuses.at(-1)?.state).toBe("connected");
+      expect(f.endpoint.current()?.client).toBe("FRESH");
+      // Nothing was stopped by the recovery: the daemon left on its own.
+      expect(f.lines.some((l) => l.msg.includes("stopping it"))).toBe(false);
+    });
+
     it("a compatible gate-less holder is STOPPED and a fresh daemon spawned in its place", {
       timeout: 15_000,
     }, async () => {
@@ -1051,6 +1116,105 @@ describeDaemon("a gate whose start instant cannot match", () => {
 
     expect(isHolderLive(recorded)).toBe(true);
     expect(isHolderLive(holderPid)).toBe(false);
+    expect(endpoint.current()?.client).toBe("FRESH");
+  });
+});
+
+describeDaemon("the restart never acts on this process", () => {
+  it("a skew served by THIS process ends on `incompatible` and refuses as `holder-is-self`", {
+    timeout: 15_000,
+  }, async () => {
+    const d = dir();
+    const socketPath = join(d, "pty.sock");
+    const gatePath = join(d, "kaval.pid");
+    // An in-process serve: the socket's one holder is this test process.
+    const server = createServer(() => {});
+    servers.push(server);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => resolve());
+    });
+    const statuses: EndpointStatus<Identity, Meta>[] = [];
+    let spawns = 0;
+    const endpoint = createEndpointForTest<string, Identity, Meta>({
+      hostId: "local",
+      home: { dir: d, gatePath, socketPath },
+      readSocketHolders: () =>
+        Effect.succeed({
+          kind: "held" as const,
+          holders: [{ pid: process.pid }],
+        }),
+      readProcessState: testRunningProcessState,
+      policy: NOT_DRAINABLE,
+      probe: () => fromAsync(async () => null),
+      driver: {
+        spawn: Effect.sync(() => {
+          spawns += 1;
+        }),
+      },
+      connect: () =>
+        fromAsync(async () => {
+          throw new DaemonContractSkewError({
+            subject: "pty-host",
+            daemonVersion: "5.0",
+            requiredVersion: "5.2",
+            pid: process.pid,
+          });
+        }),
+      log: silentLog,
+      onStatus: (_h, s) => statuses.push(s),
+      socketPollMs: 5,
+      adoptConnectRetryMs: 5,
+    });
+
+    const err = await Effect.runPromise(endpointPrivate(endpoint).ensure).then(
+      () => {
+        throw new Error("expected the restart to be refused");
+      },
+      (caught: unknown) => caught,
+    );
+
+    expect(isDaemonNotReplacedError(err)).toBe(true);
+    if (!isDaemonNotReplacedError(err)) return;
+    expect(err.reason).toBe("holder-is-self");
+    expect(err.pid).toBe(process.pid);
+    expect(statuses.at(-1)?.state).toBe("incompatible");
+    expect(spawns).toBe(0);
+  });
+
+  it("a record naming this process with a start that cannot match is never witnessed by the kernel reading — no holder is named, nothing is signalled", {
+    timeout: 15_000,
+  }, async () => {
+    const d = dir();
+    const socketPath = join(d, "pty.sock");
+    const gatePath = join(d, "kaval.pid");
+    writeFileSync(gatePath, `${process.pid}\t1\n`);
+    const { lines, log } = recordingLog();
+    const endpoint = createEndpointForTest<string, Identity, Meta>({
+      hostId: "local",
+      home: { dir: d, gatePath, socketPath },
+      // The reading names this very process holding the socket.
+      readSocketHolders: () =>
+        Effect.succeed({
+          kind: "held" as const,
+          holders: [{ pid: process.pid }],
+        }),
+      readProcessState: testRunningProcessState,
+      policy: NOT_DRAINABLE,
+      probe: () => fromAsync(async () => null),
+      driver: freshDaemon(socketPath),
+      connect: () => fromAsync(async () => compatibleConn()),
+      log,
+      onStatus: () => {},
+      socketPollMs: 5,
+      adoptConnectRetryMs: 5,
+    });
+
+    // Reaching the assertions at all says this process was not signalled.
+    await Effect.runPromise(endpointPrivate(endpoint).ensure);
+
+    expect(lines.some((l) => l.msg.includes("clock moved"))).toBe(false);
+    expect(lines.some((l) => l.msg.includes("stopping it"))).toBe(false);
     expect(endpoint.current()?.client).toBe("FRESH");
   });
 });
