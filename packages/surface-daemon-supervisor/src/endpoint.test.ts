@@ -480,12 +480,16 @@ describeDaemon("createEndpoint — boot, status, death", () => {
 
 describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
   /** An endpoint over a fake daemon (already listening, no gate file), adopted
-   *  at boot the way padi adopts a survivor. A restart is the REPLACE verb, so
-   *  the fixture models the old daemon really going away: `steps.drain` closes
-   *  the fake's listener (as a reaped daemon's socket stops accepting) and the
-   *  driver's spawn listens again — the kill path is covered by the boot-policy
-   *  tests above; here we isolate the restart mechanism. `connect` hands back a
-   *  fresh connection each call so a restart's re-connect is observable. */
+   *  at boot the way padi adopts a survivor. A restart is the REPLACE verb, and
+   *  it proves the old daemon replaceable before `capture` runs, so the fixture
+   *  models a restart of a daemon that is already gone: the fake stops accepting
+   *  once a handshake is done (as a reaped daemon's socket does), the proof and
+   *  the recycle find a free socket, and the driver's spawn listens again. Left
+   *  accepting, the fake would be a compatible daemon no gate names whose pid
+   *  this spec cannot read, which a restart rightly refuses. The kill path is
+   *  covered by the boot-policy and squatter tests; here we isolate the restart
+   *  mechanism. `connect` hands back a fresh connection each call so a restart's
+   *  re-connect is observable. */
   async function bootedEndpoint(): Promise<{
     endpoint: ReturnType<typeof createEndpoint<string, Identity>>;
     statuses: EndpointStatus<Identity>[];
@@ -500,11 +504,7 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
     await fake.listen();
     const steps: RestartSteps<string, Identity, void> = {
       capture: Effect.void,
-      drain: () =>
-        Effect.promise(
-          () =>
-            new Promise<void>((resolve) => fake.server.close(() => resolve())),
-        ),
+      drain: () => Effect.void,
       reattach: () => Effect.void,
     };
 
@@ -528,6 +528,9 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
       connect: (_socketPath) =>
         fromAsync(async () => {
           connects += 1;
+          await new Promise<void>((resolve) =>
+            fake.server.close(() => resolve()),
+          );
           return {
             client: `C${connects}`,
             identity: { staleKey: `k${connects}` },
@@ -624,11 +627,17 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
         onBuildMismatch: { kind: "nudge-human" },
       },
       probe: () => fromAsync(async () => null),
-      driver: { spawn: fromAsync(async () => {}) },
+      driver: { spawn: fromAsync(() => fake.listen()) },
       connect: (_socketPath) =>
         fromAsync(async () => {
           connects += 1;
           if (connects === 1) {
+            // The old daemon is gone once adopted (see `bootedEndpoint`), so
+            // the restart's proof finds a free socket and the failure lands in
+            // the recycle itself.
+            await new Promise<void>((resolve) =>
+              fake.server.close(() => resolve()),
+            );
             return {
               client: "C",
               identity: { staleKey: "k1" },
@@ -647,11 +656,10 @@ describe("serializeRestart — the emit-guard + coalescing (B3.2)", () => {
     statuses.length = 0;
 
     // WHICH error surfaces is scaffolding, not the guarantee: this fake's
-    // second connect throws a plain `Error`, so the recovery reads it as
-    // unreachable rather than as a proven skew, and the socket it cannot
-    // handshake is this very process's own in-process server. The guarantee
-    // under test is that a failed recycle ENDS — reported `dead`, rejected to
-    // the caller — instead of being coerced into a stuck `restarting`.
+    // second connect — the fresh daemon's handshake — throws a plain `Error`.
+    // The guarantee under test is that a failed recycle ENDS — reported
+    // `dead`, rejected to the caller — instead of being coerced into a stuck
+    // `restarting`.
     await expect(
       Effect.runPromise(serializeRestart(endpoint)(noopSteps)),
     ).rejects.toThrow();

@@ -2570,7 +2570,11 @@ export function createEndpoint<
 
   registerEndpointPrivate(endpoint, {
     ensure: Effect.gen(function* () {
-      emit({ state: "connecting" });
+      // Announced once: `recycle` runs `proveReplaceable` first, which already
+      // reported `connecting` when nothing was held.
+      if (Ref.getUnsafe(lastReported) !== "connecting") {
+        emit({ state: "connecting" });
+      }
       // ALWAYS RECYCLE (B2, "the door"): a live serving survivor is killed,
       // never adopted, so no survival hazard can open (no orphan, no skew older
       // than one boot). `liveServingHolder` proves a holder is really the daemon
@@ -2607,15 +2611,32 @@ export function createEndpoint<
     }),
 
     // The same decision as `ensure`, under the PROVE disposition: a gate-proven
-    // holder (the probe, which reports nothing), or the gate-less recovery with a
-    // `stop` that only answers `proven`. `recoverGatelessSquatter` directly, not
-    // `recoverGuarded`, which reports `dead` on a failure — this step reports no
-    // state of its own.
+    // holder, or the gate-less recovery with a `stop` that only answers `proven`.
+    //
+    // What it reports depends on whether a connection is held. Held: nothing of
+    // its own — the probe and `recoverGatelessSquatter` directly, never
+    // `recoverGuarded`, so `connected` stays `connected` and a failed proof
+    // leaves the endpoint as it was. Not held (a boot recycle, or a restart of a
+    // daemon already lost): there is nothing to leave as it was, so it reports
+    // what `ensure` would — `connecting`, then `dead` on a failure — through the
+    // reporting probe and `recoverGuarded`.
     proveReplaceable: Effect.gen(function* () {
       const at = Ref.getUnsafe(held);
-      const holder = yield* liveServingHolderProbe(at);
+      if (Ref.getUnsafe(conn) !== undefined) {
+        const holder = yield* liveServingHolderProbe(at);
+        if (holder.kind === "holder") return;
+        (yield* recoverGatelessSquatter(
+          at,
+          connectFor(at),
+          proveDisposition,
+          holder.record,
+        )) satisfies "free" | "proven";
+        return;
+      }
+      emit({ state: "connecting" });
+      const holder = yield* liveServingHolder(at);
       if (holder.kind === "holder") return;
-      (yield* recoverGatelessSquatter(
+      (yield* recoverGuarded(
         at,
         connectFor(at),
         proveDisposition,

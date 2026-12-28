@@ -429,6 +429,7 @@ describeDaemon("recycle vs a foreign gate (upgrade-window)", () => {
     });
 
     let spawned = false;
+    let survivorReads = 0;
     const endpoint = createEndpointCore({
       hostId: "local",
       readSocketHolders: readSocketHoldersForKoluTests,
@@ -451,7 +452,9 @@ describeDaemon("recycle vs a foreign gate (upgrade-window)", () => {
       readProcessIdentity: (pid) =>
         Effect.gen(function* () {
           const id = testReadProcessIdentity(pid);
-          if (pid === survivorPid) {
+          // `recycle` proves before it captures, and the proof reads the gate
+          // first; the rewrite goes into `ensure`'s own resolve, the second read.
+          if (pid === survivorPid && ++survivorReads === 2) {
             // Defer so the rewrite sits between gate read and identity return.
             yield* Effect.sleep(5);
             writeFileSync(

@@ -239,8 +239,10 @@ one `Effect`. `serializeRestart` returns a single-flight `triggerRestart`.
   reporting it, and a fresh OS reading naming it a holder of this socket. It is
   never this process.
 - `recycle` runs that proof first, before `capture`: `ensure`'s decision with
-  nothing signalled, nothing spawned and no state reported, every probe
-  connection closed. When it cannot be completed, the recycle fails with
+  nothing signalled and nothing spawned, every probe connection closed. With a
+  held connection it reports no state; with none it reports `connecting`, then
+  `dead` on a failure, as `ensure` does. When it cannot be completed, the
+  recycle fails with
   [`DaemonNotReplacedError`](#daemonnotreplacederror--isdaemonnotreplacederrorerr)
   and `capture`, `drain` and `reattach` never run.
 - The kill proves again. When the daemon changed in between and that second
