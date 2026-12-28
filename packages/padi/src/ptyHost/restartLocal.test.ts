@@ -441,7 +441,7 @@ describe("restartLocalDaemon — a REFUSED restart", () => {
     }
   });
 
-  it("refused after the drain: the captured terminals are started again on the daemon that kept running, and the autosave freeze is released", async () => {
+  it("refused after the drain: the captured terminals come back on the daemon that kept running, and the autosave freeze is released", async () => {
     __setEndpointForTest(await realEndpoint(0, { daemonAppearsAtDrain: true }));
     spawned.length = 0;
 
@@ -453,7 +453,7 @@ describe("restartLocalDaemon — a REFUSED restart", () => {
     expect(err).toBeInstanceOf(KavalNotReplaced);
     expect(err).toMatchObject({
       reason: "no-self-report",
-      terminals: "restarted",
+      terminals: "coming-back",
     });
     await spawnsSettled();
     expect(killAllCalls).toBe(1);

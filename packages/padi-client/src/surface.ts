@@ -963,8 +963,8 @@ export * from "./transcriptSchema.ts";
  *  `KavalContractSkew`: the kaval it was asked to replace answered as ours and
  *  could not be proven the process to stop, so no daemon was stopped — `reason`
  *  names the missing proof, `pid` the pid it reported, `terminals` whether the
- *  programs were left untouched (refused before the drain) or restarted on the
- *  old daemon (refused after it). A NEW EMITTED VARIANT, the 7.19 class: a newer binder
+ *  programs were left untouched (refused before the drain) or are coming back
+ *  on the old daemon (refused after it). A NEW EMITTED VARIANT, the 7.19 class: a newer binder
  *  against an older padi fails the minor rule and drains it first, and an
  *  older binder against a newer padi is build-mismatched and drained by the
  *  build axis, so no client schema without the tag ever reads it. kaval and
@@ -3081,7 +3081,7 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         // (`KavalContractSkew`, both versions), and a running kaval the restart
         // could not prove it may stop (`KavalNotReplaced`, the missing proof —
         // no daemon was stopped; `terminals` says whether the programs were
-        // left alone or restarted on it). An undeclared
+        // left alone or are coming back on it). An undeclared
         // throw stays a DEFECT — the fail-fast channel for genuinely unexpected
         // failures. `Rpc.make` takes ONE error schema, so the two tagged classes
         // ride as one union.

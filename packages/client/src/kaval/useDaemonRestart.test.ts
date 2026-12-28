@@ -147,10 +147,10 @@ describe("restartDaemon(host)", () => {
     });
   });
 
-  it("a restart refused after the drain says the terminals were restarted on the old daemon", async () => {
+  it("a restart refused after the drain says the terminals are coming back on the old daemon", async () => {
     bag.answer.set("example-host", () =>
       Effect.fail(
-        new KavalNotReplaced({ reason: "no-pid", terminals: "restarted" }),
+        new KavalNotReplaced({ reason: "no-pid", terminals: "coming-back" }),
       ),
     );
 
@@ -159,7 +159,7 @@ describe("restartDaemon(host)", () => {
     expect(lastToast()).toEqual({
       kind: "error",
       message:
-        "kaval on example-host was not restarted — the running daemon did not say which process it is. The old daemon is still running; your terminals were restarted on it.",
+        "kaval on example-host was not restarted — the running daemon did not say which process it is. The old daemon is still running; your terminals are coming back on it.",
     });
   });
 

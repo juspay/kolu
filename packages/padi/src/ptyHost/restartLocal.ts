@@ -62,7 +62,7 @@ import { restartLocalEndpoint } from "./index.ts";
  *  the roster a complete census again. The ONE routine both ends of a restart
  *  run: `reattach` against the fresh daemon, and a restart REFUSED after its
  *  drain against the daemon that is still running (the drain ended the
- *  terminals, so they are started again on it). */
+ *  terminals, so they are brought back on it). */
 function restoreCapturedSession(): void {
   restoreAfterOwnRestart();
   // The roster is a complete census again: what is listed now (the restored
@@ -80,9 +80,11 @@ function restoreCapturedSession(): void {
  *  which of two things happened:
  *   - `untouched` — the supervisor's proof refused BEFORE `capture`: nothing was
  *     captured, drained, frozen or marked settling; every program still runs.
- *   - `restarted` — the daemon changed between that proof and the kill's own
+ *   - `coming-back` — the daemon changed between that proof and the kill's own
  *     proof, so the refusal came AFTER the drain had ended the terminals: the
- *     captured session is started again on the daemon that is still running. */
+ *     restore of the captured session is started on the daemon that is still
+ *     running. It finishes in the background; a terminal that cannot start
+ *     stays parked behind Restore. */
 export function restartLocalDaemon(): Effect.Effect<void, unknown> {
   return Effect.suspend(() => {
     // Whether `capture` ran — the one fact that tells a refusal before the drain
@@ -177,16 +179,16 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
     }).pipe(
       // A REFUSED restart becomes the declared `KavalNotReplaced`, with what
       // happened to the terminals set HERE, where it is known. Refused after the
-      // drain: the drain already ended kolu's terminals, so the captured session
-      // is started again on the daemon that is still running — BEFORE the freeze
+      // drain: the drain already ended kolu's terminals, so the restore of the
+      // captured session starts on the daemon that is still running — BEFORE the freeze
       // lifts below, so no autosave can null the capture in between.
       Effect.catch((err) => {
         if (!isDaemonNotReplacedError(err)) return Effect.fail(err);
-        const terminals = captured ? "restarted" : "untouched";
-        if (terminals === "restarted") {
+        const terminals = captured ? "coming-back" : "untouched";
+        if (terminals === "coming-back") {
           log.warn(
             { reason: err.reason },
-            "session-trace restart: refused after the drain — starting the captured session again on the kaval that is still running",
+            "session-trace restart: refused after the drain — the captured terminals are coming back on the kaval that is still running",
           );
           restoreCapturedSession();
         }
@@ -261,7 +263,7 @@ export function recycleLocalKaval(
             ? `recycle kaval (${trigger}) refused — the running kaval could not be proven the process to stop (${err.reason}); ${
                 err.terminals === "untouched"
                   ? "nothing was stopped and the terminals are untouched"
-                  : "the drain had ended the terminals, and they were started again on the kaval that is still running"
+                  : "the drain had ended the terminals, and they are coming back on the kaval that is still running"
               }`
             : `recycle kaval (${trigger}) failed — endpoint reported dead/degraded; captured session is safe on disk`,
       );

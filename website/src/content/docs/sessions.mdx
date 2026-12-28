@@ -45,14 +45,15 @@ old daemon keeps running, and so do your terminals.
 | The message says | What it means |
 | --- | --- |
 | this kolu cannot read the running daemon's own process id | This kolu build has no way to ask the daemon for its pid. |
-| the running daemon did not say which process it is | The daemon answered without a pid, as an older one may. |
+| the running daemon did not say which process it is | The daemon answered as kaval but gave no pid. Every kaval sends its pid, so this should not happen; please report it. |
 | the process the daemon named is not the one holding its socket | The pid it gave does not match what the system sees on its socket. |
-| the system would not say which process holds the daemon's socket | The system refused the lookup. On macOS this is the usual answer. |
+| the system would not say which process holds the daemon's socket | The system named no process kolu may inspect as holding the socket, as when it belongs to another user, or its search could not finish. |
 | the daemon runs inside this very process | The daemon is served by padi itself, as in a test setup. Stopping it would stop padi. |
 
 In a rare case the daemon changes while the restart runs, after your terminals
-were already stopped. The message then says your terminals were restarted on
-the daemon that kept running.
+were already stopped. The message then says your terminals are coming back on
+the daemon that kept running. They come back as after any restart, and one that
+cannot start waits behind **Restore**.
 
 To replace the daemon anyway, stop it by hand, then press Restart kaval again.
 With no daemon running, kolu starts a fresh one and brings your session back.

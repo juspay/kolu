@@ -354,7 +354,7 @@ export class KavalNotReplaced extends Schema.TaggedError<KavalNotReplaced>(
 )("KavalNotReplaced", {
   reason: Schema.Literals(DAEMON_NOT_REPLACED_REASONS),
   pid: Schema.optional(Schema.Number),
-  terminals: Schema.Literals(["untouched", "restarted"]),
+  terminals: Schema.Literals(["untouched", "coming-back"]),
 }) {
   override get message(): string {
     return `kaval was not restarted — ${kavalNotReplacedWhy(this.reason)}. The old daemon is still running; ${kavalNotReplacedTerminals(this.terminals)}`;
@@ -363,8 +363,11 @@ export class KavalNotReplaced extends Schema.TaggedError<KavalNotReplaced>(
 
 /** What a refused restart did to the terminals, as padi set it:
  *  - `untouched` — refused before anything was captured: every program runs on.
- *  - `restarted` — the daemon changed after the drain had ended the terminals;
- *    they were started again on the daemon that is still running. */
+ *  - `coming-back` — the daemon changed after the drain had ended the terminals;
+ *    padi has started bringing the captured session back on the daemon that is
+ *    still running. That restore finishes in the background, may wait for the
+ *    agents setting, and leaves a terminal that cannot start parked behind
+ *    Restore — so this promises what the success message does, no more. */
 export type KavalNotReplacedTerminals = KavalNotReplaced["terminals"];
 
 /** The plain-words account of {@link KavalNotReplacedTerminals} — the second
@@ -375,8 +378,8 @@ export function kavalNotReplacedTerminals(
   switch (terminals) {
     case "untouched":
       return "nothing was stopped, and your terminals are untouched.";
-    case "restarted":
-      return "your terminals were restarted on it.";
+    case "coming-back":
+      return "your terminals are coming back on it.";
   }
 }
 
