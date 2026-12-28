@@ -20,6 +20,7 @@
  * with `surface.ts` (the #1005 shape).
  */
 
+import { DAEMON_NOT_REPLACED_REASONS } from "@kolu/surface-daemon-supervisor/states";
 import { Schema } from "effect";
 
 // ── Terminal identity ─────────────────────────────────────────────────────
@@ -342,6 +343,41 @@ export class KavalContractSkew extends Schema.TaggedError<KavalContractSkew>(
   }
 }
 
+/** `lifecycle.recycleKaval` found the kaval it was asked to replace still
+ *  serving, answering as ours, and could not PROVE which process to stop — so it
+ *  stopped nothing and put the captured terminals back on that same daemon.
+ *  `reason` is the supervisor's closed set (`DAEMON_NOT_REPLACED_REASONS`), as
+ *  literals; `pid` is what the daemon reported as its own, when it did. */
+export class KavalNotReplaced extends Schema.TaggedError<KavalNotReplaced>(
+  "padi/KavalNotReplaced",
+)("KavalNotReplaced", {
+  reason: Schema.Literals(DAEMON_NOT_REPLACED_REASONS),
+  pid: Schema.optional(Schema.Number),
+}) {
+  override get message(): string {
+    return `kaval was not restarted — ${kavalNotReplacedWhy(this.reason)}. The old daemon is still running.`;
+  }
+}
+
+/** The plain-words reason a restart could not replace a running kaval — the one
+ *  sentence every face (toast, CLI, journal) reads off the declared field. */
+export function kavalNotReplacedWhy(
+  reason: KavalNotReplaced["reason"],
+): string {
+  switch (reason) {
+    case "no-self-report":
+      return "this kolu cannot read the running daemon's own process id";
+    case "no-pid":
+      return "the running daemon did not say which process it is";
+    case "pid-not-a-holder":
+      return "the process the daemon named is not the one holding its socket";
+    case "holders-unattributed":
+      return "the system would not say which process holds the daemon's socket";
+    case "holder-is-self":
+      return "the daemon runs inside this very process";
+  }
+}
+
 // ── fs / git ──────────────────────────────────────────────────────────────
 
 /** The file is GONE — deleted under an open preview, a build output cleaned
@@ -461,6 +497,7 @@ const PADI_ERROR_CLASSES = [
   TranscriptNoAgent,
   TranscriptNotFound,
   KavalContractSkew,
+  KavalNotReplaced,
   FileGone,
   WorktreeBaseBranchMissing,
   WorktreeNameCollision,

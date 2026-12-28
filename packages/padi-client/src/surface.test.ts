@@ -204,7 +204,9 @@ describe("padiSurface contract", () => {
     // class: a minor.
     // 7.21 ADDS `program` to the active arm, decoding to `null` when an
     // older padi omits it — a field on an emitted value: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.21");
+    // 7.22 ADDS `KavalNotReplaced` to `recycleKaval`'s declared error — a new
+    // emitted variant: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.22");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),

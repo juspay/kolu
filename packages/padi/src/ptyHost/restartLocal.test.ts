@@ -30,11 +30,12 @@ import type {
 import { LOCAL_LOCATION } from "@kolu/padi-client/surface";
 import {
   destructiveRecycleSteps,
+  isDaemonNotReplacedError,
   recycle,
 } from "@kolu/surface-daemon-supervisor";
 import { createEndpointForKoluTest as createEndpoint } from "@kolu/surface-daemon-supervisor/createEndpoint.kolu.testlib";
 import type { TerminalSnapshot } from "@kolu/terminal-vocab/schema";
-import { Effect, Stream } from "effect";
+import { Cause, Effect, Exit, Stream } from "effect";
 import {
   afterAll,
   afterEach,
@@ -58,6 +59,7 @@ import {
 import { terminalsDirtyChannel } from "../publisher.ts";
 import {
   cancelPendingAutosave,
+  captureFinalSession,
   initAutosaveGate,
   unfreezeAutosave,
 } from "../session/autosaveGate.ts";
@@ -195,7 +197,10 @@ const epServers: Server[] = [];
  * accident into an adoption — so the fake now has to model the daemon actually
  * going away, which is what the real one does.
  */
-async function realEndpoint(recycleMs: number) {
+async function realEndpoint(
+  recycleMs: number,
+  opts: { daemonStaysUp?: boolean } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "restart-local-ep-"));
   epTmpDirs.push(dir);
   const socketPath = join(dir, "k.sock");
@@ -257,6 +262,9 @@ async function realEndpoint(recycleMs: number) {
   const killAll = async () => {
     // The PTYs die with the daemon → a genuine dirty arms the autosave.
     terminalsDirtyChannel.publish({});
+    // A daemon that STAYS UP across the drain is what a refused restart meets:
+    // still serving, answering as ours, and not provably replaceable.
+    if (opts.daemonStaysUp) return { killed: 2 };
     // …and the daemon goes with them: its listener stops accepting, so
     // the recycle's `ensure` finds a genuinely free rendezvous and spawns
     // (the window this whole fixture exists to open). A real recycle gets
@@ -382,6 +390,30 @@ afterEach(async () => {
 
 afterAll(() => {
   cancelPendingAutosave();
+});
+
+describe("restartLocalDaemon — a REFUSED restart puts the session back on the daemon that kept running", () => {
+  it("rejects with the refusal, every captured terminal is live again under its own id, and the autosave freeze is released", async () => {
+    // A daemon that stays up and cannot be proven replaceable (this endpoint's
+    // spec has no way to read the daemon's own pid): the restart stops nothing.
+    __setEndpointForTest(await realEndpoint(0, { daemonStaysUp: true }));
+    spawned.length = 0;
+
+    const exit = await Effect.runPromiseExit(restartLocalDaemon());
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) return;
+    const err = Cause.squash(exit.cause);
+    expect(isDaemonNotReplacedError(err)).toBe(true);
+    await spawnsSettled();
+    // The drain cleared them; the refusal put them back, each under its own id.
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID)?.meta.state).toBe("active");
+    expect([...spawned].sort()).toEqual([A_ID, B_ID].sort());
+    expect(hasParkedTerminals()).toBe(false);
+    // The restart's lease is gone: the gate decides on its own terms again.
+    expect(captureFinalSession("refused-restart test").kind).not.toBe("frozen");
+  });
 });
 
 describe("restartLocalDaemon — the in-app Restart kaval path must not lose the session", () => {

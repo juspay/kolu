@@ -19,7 +19,8 @@
  * and, being UNDECLARED, it arrives as a DEFECT rather than a typed failure.
  */
 
-import { KavalContractSkew } from "@kolu/padi-client/surface";
+import { KavalContractSkew, KavalNotReplaced } from "@kolu/padi-client/surface";
+import { DaemonNotReplacedError } from "@kolu/surface-daemon-supervisor";
 import { Cause, Effect, Exit } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setDaemonProcessId } from "./koluRoot.ts";
@@ -104,6 +105,29 @@ describe("recycleKaval on a contract skew — refuse typed, versions as data", (
       daemonVersion: skew.daemonVersion,
       requiredVersion: skew.requiredVersion,
     }).toEqual({ daemonVersion: "5.0", requiredVersion: "5.2" });
+  });
+
+  it("rethrows a refused restart as the DECLARED KavalNotReplaced carrying its reason and pid", async () => {
+    vi.mocked(recycleLocalKaval).mockReturnValue(
+      Effect.fail(
+        new DaemonNotReplacedError({
+          socketPath: "/tmp/kaval-test/pty-host.sock",
+          reason: "pid-not-a-holder",
+          pid: 4242,
+        }),
+      ),
+    );
+    const recycle = recycleKavalHandler();
+
+    const refusal = await endedWith(recycle({ input: undefined }));
+
+    expect(refusal).toBeInstanceOf(KavalNotReplaced);
+    const notReplaced = refusal as KavalNotReplaced;
+    expect(notReplaced._tag).toBe("KavalNotReplaced");
+    expect({ reason: notReplaced.reason, pid: notReplaced.pid }).toEqual({
+      reason: "pid-not-a-holder",
+      pid: 4242,
+    });
   });
 
   it("rethrows a NON-skew recycle failure untouched (the loud channel stays loud)", async () => {

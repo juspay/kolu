@@ -138,6 +138,7 @@ import {
   FsGitReadErrorSchema,
   GitBaseReadErrorSchema,
   KavalContractSkew,
+  KavalNotReplaced,
   PreviewTooLarge,
   ScratchWriteRejected,
   TerminalGateErrorSchema,
@@ -955,8 +956,19 @@ export * from "./transcriptSchema.ts";
  *  its lists are a program's, with the state each reported — ids and states
  *  only, never the words — so an alert for a host that is not on screen says
  *  what the program did. Decodes to `[]` from a 7.20 padi, whose lists hold
- *  agents only. */
-export const PADI_SURFACE_VERSION = "7.21";
+ *  agents only.
+ *
+ *  7.22 (additive · minor) — RESTART KAVAL SAYS WHEN IT DID NOT RESTART.
+ *  `lifecycle.recycleKaval`'s declared error gains `KavalNotReplaced` beside
+ *  `KavalContractSkew`: the kaval it was asked to replace answered as ours and
+ *  could not be proven the process to stop, so nothing was stopped and the
+ *  terminals were put back on it — `reason` names the missing proof, `pid` the
+ *  pid it reported. A NEW EMITTED VARIANT, the 7.19 class: a newer binder
+ *  against an older padi fails the minor rule and drains it first, and an
+ *  older binder against a newer padi is build-mismatched and drained by the
+ *  build axis, so no client schema without the tag ever reads it. kaval and
+ *  its contract are untouched. */
+export const PADI_SURFACE_VERSION = "7.22";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -3055,25 +3067,23 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       /** Force-recycle THIS host's kaval daemon, preserving the session — the
        *  "Restart kaval" button (B3.2). padi's INTERNAL supervisory op: capture
        *  the session → drain the terminals → recycle kaval (kill + spawn fresh) →
-       *  park the captured session so the restore card re-offers it. Un-wedges a
-       *  stuck-but-alive kaval (which `control.drain`'s adopt path would NOT
-       *  recycle) as much as a dead one. PADI STAYS UP — this never restarts padi;
-       *  that is the separate `control.drain` upgrade path. Takes no input,
-       *  resolves once the fresh kaval is connected (or rejects, session safe on
-       *  disk to retry/restore). */
+       *  restore the captured session by itself. Un-wedges a stuck-but-alive
+       *  kaval (which `control.drain`'s adopt path would NOT recycle) as much as
+       *  a dead one, and it always ends on a DIFFERENT kaval process or fails by
+       *  name. PADI STAYS UP — this never restarts padi; that is the separate
+       *  `control.drain` upgrade path. Takes no input, resolves once the fresh
+       *  kaval is connected (or rejects, session safe on disk to retry/restore). */
       recycleKaval: {
-        // The DECLARED error (SK6): a proven contract skew is the one failure
-        // this procedure can translate — versions ride as TYPED fields on the
-        // error itself (the client narrows on `_tag === "KavalContractSkew"`;
-        // nothing re-parses prose). An undeclared throw stays a DEFECT — the
-        // fail-fast channel for genuinely unexpected failures.
-        //
-        // Under oRPC this was an `errors: { KAVAL_CONTRACT_SKEW: { data } }`
-        // map keyed by a magic code, constructed through an injected
-        // `errors.<CODE>(...)` factory. `Rpc.make` takes ONE error schema, so
-        // the code map collapses into the tagged class itself and the handler
-        // simply FAILS with an instance.
-        error: KavalContractSkew,
+        // The DECLARED errors (SK6) — the two failures this procedure can
+        // translate, each with its facts as TYPED fields (the client narrows on
+        // `_tag`; nothing re-parses prose): a proven contract skew
+        // (`KavalContractSkew`, both versions), and a running kaval the restart
+        // could not prove it may stop (`KavalNotReplaced`, the missing proof —
+        // nothing was stopped, the terminals are back on it). An undeclared
+        // throw stays a DEFECT — the fail-fast channel for genuinely unexpected
+        // failures. `Rpc.make` takes ONE error schema, so the two tagged classes
+        // ride as one union.
+        error: Schema.Union([KavalContractSkew, KavalNotReplaced]),
       },
     },
     /** Terminal chrome — the client-owned per-terminal UI record. Every setter
