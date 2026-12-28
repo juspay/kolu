@@ -368,7 +368,11 @@ const KavalSubChip: Component<{
           onOpenChange={setOpen}
           presence={presence()}
           attention={attention()}
-          restartInFlight={restartInFlight(props.host, kaval.daemon())}
+          restartInFlight={restartInFlight(
+            props.host,
+            kaval.daemon(),
+            kaval.live(),
+          )}
           triggerRef={() => triggerEl}
           host={props.host}
           hostLabel={hostLabel(props.host)}

@@ -16,6 +16,7 @@
 
 import {
   type DaemonStatus,
+  kavalNotReplacedTerminals,
   kavalNotReplacedWhy,
 } from "@kolu/padi-client/surface";
 // The declared-error narrowing verbs come from the surface receptacle
@@ -30,7 +31,7 @@ import { toast } from "solid-sonner";
 import { hostLabel } from "../host/hostChipTone";
 import type { UiAction } from "../runAction";
 import { client, padiRpcOf } from "../wire";
-import { daemonChannelLive, liveWarming } from "./useDaemonStatus";
+import { liveWarming } from "./useDaemonStatus";
 
 // The hosts with a restart in flight, from click until the restart RPC settles —
 // closes the visible click window immediately (before the surface state flips)
@@ -52,9 +53,10 @@ const [restartingHosts, setRestartingHosts] = createSignal<ReadonlySet<string>>(
  *  disable on this, so the two buttons can't disagree on what counts as in
  *  flight.
  *
- *  The `liveWarming(status?.state, daemonChannelLive())` arm is exactly
- *  `daemonWarming()`'s body (both project from the shared `liveWarming`, so both
- *  inherit the SAME transport-liveness floor: over a dead/half-open link the
+ *  `live` is THAT host's own transport liveness, from the same caller that holds
+ *  its `status` — never another host's channel. The `liveWarming(status?.state,
+ *  live)` arm then floors exactly as `daemonWarming()` does for the active host
+ *  (both project from the shared `liveWarming`: over a dead/half-open link the
  *  warming claim reads false, and the button can't stick disabled beside the grey
  *  "unknown" dot the dot/canvas already paint). The extra leading click arm is
  *  the local signal the daemon surface can't yet see — transport-independent (it
@@ -62,10 +64,11 @@ const [restartingHosts, setRestartingHosts] = createSignal<ReadonlySet<string>>(
 export function restartInFlight(
   host: HostKey,
   status: DaemonStatus | undefined,
+  live: boolean,
 ): boolean {
   return (
     restartingHosts().has(encodeHostKey(host)) ||
-    liveWarming(status?.state, daemonChannelLive())
+    liveWarming(status?.state, live)
   );
 }
 
@@ -110,12 +113,12 @@ export function restartDaemon(host: HostKey): UiAction {
           }),
         ),
         Effect.catchTag("KavalNotReplaced", (refused) =>
-          // The restart stopped nothing: the running kaval could not be proven
-          // the process to stop, and padi put the terminals back on it. Say so in
-          // plain words, with the reason the refusal carries as data.
+          // The restart stopped no daemon: the running kaval could not be proven
+          // the process to stop. Say so in plain words, with the reason and what
+          // happened to the terminals both read off the refusal's data.
           Effect.sync(() => {
             toast.error(
-              `kaval on ${where} was not restarted — ${kavalNotReplacedWhy(refused.reason)}. The old daemon is still running; your terminals are back.`,
+              `kaval on ${where} was not restarted — ${kavalNotReplacedWhy(refused.reason)}. The old daemon is still running; ${kavalNotReplacedTerminals(refused.terminals)}`,
               { id },
             );
           }),
