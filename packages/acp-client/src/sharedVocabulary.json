@@ -33,7 +33,6 @@
       "newestFirst"
     ],
     "members": [
-      "advertised",
       "answer",
       "args",
       "boot",
@@ -86,8 +85,6 @@
       "progress",
       "provisional",
       "queues",
-      "reply",
-      "row",
       "settings",
       "spawned",
       "status",

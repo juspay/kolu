@@ -141,7 +141,6 @@ import type {
 import {
   Cause,
   Clock,
-  Schema,
   Data,
   type Duration,
   Effect,
@@ -223,13 +222,6 @@ export type Handed =
       readonly url: string;
       readonly headers: Readonly<Record<string, string>>;
     };
-
-/** What the plugin that owns a tool said about it: the title a person reads,
- *  and who owns it ({@link Options.advertised}). */
-export interface Advertised {
-  readonly title: string;
-  readonly owner: string;
-}
 
 /** One sentence out of any failure — a `Cause` squashed to the error inside
  *  it, an `Error`'s message, or the value itself. */
@@ -484,7 +476,6 @@ export interface Options {
    * `beforeEach` to stop one, which is a test reaching into the process to
    * silence a dependency it could not name.
    */
-  readonly advertised?: (server: string, tool: string) => Advertised | null;
   readonly probes?: () => Effect.Effect<ReadonlyArray<Probe>>;
   /** Where "which conversation is the panel's" is kept between one serve of
    *  this directory and the next ({@link ./memory.ts}). Handed in rather than
@@ -1585,8 +1576,6 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                 asksThroughForm: undefined,
                 diffs: undefined,
                 called: undefined,
-                row: undefined,
-                reply: undefined,
                 locations: undefined,
                 parent: undefined,
                 spawned: undefined,
@@ -1652,39 +1641,6 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
           // said it — never the display title. Read once: three readers below
           // ask the same registry the same question.
           const named = said.name;
-          // WHAT OLAI ADVERTISES EACH OF THEM AS. A frame is one row however
-          // many calls it made, so the row is composed rather than picked: a
-          // Code Mode `execute` that ran three of olai's tools is three
-          // advertised titles on one line, and a row that showed the first of
-          // them would be claiming the other two did not happen.
-          const owned = called.map(
-            (one) => options.advertised?.(one.server, one.tool) ?? null,
-          );
-          const ours =
-            owned.every((one) => one !== null) && owned.length > 0
-              ? {
-                  title: [...new Set(owned.map((one) => one!.title))].join(
-                    " · ",
-                  ),
-                  // ... and the OWNER only where they agree. Two plugins' tools in
-                  // one script is one row that is not either of theirs, so it
-                  // draws neither one's face rather than half of one.
-                  owner:
-                    new Set(owned.map((one) => one!.owner)).size === 1
-                      ? owned[0]!.owner
-                      : undefined,
-                }
-              : null;
-          // THE REPLY IS SINGLE-CALL ONLY, and that is the wire rather than a
-          // choice: a Code Mode script returns ONE value, and which of three
-          // calls it belongs to is not said anywhere. A row that drew it for a
-          // batch would be filing one answer under three questions.
-          const decoded =
-            ours === null || called.length !== 1
-              ? undefined
-              : options.leg.replyIn(update.rawOutput, update.content);
-          const reply =
-            decoded !== undefined && isJson(decoded) ? decoded : undefined;
           // Read ONCE: the row wears it, and the terminal block below turns on
           // it. Two readings of one `_meta` corner are two places a later leg
           // could disagree with itself.
@@ -1694,10 +1650,8 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             _tag: "tool",
             turn,
             id,
-            title: ours?.title ?? update.title ?? undefined,
+            title: update.title ?? undefined,
             called: update.title ?? undefined,
-            row: ours?.owner,
-            reply,
             // NO CAST. The protocol's four words and the panel's are the same
             // four, and this is the one seam that says so: a fifth status on
             // either side stops compiling HERE, where a person can decide what
@@ -1710,11 +1664,12 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
             // THE TWO HALVES APART, each as this frame states it: the
             // arguments ride the announcement and the answer a later frame that
             // repeats none of them, so the fold of the two is made where both
-            // are kept (`@kolu/acp-harness`'s `Transcript.tool`). A call whose
-            // reply the product draws itself carries no answer here.
+            // are kept (`@kolu/acp-harness`'s `Transcript.tool`), which is
+            // also where a product's word that it draws the answer itself is
+            // taken.
             detail: undefined,
             asked: detailOf(update.rawInput),
-            answered: ours === null ? detailOf(update.rawOutput) : undefined,
+            answered: detailOf(update.rawOutput),
             // THE MATERIAL A CONSUMER'S OWN READING IS MADE OF, both halves,
             // across the two frames that carry them: the input this frame was
             // armed with, and what came back — through the leg, because an MCP
@@ -4797,8 +4752,6 @@ const pairs = (
   of: Readonly<Record<string, string>>,
 ): Array<{ name: string; value: string }> =>
   Object.entries(of).map(([name, value]) => ({ name, value }));
-
-const isJson = Schema.is(Schema.Json);
 
 /**
  * WHAT A LEG SAID about a spawned subagent or an armed task, as the event

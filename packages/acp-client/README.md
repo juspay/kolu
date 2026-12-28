@@ -10,7 +10,7 @@ The code came from [olai](https://github.com/juspay/olai)'s chat plugin (`packag
 
 | Entry | What |
 |---|---|
-| `.` | `make` and the `Agent` it returns; `AgentEvent` and `Stored`; `AgentGone`, `Gone`, `SignedIn`, `Steered` and `StopReason`; `Handed` (one MCP server to hand a session, stdio or http) and `Advertised`; `ContentBlock`, which a prompt is made of; the `Memory`, `MemorySnapshot`, `MemoryFailure`, `Models` and `Conversing` interfaces its options take; `Probe`, `Probed` and `StdioServer`; `AnswerRefused`; `newestFirst` |
+| `.` | `make` and the `Agent` it returns; `AgentEvent` and `Stored`; `AgentGone`, `Gone`, `SignedIn`, `Steered` and `StopReason`; `Handed` (one MCP server to hand a session, stdio or http); `ContentBlock`, which a prompt is made of; the `Memory`, `MemorySnapshot`, `MemoryFailure`, `Models` and `Conversing` interfaces its options take; `Probe`, `Probed` and `StdioServer`; `AnswerRefused`; `newestFirst` |
 | `./testlib` | the fixture legs (`SAYS_NOTHING`, `FORWARDS`, `NAMES_IN_META`, …) and `fixtureAgent(name)`, the absolute path of a fixture agent in `src/fixtures/` |
 
 The client is written in Effect. It logs through Effect's own logger, so the caller supplies the logger layer; nothing here picks a sink.
@@ -50,7 +50,7 @@ rather than about a conversation — which is why they are here and not in
 - **Which panes a call shows is its content.** A frame's terminal blocks replace the call's panes, a frame with no content leaves them, and a launching frame clears them. The `_meta` terminal corners (`terminal_info`, `terminal_output`, `terminal_exit`) only move a terminal's record, so a command whose partly streamed output its content replaced with the whole text shows no pane and draws nothing twice.
 - **A helper's own conversation is not an earlier chat.** An entry of `session/list` whose leg reading names the conversation that sent it out (`ListedFacts.childOf`) is left out before the sort, so neither the picker nor a boot's adoption sees it.
 - **A steer has three outcomes.** `steer` answers `taken` when the leg's `Steering.taken` says so, `no-turn` when its `Steering.noTurn` reads the answer as nothing running, and `not-taken` otherwise. A leg with no `noTurn` never answers `no-turn`.
-- **An event says each fact once, as the frame stated it.** A tool event carries a call's arguments (`asked`) and its answer (`answered`, absent for a call whose reply the product draws) apart, and `detail` only for a body that is neither, such as a child agent's task; a child session's card says `outlivesTurn`, because its end is its own channel's to say; a `said` chunk carries the agent's `messageId` as `message`.
+- **An event says each fact once, as the frame stated it.** A tool event carries a call's arguments (`asked`) and its answer (`answered`) apart, on every frame that states them — whether the answer is shown under the row is the harness's fold, on the product's word that it draws the answer itself — and `detail` only for a body that is neither, such as a child agent's task; a child session's card says `outlivesTurn`, because its end is its own channel's to say; a `said` chunk carries the agent's `messageId` as `message`.
 
 ## What a maintainer must not break
 

@@ -239,13 +239,10 @@ export interface ToolFrame {
   readonly input: unknown;
   /** ... and the structured answer, where one has come back. */
   readonly answer: unknown;
-  /** What the agent CALLED it and whose row it is, as the leg read them off
-   *  the frame — the two a product with plugins of its own draws a card's
-   *  name and owner from. `undefined` is "this frame said nothing about it". */
+  /** What the agent CALLED it, as the frame said it — what a product with
+   *  plugins of its own draws a card's name from. `undefined` is "this frame
+   *  said nothing about it". */
   readonly called: string | undefined;
-  readonly row: string | undefined;
-  /** ... and the opaque reply that row's own face renders. */
-  readonly reply: unknown;
   /** THE PANES THIS CALL IS RUNNING IN — the agent's own terminals for it, as
    *  far as they have run. They arrive on frames OF THEIR OWN, so a frame
    *  carrying them says nothing else: every field above is `undefined` or
@@ -1501,8 +1498,6 @@ export const startHarness = async <Row extends AnyRow>(
             input: undefined,
             answer: undefined,
             called: undefined,
-            row: undefined,
-            reply: undefined,
             terminals: event.terminals,
           },
           readings.get(event.id),
@@ -1720,8 +1715,6 @@ export const startHarness = async <Row extends AnyRow>(
         input: event.rawInput,
         answer: event.answer,
         called: event.called,
-        row: event.row,
-        reply: event.reply,
         terminals: undefined,
       },
       readings.get(event.id),
