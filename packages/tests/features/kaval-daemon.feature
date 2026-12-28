@@ -60,6 +60,7 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And the captured kaval process is gone
     And the kaval daemon has been recycled with a fresh pid
     And the padi daemon pid is unchanged
+    And there should be 1 workspace switcher entries
     And the session restore card should not be shown
     And there should be no page errors
 
@@ -77,6 +78,7 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And the captured kaval process is gone
     And the kaval daemon has been recycled with a fresh pid
     And the padi daemon pid is unchanged
+    And there should be 1 workspace switcher entries
     And the session restore card should not be shown
     And there should be no page errors
 
