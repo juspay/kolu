@@ -347,13 +347,13 @@ export class KavalContractSkew extends Schema.TaggedError<KavalContractSkew>(
  *  serving, answering as ours, and could not PROVE which process to stop — so it
  *  stopped no daemon. `reason` is the supervisor's closed set
  *  (`DAEMON_NOT_REPLACED_REASONS`), as literals; `pid` is what the daemon
- *  reported as its own, when it did. `terminals` is padi's account of the
+ *  reported as its own, when it did (the key is absent otherwise). `terminals` is padi's account of the
  *  programs ({@link KavalNotReplacedTerminals}). */
 export class KavalNotReplaced extends Schema.TaggedError<KavalNotReplaced>(
   "padi/KavalNotReplaced",
 )("KavalNotReplaced", {
   reason: Schema.Literals(DAEMON_NOT_REPLACED_REASONS),
-  pid: Schema.optional(Schema.Number),
+  pid: Schema.optionalKey(Schema.Number),
   terminals: Schema.Literals(["untouched", "coming-back"]),
 }) {
   override get message(): string {

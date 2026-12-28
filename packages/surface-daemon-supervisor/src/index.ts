@@ -57,7 +57,7 @@ export type {
 } from "./socketHolder.ts";
 // The down/terminal classification and the restart's closed reason set live at
 // the states' home (the browser-safe
-// `/states` leaf, like `ENDPOINT_STATES` itself) and is re-exported here for
+// `/states` leaf, like `ENDPOINT_STATES` itself) and are re-exported here for
 // Node-side supervisor consumers.
 export {
   DAEMON_NOT_REPLACED_REASONS,
