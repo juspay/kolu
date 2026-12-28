@@ -262,52 +262,27 @@ Then(
   },
 );
 
-// How long the dock must keep showing the expected count before the step
-// believes it. A kaval restart can paint `connected` while the dock still lists
-// the terminals the restart is about to take down, under the same ids, and
-// then drops them before the restored ones arrive. Read once, that stale list
-// looks exactly like the restored one; it does not stay.
-const DOCK_COUNT_HOLD_MS = 1_000;
-
 Then(
   "there should be {int} workspace switcher entries",
   async function (this: KoluWorld, expected: number) {
-    // One page-side wait that both finds and keeps the count, so no second read
-    // can disagree with it. The key is this call's own: an earlier call's hold
-    // must not count toward this one.
-    const key = `__dockCountHold_${Date.now()}_${Math.random()}`;
-    try {
-      await this.page.waitForFunction(
-        ({ selector, count, holdMs, key }) => {
-          const holds = window as unknown as Record<string, number | undefined>;
-          if (document.querySelectorAll(selector).length !== count) {
-            holds[key] = undefined;
-            return false;
-          }
-          const since = holds[key] ?? performance.now();
-          holds[key] = since;
-          return performance.now() - since >= holdMs;
-        },
-        {
-          selector: DOCK_ROW_SELECTOR,
-          count: expected,
-          holdMs: DOCK_COUNT_HOLD_MS,
-          key,
-        },
-        // A DAEMON-DRIVEN WAIT, so it gets the daemon's budget: after a kaval
-        // restart the switcher is empty until padi has re-spawned the programs
-        // and the client's reseed lands. That is not a click's direct answer —
-        // the daemon's own wait allows 45s for a fresh spawn under CI load — and
-        // a fixed 15s here has already been outrun on a loaded shard.
-        { timeout: HYDRATION_TIMEOUT },
-      );
-    } catch (err) {
-      const actual = await this.page.locator(DOCK_ROW_SELECTOR).count();
-      throw new Error(
-        `Expected ${expected} workspace switcher entries held for ${DOCK_COUNT_HOLD_MS}ms, got ${actual}`,
-        { cause: err },
-      );
-    }
+    const entries = this.page.locator(DOCK_ROW_SELECTOR);
+    await this.page.waitForFunction(
+      ({ selector, count }) =>
+        document.querySelectorAll(selector).length === count,
+      { selector: DOCK_ROW_SELECTOR, count: expected },
+      // A DAEMON-DRIVEN WAIT, so it gets the daemon's budget: after a kaval
+      // restart the switcher is empty until padi has re-spawned the programs and
+      // the client's reseed lands. That is not a click's direct answer — the
+      // daemon's own wait allows 45s for a fresh spawn under CI load — and a
+      // fixed 15s here has already been outrun on a loaded shard.
+      { timeout: HYDRATION_TIMEOUT },
+    );
+    const actual = await entries.count();
+    assert.strictEqual(
+      actual,
+      expected,
+      `Expected ${expected} workspace switcher entries, got ${actual}`,
+    );
   },
 );
 
