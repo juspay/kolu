@@ -52,8 +52,8 @@ absence.
 
 When the decision is to recycle, the endpoint:
 
-1. reads the gate under the pid-first law (`readGateIdentity` plus injected `readProcessIdentity`, with a ±2 s start-time match) to see whether a live survivor holds it. A one-field gate falls back to `isHolderLive` and a socket accept.
-2. **kills** it, then runs `waitForPidGone`, so the respawn never races a live gate holder.
+1. reads the gate under the pid-first law (`readGateIdentity` plus injected `readProcessIdentity`) to see whether a live survivor holds it. The start instant matches within ±2 s, or the kernel shows the pid holding the socket. A one-field gate falls back to `isHolderLive` and a socket accept.
+2. **kills** it, then runs `waitForPidGone`, so the respawn never races a live gate holder. When no gate names a holder but a daemon answers on the socket as ours, it is killed only once its own pid is re-attested and the OS names it the holder. Otherwise the recycle fails with `DaemonNotReplacedError` and kills nothing.
 3. calls `driver.spawn()`, a survivable spawn (`systemd-run --user`, or detached `+unref`).
 4. runs `waitForSocket`, then `connect()` and the identity handshake.
 

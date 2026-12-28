@@ -96,8 +96,8 @@ Run the same command again:
 nix --refresh run github:juspay/kolu -- web
 ```
 
-The `--refresh` flag busts Nix's flake cache so you pull the latest commit. It
-is the same command as in [Quickstart](/quickstart).
+`--refresh` busts Nix's flake cache, so you pull the latest commit. It is the
+[Quickstart](/quickstart) command.
 
 A release that changes the protocol the long-lived daemons speak is a flag day,
 and kolu handles it for you. Daemons running from before are restarted or taken
@@ -176,19 +176,24 @@ names the file.
 
 ## Why did my terminal daemon restart?
 
-When padi replaces your terminal daemon by itself, it writes what it saw to its
-own log (`padi.log`, in its data folder), and the daemon writes its side to
-`kaval.log`, beside its socket. Grep these lines in the order they appear.
+padi logs to `padi.log` in its data folder, and the daemon to `kaval.log`
+beside its socket. Grep them in order.
 
 | Line | Where | What it means |
 | --- | --- | --- |
-| `kaval supervision: the daemon answered slowly` | padi's log | A check took more than five seconds to answer. Nothing is restarted, and this is the notice you saw. |
-| `kaval supervision: probe got no answer (run 2 of 3)` | padi's log | One check went unanswered. The run counts consecutive misses; at the ceiling padi replaces the daemon. |
-| `kaval supervision: … recycling the daemon` | padi's log | The ceiling was reached. The line carries the evidence: the verdict, the run, the probe's time, and how long the daemon had been silent. |
-| `sending SIGTERM to the daemon` | padi's log | padi is asking the old daemon to stop. `holderPid` is the daemon's process, and `byPid` is padi's. |
-| `daemon stopped by SIGTERM after 8123ms` | padi's log | The old daemon is gone: which signal ended it, and how long the wait took. |
-| `shutdown signal received` | the terminal daemon's log | The old daemon received the signal, and `signal` names which one. |
-| `convergence: TOOK OVER` | padi's log | padi replaced a daemon it could not read at all, such as one left running from before a kolu update. |
+| `kaval supervision: the daemon answered slowly` | `padi.log` | A check took over five seconds: the notice. Nothing restarts. |
+| `kaval supervision: probe got no answer (run 2 of 3)` | `padi.log` | A check went unanswered. Enough in a row and padi replaces the daemon. |
+| `kaval supervision: … recycling the daemon` | `padi.log` | The ceiling was reached. It names the verdict, run, probe time and silence. |
+| `sending SIGTERM to the daemon` | `padi.log` | padi asks the daemon (`holderPid`) to stop, as `byPid`. |
+| `daemon stopped by SIGTERM after 8123ms` | `padi.log` | The old daemon is gone: which signal ended it, and the wait. |
+| `shutdown signal received` | `kaval.log` | The old daemon got the signal named by `signal`. |
+| `convergence: TOOK OVER` | `padi.log` | padi replaced a daemon it could not read, such as one from before an update. |
+| `recycle kaval (Restart kaval) refused` | `padi.log` | kolu could not prove which process to stop, so it stopped nothing. The toast says why. |
+| `clock moved; the kernel shows this pid holding the socket` | `padi.log` | The clock moved, but the daemon still holds its socket. |
+| `gate file was removed; restored` | `kaval.log` | The pid record was deleted, and the daemon wrote it back. |
+
+padi's line about a daemon no pid record names carries `gateRecord`, what the
+record read.
 
 ## Something looks stuck, and I want to report it
 

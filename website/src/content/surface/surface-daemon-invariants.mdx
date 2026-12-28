@@ -41,6 +41,8 @@ How a daemon claims its scope, shuts down, and gets reaped.
 | --- | --- |
 | [Single-instance](#single-instance) | A second daemon for the same scope exits `0`. |
 | [Idempotent adopt](#idempotent-adopt) | A racing second claim is a clean no-op. |
+| [A serving daemon's record is never reaped](#a-serving-daemons-record-is-never-reaped) | A claimer yields to a live pid beside a serving socket, whatever its start instant says. |
+| [A serving daemon keeps its record](#a-serving-daemon-keeps-its-record) | A removed gate file is linked back; a present one is never touched. |
 | [Teardown ordering](#teardown-ordering) | Shutdown always runs the same seven stages, in order. |
 | [No `process.exit` in the skeleton](#no-processexit-in-the-skeleton) | The value core returns `DaemonExit`; only the bin half exits. |
 | [The lingering-daemon state is unspellable in a `daemonProcessMain` bin](#the-lingering-daemon-state-is-unspellable-in-a-daemonprocessmain-bin) | A finished daemon's process ends, whatever is still live. |
@@ -61,6 +63,20 @@ process exits `0`, because another live daemon already serves this scope.
 
 The adopt-or-spawn poll is idempotent under the daemon's own pid-gate, so a
 racing second claim is a clean no-op.
+
+### A serving daemon's record is never reaped
+
+A gate whose pid is alive but whose start instant no longer matches may be a
+reused pid, or a daemon still serving after a clock step. `acquirePidGate` alone
+answers `held` for it. Only `confirmHeldGate` may reap it, and only when the
+socket is dead or absent. A serving or indeterminate socket keeps the record.
+
+### A serving daemon keeps its record
+
+While `daemonMain` serves, it re-asserts its gate on the anchor poll's cadence.
+A gate file removed while the socket is still a socket inode is linked back by
+the same atomic claim. A present file is never overwritten, and a removed home
+is never re-created.
 
 ### Teardown ordering
 

@@ -799,7 +799,9 @@ does a padi with the agent package that no kolu-server ever connects to: its
 terminals stay parked until someone restores them. A restore, import or
 forfeit drops the owed one. Three paths run it —
 every mid-session restart (`restartLocalDaemon`: the **Restart kaval** button
-and the supervision repair) and a boot whose converge replaced a running kaval
+and the supervision repair; a restart REFUSED because the running kaval could
+not be proven the process to stop puts the terminals back on that kaval and
+fails with `KavalNotReplaced`) and a boot whose converge replaced a running kaval
 (a skew it could not adopt, or the fail-closed recycle; `reconcileConverged`'s
 `NotAdoptedWhy`). A boot that found none running (a machine restart) parks for
 the restore card instead, and so does a link heal that ends on a fresh daemon —
