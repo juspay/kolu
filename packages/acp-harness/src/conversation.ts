@@ -224,9 +224,9 @@ export interface ToolFrame {
   /** EVERY MCP server and tool this frame's call was positively recognised as,
    *  and empty where the agent's leg matched no server we handed over. A list
    *  rather than one, because an agent that dispatches every MCP tool through
-   *  ONE builtin names several in a frame, and a row's title and owner are
-   *  composed from all of them — a reader handed only the first would draw one
-   *  card for a call that did several things. */
+   *  ONE builtin names several in a frame, and a product composes its card
+   *  from all of them — a reader handed only the first would draw one card
+   *  for a call that did several things. */
   readonly mcp: ReadonlyArray<{
     readonly server: string;
     readonly tool: string;
@@ -239,13 +239,10 @@ export interface ToolFrame {
   readonly input: unknown;
   /** ... and the structured answer, where one has come back. */
   readonly answer: unknown;
-  /** What the agent CALLED it and whose row it is, as the leg read them off
-   *  the frame — the two a product with plugins of its own draws a card's
-   *  name and owner from. `undefined` is "this frame said nothing about it". */
+  /** What the agent CALLED it, as the frame said it — what a product with
+   *  plugins of its own draws a card's name from. `undefined` is "this frame
+   *  said nothing about it". */
   readonly called: string | undefined;
-  readonly row: string | undefined;
-  /** ... and the opaque reply that row's own face renders. */
-  readonly reply: unknown;
   /** THE PANES THIS CALL IS RUNNING IN — the agent's own terminals for it, as
    *  far as they have run. They arrive on frames OF THEIR OWN, so a frame
    *  carrying them says nothing else: every field above is `undefined` or
@@ -257,17 +254,25 @@ export interface ToolFrame {
 
 /**
  * WHAT A PRODUCT MADE OF ONE FRAME — its half of the tool row, in the two
- * kinds a product's own field can be.
+ * kinds a product's own field can be, and one thing it says about the row.
  *
  * `extra` is written on every frame that says it, newest winning.
  * `untilNamed` is written only while the row has not been named yet and kept
  * for good once it has: a call's raw spelling is worth drawing until the
  * friendly title arrives, and the frame that brings that title must not bring
  * the spelling back with it.
+ * `drawsAnswer` says the product draws this call's ANSWER in its own card, so
+ * the row's fold leaves the answer out and is the arguments alone. It may be
+ * said on any frame of the call, first or last, with or without `extra`;
+ * absent is "unchanged", and once said it holds for the call until the
+ * conversation is cleared. A failed call has no answer but an error, which
+ * the row shows by its own rule whatever was said — so a product draws no
+ * reply on a failed row.
  */
 export interface ToolReading<Row extends AnyRow> {
   readonly extra?: RowPatch<Row, "tool">;
   readonly untilNamed?: RowPatch<Row, "tool">;
+  readonly drawsAnswer?: true;
 }
 
 /** One compaction as the agent last reported it ({@link
@@ -452,11 +457,14 @@ export interface HarnessOptions<Row extends AnyRow> {
    * lets a background task's own report stay a report rather than minting a
    * card for a call nobody made.
    *
-   * TWO HALVES, because two different things are true of a product's fields.
-   * `extra` is the ordinary one: the newest frame wins. `untilNamed` is taken
-   * only while the row has no name of its own — an engine's raw spelling of a
-   * call, say — because a frame that arrives later with the friendly title
-   * must not drag a second spelling along with it.
+   * TWO HALVES AND A SAYING, because two different things are true of a
+   * product's fields and one more of its card. `extra` is the ordinary half:
+   * the newest frame wins. `untilNamed` is taken only while the row has no
+   * name of its own — an engine's raw spelling of a call, say — because a
+   * frame that arrives later with the friendly title must not drag a second
+   * spelling along with it. `drawsAnswer` says the product's own card shows
+   * the call's answer, so the fold under the row is the arguments alone from
+   * then on, on every later write, until the conversation is cleared.
    *
    * Cleared with the conversation, for the reason the client's own registry
    * is: a call id is only ever looked up inside the session that minted it,
@@ -1480,7 +1488,8 @@ export const startHarness = async <Row extends AnyRow>(
         // because what a card DRAWS is the product's and a frame dropped here
         // is a terminal a panel can never show. A reader with nothing to say
         // about them answers `undefined` and nothing moves — which is every
-        // product that draws no pane.
+        // product that draws no pane. A reading that only says it draws the
+        // call's answer is still news for the row's fold.
         if (dropped()) return;
         const panes = options.readCall(
           {
@@ -1489,15 +1498,23 @@ export const startHarness = async <Row extends AnyRow>(
             input: undefined,
             answer: undefined,
             called: undefined,
-            row: undefined,
-            reply: undefined,
             terminals: event.terminals,
           },
           readings.get(event.id),
         );
-        if (panes?.extra === undefined) return;
-        readings.set(event.id, panes.extra);
-        report(transcript.tool(event.id, { extra: panes.extra }));
+        if (
+          panes === undefined ||
+          (panes.extra === undefined && panes.drawsAnswer === undefined)
+        ) {
+          return;
+        }
+        if (panes.extra !== undefined) readings.set(event.id, panes.extra);
+        report(
+          transcript.tool(event.id, {
+            extra: panes.extra,
+            drawsAnswer: panes.drawsAnswer,
+          }),
+        );
         publish();
         return;
       }
@@ -1698,8 +1715,6 @@ export const startHarness = async <Row extends AnyRow>(
         input: event.rawInput,
         answer: event.answer,
         called: event.called,
-        row: event.row,
-        reply: event.reply,
         terminals: undefined,
       },
       readings.get(event.id),
@@ -1717,6 +1732,7 @@ export const startHarness = async <Row extends AnyRow>(
         locations: event.locations,
         extra: said?.extra,
         untilNamed: said?.untilNamed,
+        drawsAnswer: said?.drawsAnswer,
         parent: event.parent === undefined ? undefined : toolKey(event.parent),
         spawned: event.spawned,
         armed: event.armed,

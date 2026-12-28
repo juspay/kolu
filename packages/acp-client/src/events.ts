@@ -34,7 +34,6 @@ import type {
 } from "@kolu/acp/wire";
 import type { CompactionStatus } from "@kolu/acp";
 import type { Activity } from "@kolu/acp/engine";
-import type { Schema } from "effect";
 
 /**
  * One of the agent's stored conversations for the served directory.
@@ -168,12 +167,12 @@ export type AgentEvent =
        *  was asked rather than the answer again. */
       readonly asked: string | undefined;
       /** ... and the call's ANSWER ALONE, folded the same way — `undefined`
-       *  when this frame carries none, and for a call whose reply the product
-       *  draws itself. Its own field for `asked`'s reason, the other way round:
-       *  the answer arrives on a later frame than the arguments and repeats
-       *  none of them, so a fold of the two has to be made where both are
-       *  kept. `detail` is then for a body that is neither (a child agent's
-       *  task words). Optional because the door is vendored. */
+       *  when this frame carries none. Its own field for `asked`'s reason, the
+       *  other way round: the answer arrives on a later frame than the
+       *  arguments and repeats none of them, so a fold of the two has to be
+       *  made where both are kept. `detail` is then for a body that is
+       *  neither (a child agent's task words). Optional because the door is
+       *  vendored. */
       readonly answered?: string | undefined;
       /** What the call has to SAY while it runs, out of the protocol's content
        *  blocks. Its own field rather than more `detail` because the two answer
@@ -210,10 +209,12 @@ export type AgentEvent =
        *  `progress`, because a change flattened into a sentence is a change a
        *  panel can no longer draw. */
       readonly diffs: ReadonlyArray<FileDiff> | undefined;
-      /** Display name, owner and opaque JSON reply for the owning plugin’s face. */
+      /** What the agent CALLED it — the frame's own title, as it said it.
+       *  Beside `title` because `title` is also set on rows this client
+       *  composes itself (a child agent's card, a task); `called` only where a
+       *  tool-call frame of the agent's carried it, which is what a product's
+       *  reader is handed. */
       readonly called: string | undefined;
-      readonly row: string | undefined;
-      readonly reply: typeof Schema.Json.Type | undefined;
       /** Where it is working: the follow-along file locations. */
       readonly locations: ReadonlyArray<string> | undefined;
       /**

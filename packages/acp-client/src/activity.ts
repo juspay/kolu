@@ -35,8 +35,6 @@ const tool = (
   diffs: undefined,
   locations: undefined,
   called: undefined,
-  row: undefined,
-  reply: undefined,
   parent: undefined,
   spawned: undefined,
   armed: undefined,
