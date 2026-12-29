@@ -224,7 +224,12 @@ export async function repositoryRootOf(
   };
 }
 
-/** A `git rev-parse` git-dir flag at `cwd`, as a real absolute path. */
+/** A `git rev-parse` git-dir flag where the caller stands, as a real
+ *  absolute path, through the caller's own client. Here every failure is
+ *  fatal and throws git's words (`not a git repository` is how
+ *  `resolveGitInfo` tells NOT_A_REPO), so it needs none of
+ *  {@link sharedGitDirIn}'s three outcomes, which exist only for asking
+ *  about some other folder. */
 async function realGitPath(
   git: SimpleGit,
   cwd: string,

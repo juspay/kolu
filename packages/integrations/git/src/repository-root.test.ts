@@ -76,6 +76,27 @@ async function addWorktree(
   await testGit(from).raw(["worktree", "add", "-b", branch, at, "main"]);
 }
 
+/** A bare repository at `bare` with a linked worktree at `worktree`, on
+ *  branch `wt`. Answers the worktree. */
+async function bareWithWorktree(
+  bare: string,
+  worktree: string,
+): Promise<string> {
+  await bareClone(bare);
+  await addWorktree(bare, worktree, "wt");
+  return worktree;
+}
+
+/** The `p/.bare` layout: a bare `p/.bare` behind a `p/.git` pointer file,
+ *  with a worktree in `p/.worktrees/wt`. Answers the worktree. */
+async function barePointer(p: string): Promise<string> {
+  await bareClone(path.join(p, ".bare"));
+  fs.writeFileSync(path.join(p, ".git"), "gitdir: ./.bare\n");
+  const worktree = path.join(p, ".worktrees", "wt");
+  await addWorktree(p, worktree, "wt");
+  return worktree;
+}
+
 /** A repository with one commit whose git dir is `gitDir`, not a `.git` in
  *  the checkout (`git init --separate-git-dir`). */
 async function separateGitDir(checkout: string, gitDir: string): Promise<void> {
@@ -127,6 +148,26 @@ function mkdir(dir: string): string {
   return dir;
 }
 
+/** What a bare `foo` that is its own root answers, from itself and from its
+ *  worktree: root `foo`, named `foo`. */
+function bareFooAsks(
+  foo: string,
+  worktree: string,
+  worktreeFrom = "a worktree",
+): readonly Ask[] {
+  const at = { root: foo, name: "foo" };
+  return [
+    { from: "itself", path: foo, ...at, isWorktree: false, isBare: true },
+    {
+      from: worktreeFrom,
+      path: worktree,
+      ...at,
+      isWorktree: true,
+      isBare: false,
+    },
+  ];
+}
+
 /** The repository's local exclude file as it stands, or null when absent. */
 async function excludeFileText(root: string): Promise<string | null> {
   const file = path.resolve(
@@ -166,9 +207,10 @@ const layouts: ReadonlyArray<{
     layout: "a bare p/.git with worktrees in p/.worktrees",
     build: async () => {
       const p = path.join(fresh("bare-dotgit"), "p");
-      await bareClone(path.join(p, ".git"));
-      const worktree = path.join(p, ".worktrees", "wt");
-      await addWorktree(path.join(p, ".git"), worktree, "wt");
+      const worktree = await bareWithWorktree(
+        path.join(p, ".git"),
+        path.join(p, ".worktrees", "wt"),
+      );
       const at = { root: p, name: "p" };
       return [
         { from: "p", path: p, ...at, isWorktree: false, isBare: true },
@@ -193,10 +235,7 @@ const layouts: ReadonlyArray<{
     layout: "a bare p/.bare behind a p/.git pointer file",
     build: async () => {
       const p = path.join(fresh("bare-pointer"), "p");
-      await bareClone(path.join(p, ".bare"));
-      fs.writeFileSync(path.join(p, ".git"), "gitdir: ./.bare\n");
-      const worktree = path.join(p, ".worktrees", "wt");
-      await addWorktree(p, worktree, "wt");
+      const worktree = await barePointer(p);
       const at = { root: p, name: "p" };
       return [
         { from: "p", path: p, ...at, isWorktree: false, isBare: true },
@@ -215,20 +254,7 @@ const layouts: ReadonlyArray<{
     build: async (): Promise<readonly Ask[]> => {
       const x = fresh("bare-alone");
       const foo = path.join(x, bareName);
-      await bareClone(foo);
-      const worktree = path.join(x, "wt");
-      await addWorktree(foo, worktree, "wt");
-      const at = { root: foo, name: "foo" };
-      return [
-        { from: "itself", path: foo, ...at, isWorktree: false, isBare: true },
-        {
-          from: "a worktree",
-          path: worktree,
-          ...at,
-          isWorktree: true,
-          isBare: false,
-        },
-      ];
+      return bareFooAsks(foo, await bareWithWorktree(foo, path.join(x, "wt")));
     },
   })),
   {
@@ -241,20 +267,7 @@ const layouts: ReadonlyArray<{
         `gitdir: ${path.join(x, "missing")}\n`,
       );
       const foo = path.join(x, "foo.git");
-      await bareClone(foo);
-      const worktree = path.join(x, "wt");
-      await addWorktree(foo, worktree, "wt");
-      const at = { root: foo, name: "foo" };
-      return [
-        { from: "itself", path: foo, ...at, isWorktree: false, isBare: true },
-        {
-          from: "a worktree",
-          path: worktree,
-          ...at,
-          isWorktree: true,
-          isBare: false,
-        },
-      ];
+      return bareFooAsks(foo, await bareWithWorktree(foo, path.join(x, "wt")));
     },
   },
   {
@@ -263,20 +276,11 @@ const layouts: ReadonlyArray<{
       const outer = path.join(fresh("outer"), "outer");
       await clone(outer);
       const foo = path.join(outer, "foo.git");
-      await bareClone(foo);
-      const worktree = path.join(outer, "wt");
-      await addWorktree(foo, worktree, "wt");
-      const at = { root: foo, name: "foo" };
-      return [
-        { from: "itself", path: foo, ...at, isWorktree: false, isBare: true },
-        {
-          from: "a worktree, never outer",
-          path: worktree,
-          ...at,
-          isWorktree: true,
-          isBare: false,
-        },
-      ];
+      return bareFooAsks(
+        foo,
+        await bareWithWorktree(foo, path.join(outer, "wt")),
+        "a worktree, never outer",
+      );
     },
   },
   {
@@ -433,9 +437,7 @@ describe("what kolu does with the root", () => {
     // only folder git confirms as its root.
     const x = fresh("bare-placement");
     const foo = path.join(x, "foo.git");
-    await bareClone(foo);
-    const worktree = path.join(x, "wt");
-    await addWorktree(foo, worktree, "wt");
+    const worktree = await bareWithWorktree(foo, path.join(x, "wt"));
     const exclude = await excludeFileText(foo);
 
     for (const { from, asked, branch } of [
@@ -460,10 +462,7 @@ describe("what kolu does with the root", () => {
 
   it("creates p/.bare's worktrees in p/.worktrees, from p and from a worktree", async () => {
     const p = path.join(fresh("create-pointer"), "p");
-    await bareClone(path.join(p, ".bare"));
-    fs.writeFileSync(path.join(p, ".git"), "gitdir: ./.bare\n");
-    const worktree = path.join(p, ".worktrees", "wt");
-    await addWorktree(p, worktree, "wt");
+    const worktree = await barePointer(p);
     const exclude = await excludeFileText(p);
 
     expect(await worktreeCreate(p, "a")).toEqual({
@@ -480,10 +479,7 @@ describe("what kolu does with the root", () => {
 
   it("throws, and takes no root, when git cannot answer the confirm", async () => {
     const p = path.join(fresh("no-answer"), "p");
-    await bareClone(path.join(p, ".bare"));
-    fs.writeFileSync(path.join(p, ".git"), "gitdir: ./.bare\n");
-    const worktree = path.join(p, ".worktrees", "wt");
-    await addWorktree(p, worktree, "wt");
+    const worktree = await barePointer(p);
     // A git that is killed whenever it runs in `p`, the folder step 1 asks:
     // git never answers there, and that is not a "no".
     const bin = mkdir(path.join(path.dirname(p), "bin"));
@@ -515,9 +511,7 @@ describe("what kolu does with the root", () => {
     const outer = path.join(fresh("outer-create"), "outer");
     await clone(outer);
     const foo = path.join(outer, "foo.git");
-    await bareClone(foo);
-    const worktree = path.join(outer, "wt");
-    await addWorktree(foo, worktree, "wt");
+    const worktree = await bareWithWorktree(foo, path.join(outer, "wt"));
 
     const created = await worktreeCreate(worktree, "feat");
     expect(created).toEqual({
