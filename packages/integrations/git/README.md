@@ -41,8 +41,11 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 
 `worktreeRemove(worktreeRoot)` is the close dialog's human verb and is
 forced: a person pressed the button. It takes a linked worktree's top folder
-(`GitInfo.repoRoot`); git itself refuses anything else — a subfolder, the main
-checkout — before anything is removed, branch included. It does not ask who
+(`GitInfo.repoRoot`) as an absolute path, and refuses a relative one before
+running anything, because git matches a relative name by the tail of any
+worktree's path. Given an absolute path, git itself refuses anything but a
+worktree's top — a subfolder, the main checkout — before anything is removed,
+branch included. It does not ask who
 stands in the folder: padi's `git.worktreeRemove` handler refuses first while
 a terminal is inside. `worktreeCheck` and `worktreeRetire` are kolu's own, run
 when a merged work's folder is about to go, and neither passes `--force`.

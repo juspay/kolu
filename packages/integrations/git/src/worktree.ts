@@ -112,15 +112,23 @@ export async function worktreeCreate(
 }
 
 /** Remove a linked worktree by its top folder and force-delete its branch.
- *  `worktreeRoot` must be that top folder: git itself refuses anything else
- *  (`'…' is not a working tree`) — a subfolder, the main checkout, a plain
- *  folder — before anything is removed, and the branch is left alone too.
- *  It does NOT ask who is standing in the folder; padi's handler does that
- *  before it calls this. */
+ *  `worktreeRoot` must be that top folder, as an ABSOLUTE path. A relative one
+ *  is refused here before anything runs: git matches a relative `<worktree>`
+ *  by the unique tail of any worktree's path, so it could name a different
+ *  folder from the one the caller meant. Given an absolute path, git itself
+ *  refuses anything but a linked worktree's top (`'…' is not a working
+ *  tree`) — a subfolder, the main checkout, a plain folder — before anything
+ *  is removed, and the branch is left alone too. It does NOT ask who is
+ *  standing in the folder; padi's handler does that before it calls this. */
 export async function worktreeRemove(
   worktreeRoot: string,
   log?: Logger,
 ): Promise<GitResult<void>> {
+  if (!path.isAbsolute(worktreeRoot))
+    return err({
+      code: "GIT_FAILED",
+      message: `Not removing '${worktreeRoot}': a worktree is named by its absolute path.`,
+    });
   try {
     const mainRoot = await resolveMainRepoRoot(worktreeRoot);
     const git = simpleGit(mainRoot);

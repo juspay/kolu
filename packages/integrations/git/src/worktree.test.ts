@@ -456,3 +456,24 @@ describe("worktreeRemove", () => {
     expect(await branchExists(dir, "feature")).toBe(true);
   });
 });
+
+describe("worktreeRemove — a relative name", () => {
+  it("removes nothing, even when it is the unique tail of a worktree's path", async () => {
+    // git matches a relative `<worktree>` by the tail of a worktree's path, so
+    // `feature` could name `.worktrees/feature` from wherever git runs.
+    const { dir } = await repo("remove-relative");
+    const worktree = await linked(dir);
+
+    for (const name of ["feature", path.join(".worktrees", "feature")]) {
+      const answer = await worktreeRemove(name);
+      expect(answer.ok).toBe(false);
+      if (answer.ok) return;
+      expect(answer.error).toEqual({
+        code: "GIT_FAILED",
+        message: expect.stringContaining("absolute path"),
+      });
+    }
+    expect(fs.existsSync(worktree)).toBe(true);
+    expect(await branchExists(dir, "feature")).toBe(true);
+  });
+});

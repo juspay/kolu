@@ -860,7 +860,10 @@ describe("the declared error vocabulary (PLAN D4)", () => {
       throw new Error("expected WorktreeInUse back");
     expect(back.terminals).toBe(1);
     expect(back.message).toBe(
-      "1 terminal(s) are still in this worktree, so it was kept.",
+      "1 terminal is still in this worktree, so it was kept.",
+    );
+    expect(new WorktreeInUse({ terminals: 2 }).message).toBe(
+      "2 terminals are still in this worktree, so it was kept.",
     );
   });
 

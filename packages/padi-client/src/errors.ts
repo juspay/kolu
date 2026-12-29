@@ -457,7 +457,8 @@ export class WorktreeNameCollision extends Schema.TaggedError<WorktreeNameCollis
  *  `PATH_ESCAPES_ROOT`) because all three already spelled ONE wire code
  *  (`INTERNAL_SERVER_ERROR`) and were indistinguishable to every consumer —
  *  folding them preserves exactly today's distinguishability rather than
- *  minting discriminants nobody branches on.
+ *  minting discriminants nobody branches on. The worktree members raise it
+ *  too for a folder the OS would not read, with the OS's words.
  *
  *  It is DECLARED rather than left a defect for one reason: `unwrapGit` exists
  *  so a git error SURFACES with its message instead of collapsing to an empty
@@ -481,7 +482,7 @@ export class WorktreeInUse extends Schema.TaggedError<WorktreeInUse>(
   "padi/WorktreeInUse",
 )("WorktreeInUse", { terminals: Schema.Int }) {
   override get message(): string {
-    return `${this.terminals} terminal(s) are still in this worktree, so it was kept.`;
+    return `${this.terminals} ${this.terminals === 1 ? "terminal is" : "terminals are"} still in this worktree, so it was kept.`;
   }
 }
 

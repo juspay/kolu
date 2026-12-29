@@ -3225,9 +3225,11 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         output: WorktreeCreateOutputSchema,
         error: WorktreeCreateErrorSchema,
       },
-      /** Remove a linked worktree and its local branch, `--force`. Refused
-       *  with `WorktreeInUse` while any terminal on this host stands inside
-       *  it; git itself refuses a folder that is not a worktree's top. */
+      /** Remove a linked worktree and its local branch, `--force`. padi
+       *  resolves `worktreeRoot` once and acts on that real path: `FileGone`
+       *  when it is gone (git is never asked), `WorktreeInUse` while any
+       *  terminal on this host stands inside it. Given that absolute path,
+       *  git itself refuses a folder that is not a worktree's top. */
       worktreeRemove: {
         input: WorktreeRemoveInputSchema,
         error: WorktreeRemoveErrorSchema,

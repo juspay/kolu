@@ -628,7 +628,9 @@ describe("padi's own migration ladder", () => {
         __internal__: { migrations: { version: string } };
       };
     const onDisk = readDisk();
-    expect(onDisk.__internal__.migrations.version).toBe("1.7.0");
+    expect(onDisk.__internal__.migrations.version).toBe(
+      PADI_STATE_SCHEMA_VERSION,
+    );
     // The key is gone from the FILE, not merely dropped by a decode: the
     // session cell is served off it undecoded.
     expect(JSON.stringify(onDisk.session)).not.toContain("worktreePath");

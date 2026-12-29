@@ -347,14 +347,16 @@ machine did not answer" and asks about again later.
 **Close terminal and remove worktree**, so it is forced. Beside the careful
 order above it is short, and the terminal step is the same one:
 
-1. The real path of `worktreeRoot`. Unreadable is `GitFailed` with the OS's
-   words; a gone folder falls through to git, which says so.
-2. The terminal records THIS host holds whose `cwd` is the folder or below it,
-   every arm, by the same rule as step 3 above (one function,
+1. The real path of `worktreeRoot`, resolved once (`worktreeFolderOf`, the
+   step both members share). Unreadable is `GitFailed` with the OS's words; a
+   gone folder is `FileGone`, and git is never asked.
+2. The terminal records THIS host holds whose `cwd` is that real path or below
+   it, every arm, by the same rule as step 3 above (one function,
    `terminalsStandingIn`). Any at all is `WorktreeInUse { terminals }`, and
    nothing is removed.
-3. `kolu-git`'s `worktreeRemove` — `git worktree remove --force`, then
-   `git branch -D`. git refuses a folder that is not a linked worktree's top.
+3. `kolu-git`'s `worktreeRemove` on that same real path — never the caller's
+   spelling — `git worktree remove --force`, then `git branch -D`. git
+   refuses an absolute path that is not a linked worktree's top.
 
 `git.worktreeTerminals` (`{ worktreeRoot }` → `{ ids }`) is step 2 as a read:
 the close dialog asks it before it offers removal, and subtracts the family it

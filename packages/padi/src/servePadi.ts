@@ -21,6 +21,7 @@ import { realpathSync, rmSync } from "node:fs";
 import {
   DEFAULT_PADI_ROSTER,
   DEFAULT_PADI_VERSION,
+  FileGone,
   GitFailed,
   isPadiDeclaredError,
   KavalContractSkew,
@@ -365,6 +366,19 @@ function realPathOf(
           words: error instanceof Error ? error.message : String(error),
         };
   }
+}
+
+/** THE ONE RESOLVE STEP both worktree members take, so "unreadable" and "gone"
+ *  mean the same thing to the read the dialog asks and to the removal: an
+ *  unreadable folder is `GitFailed` with the OS's words (unknown keeps the
+ *  worktree), a gone one is said as such, and otherwise the real path — the
+ *  folder every later step acts on. */
+function worktreeFolderOf(
+  worktreeRoot: string,
+): { readonly kind: "at"; readonly path: string } | { readonly kind: "gone" } {
+  const real = realPathOf(worktreeRoot);
+  if (real.kind === "unknown") throw new GitFailed({ detail: real.words });
+  return real;
 }
 
 /** The DAEMON-LIFETIME teardown for everything `buildPadiSurfaceDeps` stands up
@@ -1336,28 +1350,28 @@ export function buildPadiSurfaceDeps(deps: {
         // THE HUMAN REMOVAL, forced — a person chose it in the close dialog.
         // The host still refuses by itself while any terminal it holds stands
         // in the worktree: the dialog's answer is a moment old, and any
-        // caller can reach this. A gone folder falls through to git, which
-        // says so.
+        // caller can reach this. The folder is resolved ONCE and git is handed
+        // exactly the real path that was checked, never the caller's spelling
+        // (git matches a relative name by the tail of a worktree's path). A
+        // gone folder is the host's own `FileGone`; git is never asked.
         worktreeRemove: ({ input }) =>
           handle(async () => {
             log.info({ worktree: input.worktreeRoot }, "worktree remove");
-            const real = realPathOf(input.worktreeRoot);
-            if (real.kind === "unknown")
-              throw new GitFailed({ detail: real.words });
-            if (real.kind === "at") {
-              const inside = terminalsStandingIn(real.path);
-              if (inside.length > 0)
-                throw new WorktreeInUse({ terminals: inside.length });
-            }
-            unwrapGit(await worktreeRemove(input.worktreeRoot, log));
+            const folder = worktreeFolderOf(input.worktreeRoot);
+            if (folder.kind === "gone")
+              throw new FileGone({ path: input.worktreeRoot });
+            const inside = terminalsStandingIn(folder.path);
+            if (inside.length > 0)
+              throw new WorktreeInUse({ terminals: inside.length });
+            unwrapGit(await worktreeRemove(folder.path, log));
           }),
         worktreeTerminals: ({ input }) =>
           handle(() => {
-            const real = realPathOf(input.worktreeRoot);
-            if (real.kind === "gone") return { ids: [] };
-            if (real.kind === "unknown")
-              throw new GitFailed({ detail: real.words });
-            return { ids: terminalsStandingIn(real.path) };
+            const folder = worktreeFolderOf(input.worktreeRoot);
+            return {
+              ids:
+                folder.kind === "gone" ? [] : terminalsStandingIn(folder.path),
+            };
           }),
         // THE CAREFUL REMOVAL, in the one order that can lose nothing: git's
         // read-only check; the terminals this host holds; the programs the OS

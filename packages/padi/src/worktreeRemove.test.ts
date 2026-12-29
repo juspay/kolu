@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { WorktreeInUse } from "@kolu/padi-client/surface";
+import { FileGone, WorktreeInUse } from "@kolu/padi-client/surface";
 import { Effect } from "effect";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { buildPadiSurfaceDeps } from "./servePadi.ts";
@@ -161,6 +161,35 @@ describe("git.worktreeRemove, over a real repository", () => {
 
     expectKept(await remove(worktree), 1);
     expect(fs.existsSync(src)).toBe(true);
+  });
+
+  it("keeps the worktree when the removal is asked through a link to it", async () => {
+    // The folder checked and the folder removed are one value: the real path.
+    const { repo, worktree, src } = repoWithWorktree("asked-via-link");
+    const link = path.join(root, "link-to-worktree");
+    fs.symlinkSync(worktree, link);
+    registerTerminalIn(ACTIVE, src, "active");
+
+    expectKept(await remove(link), 1);
+    expect(fs.existsSync(src)).toBe(true);
+    expect(branchExists(repo)).toBe(true);
+  });
+
+  it("answers FileGone for a folder that is gone, and never asks git", async () => {
+    // The worktree's folder vanished but git still lists it: a git that was
+    // asked would prune that entry (or fail in its own words). The host says
+    // so itself and changes nothing.
+    const { repo, worktree } = repoWithWorktree("gone");
+    fs.rmSync(worktree, { recursive: true, force: true });
+
+    const answer = await remove(worktree);
+    if (!(answer instanceof FileGone))
+      throw new Error(`expected FileGone, got ${String(answer)}`);
+    expect(answer.path).toBe(worktree);
+    expect(git(repo, ["worktree", "list", "--porcelain"])).toContain(
+      `worktree ${worktree}`,
+    );
+    expect(branchExists(repo)).toBe(true);
   });
 
   it("is not kept by a terminal outside the worktree, and takes the branch", async () => {
