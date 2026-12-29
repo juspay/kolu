@@ -5760,6 +5760,19 @@ retirements:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario: Restart kaval brings the session back by itself after an earlier Restore"
       test: Same earlier Restore and Restart kaval steps. Restart kaval now restores the session by itself, so the scenario is renamed from "still offers the restore card", no longer presses the card, and asserts both workspaces return with the card not shown.
+  - id: revise-487cb53d88b16812fd06
+    revisionId: revision-487cb53d88b16812fd06
+    action: revised
+    status: landed
+    promise: Restart kaval brings the session back by itself after an earlier Restore
+    defectSurface: [session-restore, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9447486f589d50da854c]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario: Restart kaval brings the session back by itself after an earlier Restore"
+      test: "A revision that lived for one commit of #2520 and was reverted there: the scenario is back to its previous body, word for word. The race that revision stepped around is fixed at its source by #2522. The inventory is append-only, so the record stays and this row retires it."
   - id: revise-088d4f405a67a1516a66
     revisionId: revision-088d4f405a67a1516a66
     action: revised

@@ -22,27 +22,17 @@ import {
   assertDaemonSpawnAllowed,
   describeDaemon,
 } from "@kolu/daemon-test-gate";
-import {
-  type AuthoredActiveTerminal,
-  AuthoredParkedSchema,
-  type AuthoredParkedTerminal,
-  AuthoredSleepingSchema,
-  type AuthoredSleepingTerminal,
-  LOCAL_LOCATION,
-} from "@kolu/padi-client/surface";
-import type { TerminalSnapshot } from "@kolu/terminal-vocab/schema";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { WorktreeRetireInput } from "kolu-git/schemas";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { buildPadiSurfaceDeps } from "./servePadi.ts";
-import { fakeEndpoint, stubLog, testDiagnostics } from "./servePadi.testlib.ts";
 import {
-  type ActiveTerminalProcess,
-  type ParkedTerminalProcess,
-  registerTerminal,
-  type SleepingTerminalProcess,
-  unregisterTerminal,
-} from "./terminal-registry.ts";
+  fakeEndpoint,
+  registerTerminalIn,
+  stubLog,
+  testDiagnostics,
+} from "./servePadi.testlib.ts";
+import { unregisterTerminal } from "./terminal-registry.ts";
 
 const ACTIVE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SLEEPING = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -123,71 +113,6 @@ async function retire(input: WorktreeRetireInput): Promise<unknown> {
     | undefined;
   if (!member) throw new Error("padi deps must serve git.worktreeRetire");
   return Effect.runPromise(member({ input }));
-}
-
-const snapshotIn = (cwd: string): TerminalSnapshot => ({
-  cwd,
-  git: { kind: "none" },
-  pr: { kind: "pending" },
-  agent: null,
-  foreground: null,
-  ports: { status: "unknown" },
-  program: null,
-});
-
-/** A terminal of the given arm, in `cwd` — the three shapes the record has. */
-function registerTerminalIn(
-  id: string,
-  cwd: string,
-  arm: "active" | "sleeping" | "parked",
-): void {
-  if (arm === "active") {
-    const meta: AuthoredActiveTerminal = {
-      state: "active",
-      location: LOCAL_LOCATION,
-      lastActivityAt: 1,
-      promptedAt: null,
-      themeName: "rose",
-      intent: "",
-    };
-    registerTerminal(id, {
-      info: { id, pid: 1 },
-      meta,
-      snapshot: snapshotIn(cwd),
-      handle: {} as ActiveTerminalProcess["handle"],
-    });
-    return;
-  }
-  if (arm === "sleeping") {
-    const meta: AuthoredSleepingTerminal = Schema.decodeUnknownSync(
-      AuthoredSleepingSchema,
-    )({
-      state: "sleeping",
-      location: LOCAL_LOCATION,
-      lastActivityAt: 1,
-      sleptAt: 111,
-    });
-    registerTerminal(id, {
-      info: { id, pid: 0 },
-      meta,
-      snapshot: snapshotIn(cwd),
-    } as SleepingTerminalProcess);
-    return;
-  }
-  const meta: AuthoredParkedTerminal = Schema.decodeUnknownSync(
-    AuthoredParkedSchema,
-  )({
-    state: "parked",
-    parkedAt: 999,
-    location: LOCAL_LOCATION,
-    lastActivityAt: 55,
-    themeName: "nord",
-  });
-  registerTerminal(id, {
-    info: { id, pid: 0 },
-    meta,
-    snapshot: snapshotIn(cwd),
-  } as ParkedTerminalProcess);
 }
 
 describeDaemon("git.worktreeRetire, over a real repository", () => {

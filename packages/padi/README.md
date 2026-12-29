@@ -341,6 +341,27 @@ Every answer is a value on the procedure's output; the only failures are
 defects (git unable to answer at all), which kolu-server records as "the
 machine did not answer" and asks about again later.
 
+## A person's removal from the close dialog — `git.worktreeRemove`
+
+`git.worktreeRemove` (`{ worktreeRoot }`) is the human verb: a person chose
+**Close terminal and remove worktree**, so it is forced. Beside the careful
+order above it is short, and the terminal step is the same one:
+
+1. The real path of `worktreeRoot`, resolved once (`worktreeFolderOf`, the
+   step both members share). Unreadable is `GitFailed` with the OS's words; a
+   gone folder is `FileGone`, and git is never asked.
+2. The terminal records THIS host holds whose `cwd` is that real path or below
+   it, every arm, by the same rule as step 3 above (one function,
+   `terminalsStandingIn`). Any at all is `WorktreeInUse { terminals }`, and
+   nothing is removed.
+3. `kolu-git`'s `worktreeRemove` on that same real path — never the caller's
+   spelling — `git worktree remove --force`, then `git branch -D`. git
+   refuses an absolute path that is not a linked worktree's top.
+
+`git.worktreeTerminals` (`{ worktreeRoot }` → `{ ids }`) is step 2 as a read:
+the close dialog asks it before it offers removal, and subtracts the family it
+is closing. A gone folder answers no ids. The MCP face denies both.
+
 ## Diagnostics — `diagnostics.read`, padi says why it is slow
 
 One read-only, input-less procedure, `diagnostics.read` (#2387), answers what
@@ -849,6 +870,11 @@ becomes `pending`, never a guessed `false`, and the PR sensor reads it again
 once the terminal runs. The same `backfillSavedSession` runs on every way a
 saved session comes in — the ladder, `session.import`, a backup restore, the
 legacy import and the browser's **Import session**.
+
+A saved terminal's `git` fact loses `worktreePath` at `1.7.0`: it was the
+folder the terminal stood in, under a name that read as the worktree's root.
+`backfillWorktreePath` drops the key; the terminal's `cwd` and the fact's
+`repoRoot` say both things it could have meant.
 
 ## The agent-state watch — the other source
 

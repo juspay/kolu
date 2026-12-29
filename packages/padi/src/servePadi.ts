@@ -21,6 +21,8 @@ import { realpathSync, rmSync } from "node:fs";
 import {
   DEFAULT_PADI_ROSTER,
   DEFAULT_PADI_VERSION,
+  FileGone,
+  GitFailed,
   isPadiDeclaredError,
   KavalContractSkew,
   PADI_SURFACE_VERSION,
@@ -31,6 +33,7 @@ import {
   type PadiWatchStatesInput,
   type padiSurface,
   ScratchWriteRejected,
+  WorktreeInUse,
 } from "@kolu/padi-client/surface";
 import {
   DEFAULT_AGENT_DISTRO_STATUS,
@@ -48,6 +51,7 @@ import type { DaemonLifetimeInfo } from "@kolu/surface-daemon";
 import { isContractSkewError } from "@kolu/surface-daemon-supervisor";
 import {
   DEFAULT_SCROLLBACK,
+  type TerminalId,
   UNKNOWN_HOST_LISTENERS,
 } from "@kolu/terminal-vocab/schema";
 import { terminalCaption } from "@kolu/terminal-vocab/terminalKey";
@@ -296,18 +300,20 @@ const scopeRefused = (message: string, idField: "id" | "ids"): Error =>
     `${message} Omit \`${idField}\` to watch the whole fleet, or drop it from \`ignoreIds\`.`,
   );
 
-/** HOW MANY TERMINALS THIS HOST HOLDS STAND IN `folder` — every arm, because
- *  a terminal's folder is a fact about its record, not about whether its PTY is
+/** WHICH TERMINALS THIS HOST HOLDS STAND IN `folder` (a real path) — at it or
+ *  anywhere below it, a nested repository included. Every arm, because a
+ *  terminal's folder is a fact about its record, not about whether its PTY is
  *  alive: an asleep one keeps the folder it will come back to, and a parked one
  *  (waiting for a restore) names the folder it was in when the reboot killed
  *  it. A new arm of the terminal record fails this switch's type check rather
- *  than silently counting as "not in it". */
-function terminalsStandingIn(folder: string): number {
+ *  than silently counting as "not in it". The one answer both removals ask:
+ *  the careful `worktreeRetire` and the human `worktreeRemove`. */
+function terminalsStandingIn(folder: string): TerminalId[] {
   /** What a spelling of a folder came to, once per record — a fleet holds few
    *  distinct folders, and every arm asks the same question. */
   const seen = new Map<string, "inside" | "outside" | "unknown">();
-  let count = 0;
-  for (const record of registryMap<PadiTerminal>(composePadiTerminal).values())
+  const ids: TerminalId[] = [];
+  for (const [id, record] of registryMap<PadiTerminal>(composePadiTerminal))
     switch (record.state) {
       case "active":
       case "sleeping":
@@ -331,29 +337,48 @@ function terminalsStandingIn(folder: string): number {
                   : "outside";
           seen.set(record.cwd, said);
         }
-        if (said !== "outside") count += 1;
+        if (said !== "outside") ids.push(id);
         break;
       }
       default:
         record satisfies never;
     }
-  return count;
+  return ids;
 }
 
 /** A FOLDER'S REAL PATH, or why it cannot be compared: gone (nothing is in
- *  it) or unreadable (kolu must not conclude anything). The meaning of the
- *  failure is kolu-io's `pathAbsenceOf`, the one statement of it. */
+ *  it) or unreadable (kolu must not conclude anything; `words` is what the
+ *  OS said). The meaning of the failure is kolu-io's `pathAbsenceOf`, the one
+ *  statement of it. */
 function realPathOf(
   path: string,
 ):
   | { readonly kind: "at"; readonly path: string }
   | { readonly kind: "gone" }
-  | { readonly kind: "unknown" } {
+  | { readonly kind: "unknown"; readonly words: string } {
   try {
     return { kind: "at", path: realpathSync(path) };
   } catch (error) {
-    return { kind: pathAbsenceOf(error) };
+    return pathAbsenceOf(error) === "gone"
+      ? { kind: "gone" }
+      : {
+          kind: "unknown",
+          words: error instanceof Error ? error.message : String(error),
+        };
   }
+}
+
+/** THE ONE RESOLVE STEP both worktree members take, so "unreadable" and "gone"
+ *  mean the same thing to the read the dialog asks and to the removal: an
+ *  unreadable folder is `GitFailed` with the OS's words (unknown keeps the
+ *  worktree), a gone one is said as such, and otherwise the real path — the
+ *  folder every later step acts on. */
+function worktreeFolderOf(
+  worktreeRoot: string,
+): { readonly kind: "at"; readonly path: string } | { readonly kind: "gone" } {
+  const real = realPathOf(worktreeRoot);
+  if (real.kind === "unknown") throw new GitFailed({ detail: real.words });
+  return real;
 }
 
 /** The DAEMON-LIFETIME teardown for everything `buildPadiSurfaceDeps` stands up
@@ -1322,10 +1347,31 @@ export function buildPadiSurfaceDeps(deps: {
             );
             return result;
           }),
+        // THE HUMAN REMOVAL, forced — a person chose it in the close dialog.
+        // The host still refuses by itself while any terminal it holds stands
+        // in the worktree: the dialog's answer is a moment old, and any
+        // caller can reach this. The folder is resolved ONCE and git is handed
+        // exactly the real path that was checked, never the caller's spelling
+        // (git matches a relative name by the tail of a worktree's path). A
+        // gone folder is the host's own `FileGone`; git is never asked.
         worktreeRemove: ({ input }) =>
           handle(async () => {
-            log.info({ worktree: input.worktreePath }, "worktree remove");
-            unwrapGit(await worktreeRemove(input.worktreePath, log));
+            log.info({ worktree: input.worktreeRoot }, "worktree remove");
+            const folder = worktreeFolderOf(input.worktreeRoot);
+            if (folder.kind === "gone")
+              throw new FileGone({ path: input.worktreeRoot });
+            const inside = terminalsStandingIn(folder.path);
+            if (inside.length > 0)
+              throw new WorktreeInUse({ terminals: inside.length });
+            unwrapGit(await worktreeRemove(folder.path, log));
+          }),
+        worktreeTerminals: ({ input }) =>
+          handle(() => {
+            const folder = worktreeFolderOf(input.worktreeRoot);
+            return {
+              ids:
+                folder.kind === "gone" ? [] : terminalsStandingIn(folder.path),
+            };
           }),
         // THE CAREFUL REMOVAL, in the one order that can lose nothing: git's
         // read-only check; the terminals this host holds; the programs the OS
@@ -1353,7 +1399,7 @@ export function buildPadiSurfaceDeps(deps: {
                   kind: "kept" as const,
                   why: { kind: "folder-moved" as const },
                 };
-              const terminals = terminalsStandingIn(check.path);
+              const terminals = terminalsStandingIn(check.path).length;
               if (terminals > 0)
                 return {
                   kind: "kept" as const,

@@ -35,6 +35,8 @@ import TileTip from "./agents/TileTip";
 import { useAttention } from "./attention/useAttention";
 import ChromeBar from "./ChromeBar";
 import CloseConfirm, { type CloseConfirmTarget } from "./CloseConfirm";
+import { createCloseRequest } from "./closeRequest";
+import { useDialogStack } from "./ui/useDialogStack";
 import CommandPalette from "./CommandPalette";
 import CompactTileView from "./CompactTileView";
 import Dock from "./canvas/dock/Dock";
@@ -225,6 +227,17 @@ const App: Component = () => {
       commandPalette.openPath([TERMINALS_GROUP_NAME, hostLabel(activeHost())]),
   };
 
+  // One pending close at a time, latest wins: a host's late answer never
+  // opens over a dialog the person is already deciding (`closeRequest.ts`).
+  const closeRequest = createCloseRequest({
+    ask: (target: Omit<CloseConfirmTarget, "worktreeRemoval">) =>
+      worktree.worktreeRemovalFor(target.id, target.meta),
+    open: (target, worktreeRemoval) =>
+      setCloseConfirmTarget({ ...target, worktreeRemoval }),
+    isOpen: () => closeConfirmTarget() !== null,
+    hold: useDialogStack().hold,
+  });
+
   /** Close a terminal. Top-level terminals show a confirmation dialog;
    *  splits (sub-terminals) are closed directly — they are ephemeral
    *  sub-panes, like browser tabs, and should never pop the worktree
@@ -245,17 +258,10 @@ const App: Component = () => {
       return;
     }
     const splitCount = store.getDisplayInfo(id)?.subCount ?? 0;
-    // Only a resolved worktree offers removal; `none`/`unresolved` offer none.
-    const worktreePath =
-      meta.git.kind === "repo" && meta.git.info.isWorktree
-        ? meta.git.info.worktreePath
-        : undefined;
-    const worktreeRemoval = worktreePath
-      ? store.isWorktreeShared(worktreePath, id)
-        ? ({ eligible: false, reason: "sharedWithOtherTerminals" } as const)
-        : ({ eligible: true } as const)
-      : undefined;
-    setCloseConfirmTarget({ id, meta, splitCount, worktreeRemoval });
+    // A terminal in a linked worktree opens the dialog once its host has said
+    // who else stands in the worktree; any other opens it at once (the
+    // check answers without suspending).
+    closeRequest.request({ id, meta, splitCount });
   }
 
   // Import runs host-side now (padi is the one restore writer): replace the
@@ -448,10 +454,12 @@ const App: Component = () => {
       <CloseConfirm
         target={closeConfirmTarget()}
         onCancel={() => {
+          closeRequest.drop();
           setCloseConfirmTarget(null);
           requestAnimationFrame(refocusTerminal);
         }}
         onClose={() => {
+          closeRequest.drop();
           const target = closeConfirmTarget();
           setCloseConfirmTarget(null);
           // Don't refocus — the natural reactive focus handlers (sub-panel,
@@ -468,13 +476,14 @@ const App: Component = () => {
             );
           else runAction("close terminal", crud.handleKillWithSubs(target.id));
         }}
-        onCloseAndRemove={() => {
+        onCloseAndRemove={(worktreeRoot) => {
+          closeRequest.drop();
           const target = closeConfirmTarget();
           setCloseConfirmTarget(null);
           if (target)
             runAction(
               "close terminal and remove worktree",
-              worktree.handleKillWorktree(target.id),
+              worktree.handleKillWorktree(target.id, worktreeRoot),
             );
         }}
       />

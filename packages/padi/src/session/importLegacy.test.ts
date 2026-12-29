@@ -327,9 +327,11 @@ describe("padi's own migration ladder", () => {
       }),
     );
     const stores = openPadiStateStores(stateRoot);
+    // The ladder runs on to its last rung, which drops `worktreePath` (1.7.0).
+    const { worktreePath: _dropped, ...current } = info;
     expect(stores.session.get()?.terminals.map((t) => t.git)).toEqual([
       { kind: "unresolved" },
-      { kind: "repo", info },
+      { kind: "repo", info: current },
     ]);
     const onDisk = JSON.parse(
       readFileSync(join(stateRoot, "config.json"), "utf8"),
@@ -550,7 +552,9 @@ describe("padi's own migration ladder", () => {
         __internal__: { migrations: { version: string } };
       };
     const onDisk = readDisk();
-    expect(onDisk.__internal__.migrations.version).toBe("1.6.0");
+    expect(onDisk.__internal__.migrations.version).toBe(
+      PADI_STATE_SCHEMA_VERSION,
+    );
     // The file the next boot reads is CURRENT, not merely decodable: the
     // session cell is served off it undecoded.
     expect(
@@ -558,6 +562,78 @@ describe("padi's own migration ladder", () => {
         onDisk.session,
       ).terminals.map((t) => t.pr),
     ).toEqual(expected);
+    // Opening it again runs no rung and moves nothing.
+    openPadiStateStores(stateRoot);
+    expect(readDisk()).toEqual(onDisk);
+  });
+
+  it("1.7.0: a 1.6.0 file's saved git loses `worktreePath`; every other git is kept", () => {
+    /** A resolved git as a 1.6.0 padi saved it: `worktreePath` was the folder
+     *  the terminal stood in, here a subfolder of the worktree. */
+    const oldInfo = {
+      repoRoot: "/r/.worktrees/feat",
+      repoName: "r",
+      worktreePath: "/r/.worktrees/feat/src",
+      branch: "feat",
+      isWorktree: true,
+      mainRepoRoot: "/r",
+      remoteUrl: null,
+      isBare: false,
+    };
+    const { worktreePath: _dropped, ...currentInfo } = oldInfo;
+    /** A saved terminal as a 1.6.0 padi wrote it; `sleptAt` makes it the
+     *  sleeping arm. The id is a real `TerminalId` (a UUID). */
+    const terminal = (n: number, git: unknown, sleptAt?: number) => ({
+      cwd: "/r/.worktrees/feat/src",
+      git,
+      pr: { kind: "absent" },
+      location: { kind: "local" },
+      restoreTarget: { kind: "none" },
+      lastActivityAt: null,
+      promptedAt: null,
+      ...(sleptAt === undefined
+        ? { state: "active" }
+        : { state: "sleeping", sleptAt }),
+      id: `${n}1111111-1111-4111-8111-111111111111`,
+    });
+    writeFileSync(
+      join(stateRoot, "config.json"),
+      JSON.stringify({
+        session: {
+          terminals: [
+            terminal(1, { kind: "repo", info: oldInfo }),
+            terminal(2, { kind: "repo", info: oldInfo }, 1_700_000_000_000),
+            terminal(3, { kind: "repo", info: currentInfo }),
+            terminal(4, { kind: "none" }),
+            terminal(5, { kind: "unresolved" }),
+          ],
+          activeTerminalId: terminal(1, { kind: "none" }).id,
+          savedAt: 1,
+        },
+        __internal__: { migrations: { version: "1.6.0" } },
+      }),
+    );
+    const stores = openPadiStateStores(stateRoot);
+    const expected = [
+      { kind: "repo", info: currentInfo },
+      { kind: "repo", info: currentInfo },
+      { kind: "repo", info: currentInfo },
+      { kind: "none" },
+      { kind: "unresolved" },
+    ];
+    expect(stores.session.get()?.terminals.map((t) => t.git)).toEqual(expected);
+    const readDisk = () =>
+      JSON.parse(readFileSync(join(stateRoot, "config.json"), "utf8")) as {
+        session: unknown;
+        __internal__: { migrations: { version: string } };
+      };
+    const onDisk = readDisk();
+    expect(onDisk.__internal__.migrations.version).toBe(
+      PADI_STATE_SCHEMA_VERSION,
+    );
+    // The key is gone from the FILE, not merely dropped by a decode: the
+    // session cell is served off it undecoded.
+    expect(JSON.stringify(onDisk.session)).not.toContain("worktreePath");
     // Opening it again runs no rung and moves nothing.
     openPadiStateStores(stateRoot);
     expect(readDisk()).toEqual(onDisk);

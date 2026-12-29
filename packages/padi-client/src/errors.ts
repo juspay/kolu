@@ -457,7 +457,8 @@ export class WorktreeNameCollision extends Schema.TaggedError<WorktreeNameCollis
  *  `PATH_ESCAPES_ROOT`) because all three already spelled ONE wire code
  *  (`INTERNAL_SERVER_ERROR`) and were indistinguishable to every consumer —
  *  folding them preserves exactly today's distinguishability rather than
- *  minting discriminants nobody branches on.
+ *  minting discriminants nobody branches on. The worktree members raise it
+ *  too for a folder the OS would not read, with the OS's words.
  *
  *  It is DECLARED rather than left a defect for one reason: `unwrapGit` exists
  *  so a git error SURFACES with its message instead of collapsing to an empty
@@ -469,6 +470,19 @@ export class GitFailed extends Schema.TaggedError<GitFailed>("padi/GitFailed")(
 ) {
   override get message(): string {
     return this.detail;
+  }
+}
+
+/** A worktree removal refused because terminals on the host still stand
+ *  somewhere inside the worktree — at its root, in a subfolder, or in a
+ *  repository nested in it, in any arm (active, sleeping, parked). Removing
+ *  it would pull the folder out from under them. `terminals` is how many.
+ *  Actionable (close them, or keep the worktree), so declared. */
+export class WorktreeInUse extends Schema.TaggedError<WorktreeInUse>(
+  "padi/WorktreeInUse",
+)("WorktreeInUse", { terminals: Schema.Int }) {
+  override get message(): string {
+    return `${this.terminals} ${this.terminals === 1 ? "terminal is" : "terminals are"} still in this worktree, so it was kept.`;
   }
 }
 
@@ -509,6 +523,15 @@ export const WorktreeCreateErrorSchema = Schema.Union([
   GitFailed,
 ]);
 
+/** A worktree REMOVE answers that the folder is gone (`FileGone`), that git or
+ *  the OS failed (`GitFailed`), or that a terminal still stands in the
+ *  worktree (`WorktreeInUse`). */
+export const WorktreeRemoveErrorSchema = Schema.Union([
+  FileGone,
+  GitFailed,
+  WorktreeInUse,
+]);
+
 /** The whole declared vocabulary as CLASSES — the one list, from which both the
  *  closed union below and the runtime predicate are derived, so neither can
  *  drift from the other or from this file. */
@@ -526,6 +549,7 @@ const PADI_ERROR_CLASSES = [
   FileGone,
   WorktreeBaseBranchMissing,
   WorktreeNameCollision,
+  WorktreeInUse,
   GitFailed,
   AgentModelsUnavailable,
   AgentLaunchUnavailable,

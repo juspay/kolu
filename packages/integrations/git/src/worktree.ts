@@ -111,27 +111,40 @@ export async function worktreeCreate(
   }
 }
 
-/** Remove a git worktree by path and force-delete its branch. */
+/** Remove a linked worktree by its top folder and force-delete its branch.
+ *  `worktreeRoot` must be that top folder, as an ABSOLUTE path. A relative one
+ *  is refused here before anything runs: git matches a relative `<worktree>`
+ *  by the unique tail of any worktree's path, so it could name a different
+ *  folder from the one the caller meant. Given an absolute path, git itself
+ *  refuses anything but a linked worktree's top (`'…' is not a working
+ *  tree`) — a subfolder, the main checkout, a plain folder — before anything
+ *  is removed, and the branch is left alone too. It does NOT ask who is
+ *  standing in the folder; padi's handler does that before it calls this. */
 export async function worktreeRemove(
-  worktreePath: string,
+  worktreeRoot: string,
   log?: Logger,
 ): Promise<GitResult<void>> {
+  if (!path.isAbsolute(worktreeRoot))
+    return err({
+      code: "GIT_FAILED",
+      message: `Not removing '${worktreeRoot}': a worktree is named by its absolute path.`,
+    });
   try {
-    const mainRoot = await resolveMainRepoRoot(worktreePath);
+    const mainRoot = await resolveMainRepoRoot(worktreeRoot);
     const git = simpleGit(mainRoot);
 
     // Detect the branch checked out in this worktree before removing it
     let branch: string | null = null;
     try {
       branch = (
-        await simpleGit(worktreePath).raw(["rev-parse", "--abbrev-ref", "HEAD"])
+        await simpleGit(worktreeRoot).raw(["rev-parse", "--abbrev-ref", "HEAD"])
       ).trim();
     } catch {
       // Worktree may already be partially removed
     }
 
-    log?.info({ mainRoot, worktreePath, branch }, "removing worktree");
-    await git.raw(["worktree", "remove", worktreePath, "--force"]);
+    log?.info({ mainRoot, worktreeRoot, branch }, "removing worktree");
+    await git.raw(["worktree", "remove", worktreeRoot, "--force"]);
 
     // Clean up the branch (force delete — these are ephemeral Kolu-created branches)
     if (branch && branch !== "HEAD") {

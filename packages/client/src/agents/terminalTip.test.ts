@@ -36,7 +36,6 @@ const REPO: TerminalTipFacts["git"] = {
   info: {
     repoRoot: "/src/kolu",
     repoName: "kolu",
-    worktreePath: "/src/kolu",
     branch: "master",
     isWorktree: false,
     mainRepoRoot: "/src/kolu",

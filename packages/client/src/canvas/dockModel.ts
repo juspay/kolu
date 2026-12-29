@@ -175,7 +175,6 @@ export function workspaceSearchText(entry: {
   add(values, resumableCommand(meta.restoreTarget));
   add(values, git?.repoRoot);
   add(values, git?.repoName);
-  add(values, git?.worktreePath);
   add(values, git?.branch);
   add(values, git?.mainRepoRoot);
   add(values, fg?.name);

@@ -246,8 +246,8 @@ export function useTerminalMetadata(deps: {
    *
    *  Both projections are PULLED, which is what keeps the old eager drive
    *  honest without one: `getMetadata` is read in the same tick this is set up
-   *  (the `active` memo on first render, and the hook's own `displayInfos` /
-   *  `isWorktreeShared`), and a read computes the table and the per-id record
+   *  (the `active` memo on first render, and the hook's own `displayInfos`),
+   *  and a read computes the table and the per-id record
    *  right there rather than waiting for a queue. In-repo precedent for the
    *  shared-reprojection remedy: `HostDaemonChips` `daemon()`. */
   interface MetadataSlot {
@@ -530,28 +530,6 @@ export function useTerminalMetadata(deps: {
     return [tileId, ...getSplitPaneIds(tileId)];
   }
 
-  /** True if any terminal outside of `excludeId`'s tree is also on
-   *  `worktreePath`. Callers use this to decide whether removing the
-   *  worktree would yank it out from under a live terminal.
-   *
-   *  A nested descendant of a different top-level must also count: its git
-   *  metadata is derived from its own CWD and it survives when
-   *  `excludeId` dies. */
-  function isWorktreeShared(
-    worktreePath: string,
-    excludeId: TerminalId,
-  ): boolean {
-    const onWorktree = (id: TerminalId) => {
-      // A terminal whose git is `none` or `unresolved` is on no worktree.
-      const git = getMetadata(id)?.git;
-      return git?.kind === "repo" && git.info.worktreePath === worktreePath;
-    };
-    return terminalIds().some((otherId) => {
-      if (otherId === excludeId) return false;
-      return onWorktree(otherId) || getSplitPaneIds(otherId).some(onWorktree);
-    });
-  }
-
   // --- Derived accessors ---
 
   /** ONE TILE'S IDENTITY PROJECTION — the canonical `(group, label)` pair for
@@ -616,7 +594,6 @@ export function useTerminalMetadata(deps: {
     containingTile,
     parentEdge,
     getTilePaneIds,
-    isWorktreeShared,
     getDisplayInfo,
     terminalLabel,
   };

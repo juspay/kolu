@@ -178,7 +178,6 @@ function terminal(git: {
       info: {
         repoRoot: git.cwd,
         repoName: git.repoName,
-        worktreePath: git.cwd,
         branch: git.branch,
         isWorktree: git.isWorktree ?? false,
         mainRepoRoot: `/home/srid/code/${git.repoName}`,

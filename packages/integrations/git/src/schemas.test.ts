@@ -32,7 +32,6 @@ describe("GitInfo wire bytes", () => {
       wire(GitInfoSchema, {
         repoRoot: "/repo",
         repoName: "repo",
-        worktreePath: "/repo",
         branch: "master",
         isWorktree: false,
         mainRepoRoot: "/repo",
@@ -40,8 +39,27 @@ describe("GitInfo wire bytes", () => {
         isBare: true,
       }),
     ).toBe(
-      '{"repoRoot":"/repo","repoName":"repo","worktreePath":"/repo","branch":"master","isWorktree":false,"mainRepoRoot":"/repo","remoteUrl":null,"isBare":true}',
+      '{"repoRoot":"/repo","repoName":"repo","branch":"master","isWorktree":false,"mainRepoRoot":"/repo","remoteUrl":null,"isBare":true}',
     );
+  });
+
+  it("reads a value from a padi that still sends worktreePath, and drops it", () => {
+    // An older padi, or a saved file from before #2519, still carries the
+    // key. It must decode, and the folder it named must not survive into the
+    // value a reader holds — a reader that took it for the worktree's root is
+    // the bug the key's removal closes.
+    const decoded = Schema.decodeUnknownSync(GitInfoSchema)({
+      repoRoot: "/repo/.worktrees/feat",
+      repoName: "repo",
+      worktreePath: "/repo/.worktrees/feat/src",
+      branch: "feat",
+      isWorktree: true,
+      mainRepoRoot: "/repo",
+      remoteUrl: null,
+      isBare: false,
+    });
+    expect(decoded).not.toHaveProperty("worktreePath");
+    expect(decoded.repoRoot).toBe("/repo/.worktrees/feat");
   });
 
   it("reads a terminal saved before isBare as having a working tree", () => {
@@ -51,7 +69,6 @@ describe("GitInfo wire bytes", () => {
       Schema.decodeUnknownSync(GitInfoSchema)({
         repoRoot: "/repo",
         repoName: "repo",
-        worktreePath: "/repo",
         branch: "master",
         isWorktree: false,
         mainRepoRoot: "/repo",

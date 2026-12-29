@@ -30,7 +30,6 @@ const metaAt = (branch = "main") =>
       info: {
         repoRoot: "/work/kolu",
         repoName: "kolu",
-        worktreePath: "/work/kolu",
         branch,
         mainRepoRoot: "/work/kolu",
       },

@@ -1,6 +1,6 @@
 /** Worktree operations — create and remove git worktrees with associated terminals. */
 
-import { sleepingArm } from "@kolu/padi-client/surface";
+import { sleepingArm, type TerminalMetadata } from "@kolu/padi-client/surface";
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
@@ -12,6 +12,31 @@ import type {
   TerminalDiscardFailed,
 } from "./useTerminalCrud";
 import type { TerminalStore } from "./useTerminalStore";
+
+/** Whether the close dialog may offer worktree removal, as the host answered.
+ *  `root` is the worktree's top folder — the one the dialog names and the
+ *  removal acts on. A removal is withheld while another terminal on the host
+ *  stands anywhere inside the worktree, or when the host could not say
+ *  (`words` is why). */
+export type WorktreeRemovalEligibility =
+  | { eligible: true; root: string }
+  | { eligible: false; reason: "sharedWithOtherTerminals" }
+  | { eligible: false; reason: "checkFailed"; words: string };
+
+/** WHETHER CLOSING A FAMILY MAY REMOVE ITS WORKTREE, from the host's answer.
+ *  `standing` is every terminal the host says stands inside `worktreeRoot`
+ *  (any arm, any depth); `family` is the tile being closed — its root and
+ *  every split, which go with it. Anyone left keeps the worktree. */
+export function worktreeRemovalOf(
+  worktreeRoot: string,
+  standing: readonly TerminalId[],
+  family: readonly TerminalId[],
+): WorktreeRemovalEligibility {
+  const closing = new Set(family);
+  return standing.some((id) => !closing.has(id))
+    ? { eligible: false, reason: "sharedWithOtherTerminals" }
+    : { eligible: true, root: worktreeRoot };
+}
 
 export function useWorktreeOps(deps: {
   store: TerminalStore;
@@ -89,8 +114,44 @@ export function useWorktreeOps(deps: {
     });
   }
 
-  /** Close a terminal and remove its worktree.
-   *  Accepts an explicit ID so callers can snapshot it before confirming.
+  /** What the close dialog may offer for `id`'s worktree — asked of the host
+   *  (`git.worktreeTerminals`), which sees every terminal on it at any depth
+   *  inside the worktree, asleep ones too, by real path. `meta` is the
+   *  snapshot the dialog shows: the folder it names and the `root` this
+   *  answers are the one value, read once. `undefined`, with no call, for a
+   *  terminal that is not in a resolved linked worktree. A failed ask is
+   *  `checkFailed` with its words: unknown keeps the worktree. */
+  function worktreeRemovalFor(
+    id: TerminalId,
+    meta: TerminalMetadata,
+  ): UiAction<WorktreeRemovalEligibility | undefined> {
+    return Effect.suspend(() => {
+      const git = meta.git;
+      if (git.kind !== "repo" || !git.info.isWorktree)
+        return Effect.succeed(undefined);
+      const worktreeRoot = git.info.repoRoot;
+      const family = store.getTilePaneIds(id);
+      return activePadiRpc.git.worktreeTerminals({ worktreeRoot }).pipe(
+        Effect.map(
+          ({ ids }): WorktreeRemovalEligibility =>
+            worktreeRemovalOf(worktreeRoot, ids, family),
+        ),
+        Effect.catch((err) =>
+          Effect.succeed<WorktreeRemovalEligibility>({
+            eligible: false,
+            reason: "checkFailed",
+            words: toError(err).message,
+          }),
+        ),
+      );
+    });
+  }
+
+  /** Close a terminal and remove the worktree the close dialog named.
+   *  `worktreeRoot` is the folder the dialog showed and asked the host about,
+   *  passed through so the removal acts on exactly what the person saw. The
+   *  host refuses again by itself (`WorktreeInUse`) if a terminal has moved in
+   *  since.
    *
    *  A SLEEPING terminal has no PTY to kill, so it takes the DISCARD path (F8) —
    *  routing it through the live `terminal.kill` RPC would try to kill a
@@ -100,18 +161,9 @@ export function useWorktreeOps(deps: {
    *  An active terminal takes the same family close the canvas uses
    *  (`handleKillWithSubs`): per-arm and deepest-first, so a split slept on its
    *  own is discarded rather than sent a kill the server refuses. */
-  function handleKillWorktree(targetId?: TerminalId): UiAction {
+  function handleKillWorktree(id: TerminalId, worktreeRoot: string): UiAction {
     return Effect.gen(function* () {
-      const id = targetId ?? store.activeId();
-      if (!id) return;
-      const meta = store.getMetadata(id);
-      // Only a resolved worktree is removed; `none`/`unresolved` remove nothing.
-      const git = meta?.git;
-      const worktreePath =
-        git?.kind === "repo" && git.info.isWorktree
-          ? git.info.worktreePath
-          : null;
-      if (sleepingArm(meta)) {
+      if (sleepingArm(store.getMetadata(id))) {
         // No PTY to kill — discard the dormant subtree, then fall through to
         // remove the worktree. If the discard failed (toasted by handleDiscard),
         // the failure SHORT-CIRCUITS this whole program (F10): removing the
@@ -127,11 +179,18 @@ export function useWorktreeOps(deps: {
       } else {
         yield* deps.handleKillWithSubs(id);
       }
-      if (!worktreePath) return;
       const tid = toast.loading("Removing worktree…");
-      yield* activePadiRpc.git.worktreeRemove({ worktreePath }).pipe(
+      yield* activePadiRpc.git.worktreeRemove({ worktreeRoot }).pipe(
         Effect.tap(() =>
           Effect.sync(() => toast.success("Worktree removed", { id: tid })),
+        ),
+        Effect.catchTag("WorktreeInUse", (kept) =>
+          Effect.sync(() => {
+            toast.warning("Worktree kept — another terminal is still in it", {
+              id: tid,
+              description: kept.message,
+            });
+          }),
         ),
         Effect.catch((err) =>
           Effect.sync(() => {
@@ -145,6 +204,7 @@ export function useWorktreeOps(deps: {
   }
 
   return {
+    worktreeRemovalFor,
     handleCreateWorktree,
     handleKillWorktree,
   };

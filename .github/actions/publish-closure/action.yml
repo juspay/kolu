@@ -52,6 +52,14 @@
 #
 # The index is its `closureIndex` — `repo` must be the repository this runs in
 # (refused otherwise), `branch` the one written.
+#
+# What the CALLER's job gives it:
+#   * `permissions: contents: write` — the index push. The action hands the
+#     job's `github.token` to git in that one step, and it pushes to this
+#     repository by URL, never through the caller's checkout or its `origin`.
+#   * `actions/checkout` with `persist-credentials: false`. The action never
+#     reads the checkout's credential; leaving it in `.git/config` only gives
+#     git's write access to every other step of the job.
 name: publish-closure
 description: Rewrite closures content-addressed, push them, verify them, and publish their index.
 
@@ -119,6 +127,12 @@ runs:
     # (2.17 ≤ line < 2.35) is the consumer half of the same fact. `install_url`
     # is what pins it: this action version ignores an unknown `nix_version`
     # input with a warning and installs the newest.
+    #
+    # The installer writes `github_access_token` into `/etc/nix/nix.conf` for
+    # Nix's GitHub fetches, and writes the job's token there when given none,
+    # so it is passed here in the open. That file is the one other place the
+    # token lands, and any later step of the job can read it; keeping it out
+    # takes a change in the installer, not here.
     - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
       with:
         github_access_token: ${{ github.token }}
@@ -263,6 +277,12 @@ runs:
     # contested; the branch is created by whichever system gets there first.
     # Never on a pull request: its entries would key a commit that may never
     # land — the rewrite, smoke and import guard above still run there.
+    #
+    # The write token reaches git here and nowhere else in this action: as the
+    # `extraheader` actions/checkout would set, but through `GIT_CONFIG_*`, so
+    # it is in no file and on no command line. The branch is written in a
+    # scratch repository from the index tree alone and pushed to this
+    # repository by URL; the caller's checkout is not read.
     - name: Push the index
       if: github.event_name != 'pull_request'
       shell: bash
@@ -270,23 +290,36 @@ runs:
         OUT: ${{ steps.resolve.outputs.directory }}
         BRANCH: ${{ steps.resolve.outputs.index-branch }}
         REV: ${{ steps.resolve.outputs.rev }}
+        SERVER: ${{ github.server_url }}
+        REMOTE: ${{ github.server_url }}/${{ github.repository }}
+        TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        # The checkout is shallow and detached; the branch is written with
-        # plumbing from the index tree alone, so nothing here touches the
-        # repository's own work tree or its commits.
-        GIT_DIR="$(cd "$(git rev-parse --git-dir)" && pwd)"
-        # A scratch index of its own (a branch name may hold slashes).
-        export GIT_DIR GIT_WORK_TREE="$OUT" GIT_INDEX_FILE="$RUNNER_TEMP/publish-closure.git-index"
+        basic=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+        echo "::add-mask::$basic"
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+        GIT_DIR="$RUNNER_TEMP/publish-closure.git"
+        git init --quiet --bare "$GIT_DIR"
+        export GIT_DIR GIT_WORK_TREE="$OUT"
         cd "$OUT"
         for attempt in $(seq 10); do
-          if git fetch --quiet --depth=1 origin "$BRANCH" 2>/dev/null; then
-            parent=$(git rev-parse FETCH_HEAD)
-            git read-tree "$parent"
-          else
-            parent=
-            git read-tree --empty
-          fi
+          # A branch that does not exist yet (`ls-remote`'s exit 2) is born
+          # here; any other failure to read it is git's error, not absence.
+          listed=0
+          git ls-remote --exit-code "$REMOTE" "refs/heads/$BRANCH" >/dev/null || listed=$?
+          case "$listed" in
+            0)
+              git fetch --quiet --depth=1 "$REMOTE" "refs/heads/$BRANCH"
+              parent=$(git rev-parse FETCH_HEAD)
+              git read-tree "$parent" ;;
+            2)
+              parent=
+              git read-tree --empty ;;
+            *)
+              echo "::error::cannot read the $BRANCH branch of $REMOTE"
+              exit 1 ;;
+          esac
           # Keep whatever the branch held: another system's entry is not this
           # run's to drop.
           git add --ignore-removal .
@@ -294,12 +327,20 @@ runs:
           commit=$(git -c user.name='github-actions[bot]' \
             -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
             commit-tree "$tree" ${parent:+-p "$parent"} -m "chore($BRANCH): closures built from $REV")
-          if git push --quiet origin "$commit:refs/heads/$BRANCH"; then
+          if report=$(git push --porcelain "$REMOTE" "$commit:refs/heads/$BRANCH"); then
             echo "publish-closure: pushed $commit to $BRANCH"
             exit 0
+          fi
+          # Only a branch that moved under this run is retried, on its new tip.
+          # Any other refusal (a credential, a protected branch, the network)
+          # stops here with git's own message above.
+          if ! grep -qE '^!.*\[rejected\] \((fetch first|non-fast-forward)\)$' <<<"$report"; then
+            if [ -n "$report" ]; then printf '%s\n' "$report"; fi
+            echo "::error::cannot push the $BRANCH branch to $REMOTE"
+            exit 1
           fi
           echo "publish-closure: $BRANCH moved; retrying on its new tip (attempt $attempt)"
           sleep 2
         done
-        echo "::error::cannot push the $BRANCH branch"
+        echo "::error::the $BRANCH branch moved under each of 10 attempts to push it"
         exit 1

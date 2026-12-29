@@ -100,7 +100,6 @@ const terminal = (): TerminalMetadata => ({
     info: {
       repoRoot: CWD,
       repoName: "r",
-      worktreePath: CWD,
       branch: "many-lanes",
       isWorktree: false,
       mainRepoRoot: CWD,

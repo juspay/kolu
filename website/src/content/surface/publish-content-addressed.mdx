@@ -52,6 +52,8 @@ publish-closures:
     contents: write              # it pushes the index branch
   steps:
     - uses: actions/checkout@v4
+      with:
+        persist-credentials: false   # the action brings its own token
     - uses: juspay/kolu/.github/actions/publish-closure@master
       with:
         source: .#agent-flake-source   # your binder's baked source

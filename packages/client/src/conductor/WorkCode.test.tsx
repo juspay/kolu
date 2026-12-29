@@ -175,7 +175,6 @@ const inside: MemberLine = {
         info: {
           repoRoot: WORKTREE,
           repoName: "kestrel",
-          worktreePath: WORKTREE,
           branch: "feat/export",
           isWorktree: true,
           mainRepoRoot: "/srv/code/kestrel",

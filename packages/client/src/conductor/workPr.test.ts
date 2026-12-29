@@ -136,7 +136,6 @@ const here = (branch: string, value: PrResult): FleetTerminalStanding => ({
       info: {
         repoRoot: `/repo/.worktrees/${branch}`,
         repoName: "repo",
-        worktreePath: `/repo/.worktrees/${branch}`,
         branch,
         isWorktree: true,
         mainRepoRoot: "/repo",

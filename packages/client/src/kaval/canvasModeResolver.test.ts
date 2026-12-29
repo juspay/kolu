@@ -56,6 +56,7 @@ function connected(
     daemonState: "connected",
     terminalCount: 1,
     recordsAwaited: 0,
+    listIsCensus: true,
     channelLive: true,
     ...overrides,
   };
@@ -303,13 +304,13 @@ describe("resolveCanvasMode connected-arm precedence (#1034)", () => {
     });
   });
 
-  it("keeps the WORKSPACE mounted while the census catches up — a creation must not unmount it", () => {
+  it("keeps the WORKSPACE mounted while records catch up — a creation must not unmount it", () => {
     // `recordsAwaited > 0` with tiles composed is every terminal creation: the
     // key list carries the new id a beat before its record does. `App.tsx`
     // mounts the terminal bodies only under `workspace`, so any other surface
     // here disposes every xterm on the host and re-attaches it when the record
     // lands — scroll position, selection and focus thrown away because
-    // somebody opened a tile. The incomplete census is a CLOCK, not a surface.
+    // somebody opened a tile. Records still arriving are a CLOCK, not a surface.
     const mid = connected({ terminalCount: 3, recordsAwaited: 1 });
     expect(mode(mid)).toEqual({ kind: "workspace" });
     // …and not an immediate escape either: the ceiling has not elapsed.
@@ -319,7 +320,7 @@ describe("resolveCanvasMode connected-arm precedence (#1034)", () => {
   it("a record that never composes escapes to the boot-stalled card rather than wedging the canvas silently", () => {
     // The hazard `useTerminalMetadata.ts` names: a per-key record stream can
     // wedge without erroring, leaving `awaited` above zero on a channel that
-    // reads as healthy. Since every tile's measurement waits on the census
+    // reads as healthy. Since every tile's measurement waits on its record
     // (`TerminalContent`'s `boxDecided`), that is a canvas of terminals that
     // can never size themselves — so it is reported, at the same ceiling and
     // with the same Retry as every other stalled leg.
@@ -331,7 +332,7 @@ describe("resolveCanvasMode connected-arm precedence (#1034)", () => {
     });
   });
 
-  it("a census over a DEAD channel is unchanged from master — retained, never certified", () => {
+  it("records still arriving over a DEAD channel are retained, never certified", () => {
     // A stall we cannot watch is not one we may certify (#1568 SHAPE A): the
     // transport overlay owns the screen, and the clock does not run.
     const blind = connected({
@@ -366,6 +367,65 @@ describe("resolveCanvasMode connected-arm precedence (#1034)", () => {
     });
     expect(mode(connected({ channelLive: true, terminalCount: 0 }))).toEqual({
       kind: "empty",
+    });
+  });
+});
+
+describe("resolveCanvasMode — an empty list is `empty` only when it is the host's census", () => {
+  // Right after a Restart kaval the status reads `connected` while the key list is
+  // still empty and the roster still `settling`. Reading that list as "no terminals"
+  // painted the welcome and its restore card for a few frames before the restored
+  // terminals arrived.
+  const notCensus = connected({
+    terminalCount: 0,
+    recordsAwaited: 0,
+    listIsCensus: false,
+  });
+
+  it("holds `connecting` on the session clock while the list is not yet the census", () => {
+    expect(mode(notCensus)).toEqual({ kind: "connecting" });
+    expect(tag(notCensus)).toEqual({
+      accrual: "accrue",
+      leg: "session",
+      ceiling: "local",
+      phase: undefined,
+      log: [],
+      logAbsence: undefined,
+      quiet: undefined,
+    });
+  });
+
+  it("over a DEAD channel the same hold is retained, never timed", () => {
+    const blind = connected({
+      terminalCount: 0,
+      recordsAwaited: 0,
+      listIsCensus: false,
+      channelLive: false,
+    });
+    expect(mode(blind)).toEqual({ kind: "connecting" });
+    expect(tag(blind)).toEqual({ accrual: "retain" });
+  });
+
+  it("reaches `empty` once the list IS the census", () => {
+    const census = connected({
+      terminalCount: 0,
+      recordsAwaited: 0,
+      listIsCensus: true,
+    });
+    expect(mode(census)).toEqual({ kind: "empty" });
+    expect(tag(census)).toEqual({ accrual: "clear" });
+  });
+
+  it("leaves tiles on screen alone — the workspace does not wait for the census", () => {
+    const tiles = connected({ terminalCount: 2, listIsCensus: false });
+    expect(mode(tiles)).toEqual({ kind: "workspace" });
+    expect(tag(tiles)).toEqual({ accrual: "clear" });
+  });
+
+  it("a list that never becomes the census escapes to the boot-stalled card on the client session leg", () => {
+    expect(mode(notCensus, true)).toEqual({
+      kind: "boot-stalled",
+      recovery: { via: "client", leg: "session" },
     });
   });
 });
