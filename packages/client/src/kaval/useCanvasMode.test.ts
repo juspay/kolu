@@ -101,6 +101,42 @@ beforeEach(() => {
   h.listAuthoritative = true;
 });
 
+describe("canvasMode — an empty list reads as `empty` only when it is the host's census", () => {
+  /** A connected, loaded host with no tile and no record awaited — the frame right after
+   *  a Restart kaval, where only the list's standing decides between the two surfaces. */
+  const idle = {
+    isLoading: () => false,
+    terminalCount: () => 0,
+    recordsAwaited: () => 0,
+  };
+  const idleAt = (t: number) => {
+    h.now = t;
+    return canvasMode(idle);
+  };
+  beforeEach(() => {
+    h.entryKind = "connected";
+    h.members = [{ kind: "local" }];
+    h.daemonPending = false;
+  });
+
+  it("passes `listIsAuthoritative()` through: `connecting` while it is false, `empty` once it is true", () => {
+    h.listAuthoritative = false;
+    expect(idleAt(0)).toEqual({ kind: "connecting" });
+    h.listAuthoritative = true;
+    expect(idleAt(1_000)).toEqual({ kind: "empty" });
+  });
+
+  it("a list that never becomes the census escapes past the ceiling on the client session leg", () => {
+    h.listAuthoritative = false;
+    expect(idleAt(0)).toEqual({ kind: "connecting" });
+    expect(idleAt(CEILING_MS.local - 1_000)).toEqual({ kind: "connecting" });
+    expect(idleAt(CEILING_MS.local + 1_000)).toEqual({
+      kind: "boot-stalled",
+      recovery: { via: "client", leg: "session" },
+    });
+  });
+});
+
 describe("canvasMode — Hole A membership stall escapes past the deadline (codex-debate F1)", () => {
   it("holds `connecting` under the ceiling, then reaches boot-stalled(membership) once past it — the per-tick prune must NOT reset the anchor", () => {
     // Boot: local active, membership never snapshots (hostKeys() empty). Under the local ceiling
