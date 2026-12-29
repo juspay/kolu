@@ -9,8 +9,9 @@ import { Effect, Schema } from "effect";
  *  here — it is the terminal's `cwd`. */
 export const GitInfoSchema = Schema.Struct({
   /** The top folder of the checkout the folder is in: a linked worktree's
-   *  own folder, a plain repository's folder, or the repository itself when
-   *  bare. Asked from any subfolder, the answer is the same. */
+   *  own folder, a plain repository's folder, or, asked from a place with no
+   *  working tree, the repository's root. Asked from any subfolder, the
+   *  answer is the same. */
   repoRoot: Schema.String,
   repoName: Schema.String,
   branch: Schema.String,

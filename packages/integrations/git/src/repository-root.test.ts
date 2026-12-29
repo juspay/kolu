@@ -9,6 +9,7 @@
  * shared git dir as git asked where the terminal is.
  */
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -126,6 +127,17 @@ function mkdir(dir: string): string {
   return dir;
 }
 
+/** The repository's local exclude file as it stands, or null when absent. */
+async function excludeFileText(root: string): Promise<string | null> {
+  const file = path.resolve(
+    root,
+    (
+      await testGit(root).raw(["rev-parse", "--git-path", "info/exclude"])
+    ).trim(),
+  );
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
+}
+
 const layouts: ReadonlyArray<{
   readonly layout: string;
   readonly build: () => Promise<readonly Ask[]>;
@@ -219,6 +231,32 @@ const layouts: ReadonlyArray<{
       ];
     },
   })),
+  {
+    layout:
+      "a bare x/foo.git where x's .git entry leads nowhere (git's no is a no)",
+    build: async () => {
+      const x = fresh("dangling");
+      fs.writeFileSync(
+        path.join(x, ".git"),
+        `gitdir: ${path.join(x, "missing")}\n`,
+      );
+      const foo = path.join(x, "foo.git");
+      await bareClone(foo);
+      const worktree = path.join(x, "wt");
+      await addWorktree(foo, worktree, "wt");
+      const at = { root: foo, name: "foo" };
+      return [
+        { from: "itself", path: foo, ...at, isWorktree: false, isBare: true },
+        {
+          from: "a worktree",
+          path: worktree,
+          ...at,
+          isWorktree: true,
+          isBare: false,
+        },
+      ];
+    },
+  },
   {
     layout: "a bare outer/foo.git inside an unrelated repository outer",
     build: async () => {
@@ -354,6 +392,9 @@ describe.each(layouts)("in $layout", ({ build }) => {
       const shared = await resolveGitCommonDir(ask.path);
       expect(shared, where).not.toBeNull();
       expect(await resolveGitCommonDir(ask.root), where).toBe(shared);
+      // The recent list keeps a row by this stat-only check: it must accept
+      // every root git confirms.
+      expect(isRepositoryTop(ask.root), where).toBe(true);
     }
   });
 });
@@ -387,17 +428,34 @@ describe("isRepositoryTop", () => {
 });
 
 describe("what kolu does with the root", () => {
-  it("removes a worktree of a bare foo.git", async () => {
-    const x = fresh("remove");
+  it("keeps a bare foo.git's new worktrees inside it, in foo.git/.worktrees/", async () => {
+    // No project folder around the bare repository: the bare folder is the
+    // only folder git confirms as its root.
+    const x = fresh("bare-placement");
     const foo = path.join(x, "foo.git");
     await bareClone(foo);
     const worktree = path.join(x, "wt");
     await addWorktree(foo, worktree, "wt");
+    const exclude = await excludeFileText(foo);
 
-    expect((await worktreeRemove(worktree)).ok).toBe(true);
-
-    expect(fs.existsSync(worktree)).toBe(false);
-    expect((await testGit(foo).branchLocal()).all).toEqual(["main"]);
+    for (const { from, asked, branch } of [
+      { from: "the bare folder", asked: foo, branch: "a" },
+      { from: "a worktree", asked: worktree, branch: "b" },
+    ]) {
+      const made = path.join(foo, ".worktrees", branch);
+      expect(await worktreeCreate(asked, branch), from).toEqual({
+        ok: true,
+        value: { path: made, branch },
+      });
+      expect(await resolveGitInfo(made), from).toMatchObject({
+        ok: true,
+        value: { mainRepoRoot: foo, repoName: "foo", isWorktree: true },
+      });
+      expect((await worktreeRemove(made)).ok, from).toBe(true);
+      expect(fs.existsSync(made), from).toBe(false);
+    }
+    // No working tree at the root, so no `git status` the line could change.
+    expect(await excludeFileText(foo)).toBe(exclude);
   });
 
   it("creates p/.bare's worktrees in p/.worktrees, from p and from a worktree", async () => {
@@ -406,6 +464,7 @@ describe("what kolu does with the root", () => {
     fs.writeFileSync(path.join(p, ".git"), "gitdir: ./.bare\n");
     const worktree = path.join(p, ".worktrees", "wt");
     await addWorktree(p, worktree, "wt");
+    const exclude = await excludeFileText(p);
 
     expect(await worktreeCreate(p, "a")).toEqual({
       ok: true,
@@ -415,6 +474,41 @@ describe("what kolu does with the root", () => {
       ok: true,
       value: { path: path.join(p, ".worktrees", "b"), branch: "b" },
     });
+    // `p` holds a bare repository, not a working tree: the file stays as is.
+    expect(await excludeFileText(p)).toBe(exclude);
+  });
+
+  it("throws, and takes no root, when git cannot answer the confirm", async () => {
+    const p = path.join(fresh("no-answer"), "p");
+    await bareClone(path.join(p, ".bare"));
+    fs.writeFileSync(path.join(p, ".git"), "gitdir: ./.bare\n");
+    const worktree = path.join(p, ".worktrees", "wt");
+    await addWorktree(p, worktree, "wt");
+    // A git that is killed whenever it runs in `p`, the folder step 1 asks:
+    // git never answers there, and that is not a "no".
+    const bin = mkdir(path.join(path.dirname(p), "bin"));
+    const realGit = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf-8",
+    }).trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\nif [ "$(pwd -P)" = "${p}" ]; then kill -9 $$; fi\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${savedPath ?? ""}`;
+    try {
+      await expect(
+        repositoryRootOf(backgroundGit(worktree), worktree),
+      ).rejects.toThrow(`git could not say which repository ${p} belongs to`);
+      expect(await resolveGitInfo(worktree)).toMatchObject({
+        ok: false,
+        error: { code: "GIT_FAILED" },
+      });
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+    }
   });
 
   it("leaves outer alone when it creates and removes a worktree of outer/foo.git", async () => {

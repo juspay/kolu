@@ -8,10 +8,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Logger } from "kolu-shared";
-import { type SimpleGit, simpleGit } from "simple-git";
+import { simpleGit } from "simple-git";
 import { branchCheckout } from "./branch-checkout.ts";
 import { err, type GitResult, ok } from "./errors.ts";
-import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
+import { GIT_QUERY_TIMEOUT_MS, isInsideWorkTree } from "./git-dir.ts";
 import { repositoryRootOf } from "./resolve.ts";
 import type { WorktreePushed, WorktreeRetireWhy } from "./schemas.ts";
 
@@ -21,22 +21,32 @@ async function resolveMainRepoRoot(repoPath: string): Promise<string> {
   return (await repositoryRootOf(simpleGit(repoPath), repoPath)).root;
 }
 
-/** The line kolu keeps in a repository's local exclude file, so the folder
- *  it cuts worktrees in never shows in `git status`, and never makes a
- *  submodule look changed to its parent. */
-const WORKTREES_EXCLUDE_LINE = "/.worktrees/";
+/** The folder, at a repository's root, that kolu cuts worktrees in. */
+const WORKTREES_FOLDER = ".worktrees";
+
+/** The line kolu keeps in a repository's local exclude file, so that folder
+ *  never shows in `git status`, and never makes a submodule look changed to
+ *  its parent. */
+const WORKTREES_EXCLUDE_LINE = `/${WORKTREES_FOLDER}/`;
 
 /** Make sure the local exclude file of the repository at `mainRoot` lists
- *  {@link WORKTREES_EXCLUDE_LINE}. git names the file (`--git-path
- *  info/exclude`, relative to the root git runs in); a missing file or folder
- *  is created, and every line already there is kept. */
+ *  {@link WORKTREES_EXCLUDE_LINE}, when the root has a working tree. A root
+ *  without one (a bare repository, or the folder holding one) has no `git
+ *  status` the line could change, so the file is left as it is. git names
+ *  the file (`--git-path info/exclude`, relative to the root); a missing file
+ *  or folder is created, and every line already there is kept. git's error
+ *  when it cannot say whether the root has a working tree. */
 async function excludeWorktreesFolder(
-  git: SimpleGit,
   mainRoot: string,
-): Promise<void> {
+): Promise<GitResult<void>> {
+  const workTree = await isInsideWorkTree(mainRoot);
+  if (!workTree.ok) return err(workTree.error);
+  if (!workTree.value) return ok(undefined);
   const file = path.resolve(
     mainRoot,
-    (await git.raw(["rev-parse", "--git-path", "info/exclude"])).trim(),
+    (
+      await simpleGit(mainRoot).raw(["rev-parse", "--git-path", "info/exclude"])
+    ).trim(),
   );
   const text = await fs.promises
     .readFile(file, "utf-8")
@@ -44,10 +54,12 @@ async function excludeWorktreesFolder(
       if (e.code === "ENOENT") return "";
       throw e;
     });
-  if (text.split(/\r?\n/).includes(WORKTREES_EXCLUDE_LINE)) return;
+  if (text.split(/\r?\n/).includes(WORKTREES_EXCLUDE_LINE))
+    return ok(undefined);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const separator = text === "" || text.endsWith("\n") ? "" : "\n";
   await fs.promises.appendFile(file, `${separator}${WORKTREES_EXCLUDE_LINE}\n`);
+  return ok(undefined);
 }
 
 /** Detect the default branch name on the remote (e.g. "main" or "master"). */
@@ -71,7 +83,8 @@ export async function detectDefaultBranch(repoPath: string): Promise<string> {
 /**
  * Create a git worktree at `.worktrees/<name>` on a new branch `<name>`,
  * based on `origin/<default>`, with `/.worktrees/` in the repository's local
- * exclude file. Fails fast on collision; callers choose how to recover.
+ * exclude file when the root has a working tree. Fails fast on collision;
+ * callers choose how to recover.
  */
 export async function worktreeCreate(
   repoPath: string,
@@ -96,7 +109,7 @@ export async function worktreeCreate(
     }
     const defaultBranch = await detectDefaultBranch(mainRoot);
 
-    const targetPath = path.join(mainRoot, ".worktrees", name);
+    const targetPath = path.join(mainRoot, WORKTREES_FOLDER, name);
 
     // Check for both directory and branch collision — a previous worktree
     // removal deletes the directory but leaves the branch behind.
@@ -118,7 +131,8 @@ export async function worktreeCreate(
       // Branch doesn't exist — good
     }
 
-    await excludeWorktreesFolder(git, mainRoot);
+    const excluded = await excludeWorktreesFolder(mainRoot);
+    if (!excluded.ok) return err(excluded.error);
 
     log?.info(
       { targetPath, branch: name, base: `origin/${defaultBranch}` },

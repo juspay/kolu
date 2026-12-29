@@ -5,18 +5,22 @@
  * provider calls these functions and bridges results into its event system.
  */
 
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { WatchAsker } from "kolu-io";
 import type { Logger } from "kolu-shared";
 import type { SimpleGit } from "simple-git";
-import { backgroundGit } from "./background.ts";
+import { backgroundGit, backgroundGitEnv } from "./background.ts";
 import { watchGitConfig } from "./config-watcher.ts";
 import { watchCwdForGitDir } from "./cwd-git-watcher.ts";
 import { err, type GitResult, ok } from "./errors.ts";
-import { resolveGitCommonDir } from "./git-dir.ts";
+import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
 import { watchGitHead } from "./head-watcher.ts";
 import type { GitInfo } from "./schemas.ts";
+
+const execFileAsync = promisify(execFile);
 
 /** Strip embedded credentials (`https://user:token@host/…` → `https://host/…`)
  *  before a remote URL is persisted or published. scp-style `git@host:path`
@@ -81,6 +85,52 @@ export function isRepositoryTop(dir: string): boolean {
   }
 }
 
+/** The shared git dir git names when asked in `dir`, the step that confirms
+ *  every root not taken by identity. Three outcomes:
+ *
+ *  - git answers: its shared git dir, symlinks resolved;
+ *  - git ran and named no repository (it exited non-zero, "not a git
+ *    repository" included), or `dir` is no folder: null;
+ *  - git could not answer (killed, timed out, never started): throws, with
+ *    git's own words. A non-answer is never read as "no", or a root would be
+ *    taken on trust again.
+ *
+ *  Its own child, not the caller's `simple-git` client: only an exit code
+ *  tells a refusal from a git that never answered. */
+async function sharedGitDirIn(dir: string): Promise<string | null> {
+  const folder = await fs.promises.stat(dir).then(
+    (stat) => stat.isDirectory(),
+    (e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT" || e.code === "ENOTDIR") return false;
+      throw e;
+    },
+  );
+  if (!folder) return null;
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(
+      "git",
+      ["rev-parse", "--git-common-dir"],
+      {
+        cwd: dir,
+        encoding: "utf-8",
+        env: backgroundGitEnv(),
+        timeout: GIT_QUERY_TIMEOUT_MS,
+      },
+    ));
+  } catch (e) {
+    // An exit code is git's answer; a signal or a spawn error is none.
+    if (e instanceof Error && "code" in e && typeof e.code === "number")
+      return null;
+    throw new Error(
+      `git could not say which repository ${dir} belongs to: ${
+        e instanceof Error ? e.message : String(e)
+      }`,
+    );
+  }
+  return fs.promises.realpath(path.resolve(dir, stdout.trim()));
+}
+
 /** The folder above the shared git dir `commonDir`, when that folder's own
  *  `.git` entry leads to `commonDir`; otherwise null. A `.git` is its
  *  folder's by identity, so the common case asks git nothing. Any other name
@@ -92,7 +142,7 @@ async function folderAboveOwning(commonDir: string): Promise<string | null> {
   const above = path.dirname(commonDir);
   if (path.basename(commonDir) === ".git") return above;
   if (!hasGitDir(above)) return null;
-  return (await resolveGitCommonDir(above)) === commonDir ? above : null;
+  return (await sharedGitDirIn(above)) === commonDir ? above : null;
 }
 
 /** The checkout `commonDir` records in its own `core.worktree` — what a
@@ -100,9 +150,9 @@ async function folderAboveOwning(commonDir: string): Promise<string | null> {
  *  repository, a `--separate-git-dir`). Read AT the git dir: with
  *  `extensions.worktreeConfig` the setting lives in the main checkout's own
  *  config, which a linked worktree does not read. The recorded folder counts
- *  only when git, asked there, names `commonDir`. Throws, naming both paths,
- *  when it names anything else: a moved or stale record, where any root kolu
- *  picked would be another repository's. */
+ *  only when git, asked there, names `commonDir` ({@link sharedGitDirIn}).
+ *  Throws, naming both paths, when it names anything else: a moved or stale
+ *  record, where any root kolu picked would be another repository's. */
 async function recordedCheckoutOf(commonDir: string): Promise<string | null> {
   const recorded = (
     await backgroundGit(commonDir).raw([
@@ -116,7 +166,7 @@ async function recordedCheckoutOf(commonDir: string): Promise<string | null> {
   if (recorded === "") return null;
   // Relative to the git dir, as git reads it.
   const checkout = path.resolve(commonDir, recorded);
-  const named = await resolveGitCommonDir(checkout);
+  const named = await sharedGitDirIn(checkout);
   if (named !== commonDir)
     throw new Error(
       `git dir ${commonDir} records checkout ${checkout} where git ${
