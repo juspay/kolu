@@ -358,6 +358,34 @@ describe.each(layouts)("in $layout", ({ build }) => {
   });
 });
 
+describe("isRepositoryTop", () => {
+  it("is true for a checkout's top, a bare repository and a submodule's checkout", async () => {
+    const home = fresh("top");
+    const plain = path.join(home, "plain");
+    await clone(plain);
+    const bare = path.join(home, "bare.git");
+    await bareClone(bare);
+    const { submodule } = await submoduleIn(plain, path.join(plain, ".git"));
+
+    expect(isRepositoryTop(plain)).toBe(true);
+    expect(isRepositoryTop(bare)).toBe(true);
+    expect(isRepositoryTop(submodule)).toBe(true);
+  });
+
+  it("is false for the folder above a submodule's git dir, a plain folder and a missing one", async () => {
+    const home = fresh("not-top");
+    const parent = path.join(home, "parent");
+    await clone(parent);
+    await submoduleIn(parent, path.join(parent, ".git"));
+
+    expect(
+      isRepositoryTop(path.join(parent, ".git", "modules", "vendor")),
+    ).toBe(false);
+    expect(isRepositoryTop(mkdir(path.join(home, "plain-folder")))).toBe(false);
+    expect(isRepositoryTop(path.join(home, "missing"))).toBe(false);
+  });
+});
+
 describe("what kolu does with the root", () => {
   it("removes a worktree of a bare foo.git", async () => {
     const x = fresh("remove");
