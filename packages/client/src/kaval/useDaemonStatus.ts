@@ -410,7 +410,9 @@ export function daemonConnected(): boolean {
  *  named fact two consumers gate on: `useDeepLinks`'s gone-verdict (a terminal
  *  absent from a non-authoritative list is NOT-YET, never "gone" — #1900) and
  *  `useActiveReconcile`'s promote-on-departure eviction (a departure seen while
- *  the list isn't authoritative is the server's doing, not a user close).
+ *  the list isn't authoritative is the server's doing, not a user close). The
+ *  canvas reads {@link activeListIsCensus} instead, because its resolver applies
+ *  its own liveness floor (`channelLive`).
  *
  *  IT IS PADI'S OWN ANSWER NOW (`padiSurface` 7.4's `roster` cell), which is the
  *  #1902 marker this used to approximate with `daemonConnected()` and a
@@ -441,13 +443,24 @@ export function daemonConnected(): boolean {
  *  (`HostWire.listIsCensus`), beside the two members it folds, because the
  *  focus derivation inside that host's scope gates its auto-switch on the
  *  same fact and must not re-spell it. This accessor is that answer for the
- *  ACTIVE host, conjoined with the link-liveness leg above.
+ *  ACTIVE host ({@link activeListIsCensus}), conjoined with the link-liveness
+ *  leg above.
  *
  *  A reactive accessor; read it inside a tracking scope. */
 export function listIsAuthoritative(): boolean {
-  const scope = activeScope();
-  if (scope === undefined || !daemonConnected()) return false;
-  return scope.wire.listIsCensus();
+  return daemonConnected() && activeListIsCensus();
+}
+
+/** The ACTIVE host's standing-and-list reading (`HostWire.listIsCensus`) with NO
+ *  liveness leg: the roster, as last heard, says `established`, and the list has
+ *  answered and holds every id the roster names.
+ *  {@link listIsAuthoritative} conjoins it with {@link daemonConnected}; a reader
+ *  that floors on liveness itself (the canvas resolver's `channelLive`) reads
+ *  this half alone. `false` while no host scope is active.
+ *
+ *  A reactive accessor; read it inside a tracking scope. */
+export function activeListIsCensus(): boolean {
+  return activeScope()?.wire.listIsCensus() ?? false;
 }
 
 /** The single warming-refusal gate for terminal creation: if the daemon is
