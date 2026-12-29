@@ -153,19 +153,38 @@ Then(
 );
 
 // After kolu restarted the kaval itself it restores the session by itself, so
-// there is nothing to press: the canvas holds the terminals and no card shows.
-// Read once the terminals are back (the step before waits for them), so a card
-// that flashed during the restart is not what this asserts about.
+// there is nothing to press: the card must not show at any point of the
+// restart — not now, and not for a frame on the way back. The restart step's
+// recorder (`kaval_daemon_steps.ts`) latched whether the card was ever in the
+// DOM since the confirm click; read that latch and the DOM in ONE evaluate.
+// Every use follows a restart step, so a missing recorder is a wiring fault.
 Then(
   "the session restore card should not be shown",
   async function (this: KoluWorld) {
-    const shown = await this.page
-      .locator('[data-testid="session-restore"]')
-      .count();
+    const seen = await this.page.evaluate(() => {
+      const record = (
+        window as unknown as { __kavalRestart?: { card: boolean } }
+      ).__kavalRestart;
+      return {
+        ever: record === undefined ? null : record.card,
+        now: document.querySelectorAll('[data-testid="session-restore"]')
+          .length,
+      };
+    });
+    if (seen.ever === null) {
+      throw new Error(
+        "no restart recorder on this page — this step only follows a restart step",
+      );
+    }
     assert.equal(
-      shown,
+      seen.ever,
+      false,
+      `the restore card showed during kolu's own restart (ever: ${seen.ever}, now: ${seen.now})`,
+    );
+    assert.equal(
+      seen.now,
       0,
-      "the restore card is shown after kolu's own restart",
+      `the restore card is shown after kolu's own restart (ever: ${seen.ever}, now: ${seen.now})`,
     );
   },
 );
