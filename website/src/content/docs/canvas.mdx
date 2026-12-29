@@ -45,8 +45,10 @@ is no separate edit mode, so the canvas is always live.
   Only the size carries over, not where the tile lands.
 - A named worktree is cut in `.worktrees/<name>` at the top of the repository
   the terminal is in. A submodule is a repository of its own, so its worktrees
-  go in the submodule's folder. `git status` does not show the `.worktrees/`
-  folder, because kolu lists it in the repository's local exclude file.
+  go in the submodule's folder. A bare repository with no project folder
+  around it keeps them inside the bare folder; put a project folder around the
+  git folder to keep them outside. In a checkout, `git status` does not show
+  the `.worktrees/` folder, because kolu lists it in the local exclude file.
 
 ## Maximize
 

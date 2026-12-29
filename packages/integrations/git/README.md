@@ -74,6 +74,8 @@ when a merged work's folder is about to go, and neither passes `--force`.
 3. The checkout `S` records in `core.worktree`, when git asked there names `S`. If git names anything else, the call throws, naming both paths.
 4. `S` itself.
 
+Steps 1 and 3 confirm a folder by asking git there, with three outcomes. Git naming `S` is a yes. Git answering anything else, "not a git repository" included, is a no. Git killed, timed out or never started throws with git's words, so a root is never taken on a non-answer.
+
 | Layout | Asked from | Root | `repoName` |
 | --- | --- | --- | --- |
 | Plain `r/.git` | `r`, a subfolder, a worktree | `r` | `r` |
@@ -81,12 +83,15 @@ when a merged work's folder is about to go, and neither passes `--force`.
 | Bare `p/.bare` behind a `p/.git` pointer file | `p`, a worktree | `p` | `p` |
 | Bare `x/foo.git` or `x/foo` | itself, a worktree | the bare folder | `foo` |
 | Bare `outer/foo.git` inside an unrelated repository `outer` | itself, a worktree | `outer/foo.git`, never `outer` | `foo` |
+| Bare `x/foo.git` where `x/.git` leads nowhere | itself, a worktree | `x/foo.git` | `foo` |
 | Submodule `super/vendor/lib` | its checkout, a subfolder, a worktree | `super/vendor/lib` | `lib` |
 | Git folder `c/.gitdata` inside its checkout `c` | `c`, a worktree | `c` | `c` |
 | Git folder `g` outside its checkout `c` | `c` | `c` | `c` |
 | Git folder `g` outside its checkout `c` | a worktree | `g` | `g` |
 
 The invariant: git, asked at the root, names the same shared git folder as git asked where the terminal stands.
+
+A bare repository with no project folder around it (`x/foo.git`) keeps its worktrees inside the bare folder, in `foo.git/.worktrees/`. A project folder around the git folder (`p/.git`, or `p/.bare` with a pointer file) is how to keep them outside. `worktreeCreate` adds `/.worktrees/` to the local exclude file only when the root has a working tree.
 
 Git's one limit is the last row. A git folder kept outside its checkout (`git init --separate-git-dir`) records no pointer back, so from one of its linked worktrees the root is the git folder itself.
 
