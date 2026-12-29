@@ -16,6 +16,11 @@
  *  that is no longer the pending one is refused (the `codeTabOpenController`
  *  latch).
  *
+ *  While a request is pending it holds the dialog's place (`hold`, the dialog
+ *  stack's), so nothing that asks "is a dialog open" — the palette's refocus,
+ *  above all — gives the keyboard to a terminal in the moment before the
+ *  dialog appears.
+ *
  *  A plain closure, outside the shell, as `createImportSessionAction` is: the
  *  shell's reactive budget stays where it is (`App.shell.test.ts`), and the
  *  ordering is unit-testable on its own. */
@@ -40,20 +45,28 @@ export function createCloseRequest<Target, Answer>(deps: {
   open: (target: Target, answer: Answer) => void;
   /** Is a dialog on screen now? */
   isOpen: () => boolean;
+  /** Count the dialog as open while its answer is on its way; returns the
+   *  release (`useDialogStack().hold`). */
+  hold: () => () => void;
 }): CloseRequest<Target> {
+  type Pending = {
+    fiber: Fiber.Fiber<unknown, never> | null;
+    release: () => void;
+  };
   /** The one pending request — its identity is the latch: an answer whose
    *  request is no longer this one is refused. */
-  let pending: { fiber: Fiber.Fiber<unknown, never> | null } | null = null;
+  let pending: Pending | null = null;
 
   const drop = (): void => {
     const current = pending;
     pending = null;
+    current?.release();
     current?.fiber?.interruptUnsafe();
   };
 
   const request = (target: Target): Fiber.Fiber<unknown, never> => {
     drop();
-    const mine: { fiber: Fiber.Fiber<unknown, never> | null } = { fiber: null };
+    const mine: Pending = { fiber: null, release: deps.hold() };
     pending = mine;
     // `runAction` runs on this stack until the first suspension, so an answer
     // that needs no host (a terminal in no worktree) opens the dialog here,
@@ -65,10 +78,12 @@ export function createCloseRequest<Target, Answer>(deps: {
           Effect.sync(() => {
             if (pending !== mine) return;
             pending = null;
-            if (deps.isOpen()) return;
-            deps.open(target, answer);
+            if (!deps.isOpen()) deps.open(target, answer);
           }),
         ),
+        // Give the place back once the dialog has taken it over — and on a
+        // refusal, an interrupt or a defect too, so no hold outlives its ask.
+        Effect.ensuring(Effect.sync(() => mine.release())),
       ),
     );
     mine.fiber = fiber;

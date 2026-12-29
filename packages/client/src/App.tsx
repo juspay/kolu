@@ -36,6 +36,7 @@ import { useAttention } from "./attention/useAttention";
 import ChromeBar from "./ChromeBar";
 import CloseConfirm, { type CloseConfirmTarget } from "./CloseConfirm";
 import { createCloseRequest } from "./closeRequest";
+import { useDialogStack } from "./ui/useDialogStack";
 import CommandPalette from "./CommandPalette";
 import CompactTileView from "./CompactTileView";
 import Dock from "./canvas/dock/Dock";
@@ -234,6 +235,7 @@ const App: Component = () => {
     open: (target, worktreeRemoval) =>
       setCloseConfirmTarget({ ...target, worktreeRemoval }),
     isOpen: () => closeConfirmTarget() !== null,
+    hold: useDialogStack().hold,
   });
 
   /** Close a terminal. Top-level terminals show a confirmation dialog;

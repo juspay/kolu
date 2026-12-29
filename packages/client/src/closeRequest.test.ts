@@ -13,6 +13,7 @@ import { createCloseRequest } from "./closeRequest";
  *  worktree), so its answer is immediate. */
 function harness() {
   let shown: { id: string; answer: string } | null = null;
+  let holds = 0;
   const held = new Map<string, Deferred.Deferred<string>>();
   const fibers = new Map<string, Fiber.Fiber<unknown, never>>();
   const closes = createCloseRequest({
@@ -26,6 +27,15 @@ function harness() {
       shown = { id, answer };
     },
     isOpen: () => shown !== null,
+    hold: () => {
+      holds += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holds -= 1;
+      };
+    },
   });
   return {
     close: (id: string) => fibers.set(id, closes.request(id)),
@@ -39,6 +49,7 @@ function harness() {
       await Effect.runPromise(Fiber.await(fiber));
     },
     shown: () => shown,
+    holds: () => holds,
     dismiss: () => {
       closes.drop();
       shown = null;
@@ -80,6 +91,26 @@ describe("createCloseRequest — one pending close, the latest wins", () => {
     expect(h.shown()).toBeNull();
     await h.release("C", "fresh");
     expect(h.shown()).toEqual({ id: "C", answer: "fresh" });
+  });
+
+  it("counts the dialog as open while its answer is on its way, and no longer", async () => {
+    // Otherwise the palette's close hands the keyboard to a terminal in the
+    // moment before the dialog appears, and the terminal eats its Escape.
+    const h = harness();
+    h.close("A");
+    expect(h.holds()).toBe(1);
+    await h.release("A", "kept");
+    expect(h.holds()).toBe(0);
+
+    h.dismiss();
+    h.close("C");
+    h.close("D");
+    expect(h.holds()).toBe(1);
+    h.dismiss();
+    expect(h.holds()).toBe(0);
+
+    h.close("B");
+    expect(h.holds()).toBe(0);
   });
 
   it("never opens over a dialog that is already open", async () => {
