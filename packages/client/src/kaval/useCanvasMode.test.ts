@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
   // floor's input. Live by default: every pin below is about a boot that genuinely
   // stalled, not about a browser that lost the server; the outage pins flip this one flag.
   mapLive: true,
+  // The connected-arm facts the census pins below flip; benign elsewhere.
+  daemonPending: true,
+  listIsCensus: true,
 }));
 
 vi.mock("../wire", () => ({
@@ -58,12 +61,13 @@ vi.mock("./useDaemonStatus", () => ({
     h.mapLive || h.entryKind === "not-a-member"
       ? { kind: h.entryKind }
       : { kind: "unobservable", published: h.entryKind },
-  daemonStatusPending: () => true,
+  daemonStatusPending: () => h.daemonPending,
   isActiveHostLocal: () => h.local,
   // connected-arm-only accessors — unread on the not-a-member arm, benign stubs:
   daemonChannelLive: () => true,
   daemonWarming: () => false,
   downState: () => undefined,
+  activeListIsCensus: () => h.listIsCensus,
   localDaemonStatus: () => undefined,
 }));
 
@@ -93,6 +97,44 @@ beforeEach(() => {
   h.local = true;
   h.connInfo = undefined;
   h.mapLive = true;
+  h.daemonPending = true;
+  h.listIsCensus = true;
+});
+
+describe("canvasMode — an empty list reads as `empty` only when it is the host's census", () => {
+  /** A connected, loaded host with no tile and no record awaited — the frame right after
+   *  a Restart kaval, where only the list's standing decides between the two surfaces. */
+  const idle = {
+    isLoading: () => false,
+    terminalCount: () => 0,
+    recordsAwaited: () => 0,
+  };
+  const idleAt = (t: number) => {
+    h.now = t;
+    return canvasMode(idle);
+  };
+  beforeEach(() => {
+    h.entryKind = "connected";
+    h.members = [{ kind: "local" }];
+    h.daemonPending = false;
+  });
+
+  it("passes `activeListIsCensus()` through: `connecting` while it is false, `empty` once it is true", () => {
+    h.listIsCensus = false;
+    expect(idleAt(0)).toEqual({ kind: "connecting" });
+    h.listIsCensus = true;
+    expect(idleAt(1_000)).toEqual({ kind: "empty" });
+  });
+
+  it("a list that never becomes the census escapes past the ceiling on the client session leg", () => {
+    h.listIsCensus = false;
+    expect(idleAt(0)).toEqual({ kind: "connecting" });
+    expect(idleAt(CEILING_MS.local - 1_000)).toEqual({ kind: "connecting" });
+    expect(idleAt(CEILING_MS.local + 1_000)).toEqual({
+      kind: "boot-stalled",
+      recovery: { via: "client", leg: "session" },
+    });
+  });
 });
 
 describe("canvasMode — Hole A membership stall escapes past the deadline (codex-debate F1)", () => {
