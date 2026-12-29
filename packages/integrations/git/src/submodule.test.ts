@@ -133,6 +133,18 @@ describe("a worktree created from a submodule", () => {
     });
   });
 
+  it("leaves the submodule's git status clean", async () => {
+    expect((await worktreeCreate(submodule, "feat")).ok).toBe(true);
+
+    expect(
+      await testGit(submodule).raw([
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+      ]),
+    ).toBe("");
+  });
+
   it("is removed without touching the submodule's own checkout", async () => {
     const created = await worktreeCreate(submodule, "feat");
     if (!created.ok) throw new Error(JSON.stringify(created.error));

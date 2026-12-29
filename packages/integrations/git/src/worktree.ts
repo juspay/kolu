@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Logger } from "kolu-shared";
-import { simpleGit } from "simple-git";
+import { type SimpleGit, simpleGit } from "simple-git";
 import { branchCheckout } from "./branch-checkout.ts";
 import { err, type GitResult, ok } from "./errors.ts";
 import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
@@ -19,6 +19,35 @@ import type { WorktreePushed, WorktreeRetireWhy } from "./schemas.ts";
  *  by the one rule `resolveGitInfo` names a repository with. */
 async function resolveMainRepoRoot(repoPath: string): Promise<string> {
   return (await repositoryRootOf(simpleGit(repoPath), repoPath)).root;
+}
+
+/** The line kolu keeps in a repository's local exclude file, so the folder
+ *  it cuts worktrees in never shows in `git status`, and never makes a
+ *  submodule look changed to its parent. */
+const WORKTREES_EXCLUDE_LINE = "/.worktrees/";
+
+/** Make sure the local exclude file of the repository at `mainRoot` lists
+ *  {@link WORKTREES_EXCLUDE_LINE}. git names the file (`--git-path
+ *  info/exclude`, relative to the root git runs in); a missing file or folder
+ *  is created, and every line already there is kept. */
+async function excludeWorktreesFolder(
+  git: SimpleGit,
+  mainRoot: string,
+): Promise<void> {
+  const file = path.resolve(
+    mainRoot,
+    (await git.raw(["rev-parse", "--git-path", "info/exclude"])).trim(),
+  );
+  const text = await fs.promises
+    .readFile(file, "utf-8")
+    .catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return "";
+      throw e;
+    });
+  if (text.split(/\r?\n/).includes(WORKTREES_EXCLUDE_LINE)) return;
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const separator = text === "" || text.endsWith("\n") ? "" : "\n";
+  await fs.promises.appendFile(file, `${separator}${WORKTREES_EXCLUDE_LINE}\n`);
 }
 
 /** Detect the default branch name on the remote (e.g. "main" or "master"). */
@@ -41,8 +70,8 @@ export async function detectDefaultBranch(repoPath: string): Promise<string> {
 
 /**
  * Create a git worktree at `.worktrees/<name>` on a new branch `<name>`,
- * based on `origin/<default>`. Fails fast on collision; callers choose
- * how to recover.
+ * based on `origin/<default>`, with `/.worktrees/` in the repository's local
+ * exclude file. Fails fast on collision; callers choose how to recover.
  */
 export async function worktreeCreate(
   repoPath: string,
@@ -88,6 +117,8 @@ export async function worktreeCreate(
     } catch {
       // Branch doesn't exist — good
     }
+
+    await excludeWorktreesFolder(git, mainRoot);
 
     log?.info(
       { targetPath, branch: name, base: `origin/${defaultBranch}` },

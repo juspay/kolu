@@ -771,6 +771,60 @@ describe("worktreeCreate", () => {
       "--force",
     ]);
   });
+
+  /** The repository's local exclude file, as git names it. */
+  async function excludeFileOf(dir: string): Promise<string> {
+    return path.resolve(
+      dir,
+      (
+        await testGit(dir).raw(["rev-parse", "--git-path", "info/exclude"])
+      ).trim(),
+    );
+  }
+
+  it("keeps the .worktrees folder out of the main checkout's git status", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-git-test-"));
+    const repos = await setupRepos();
+
+    expect((await worktreeCreate(repos.cloneDir, "hidden")).ok).toBe(true);
+
+    expect(
+      await testGit(repos.cloneDir).raw([
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+      ]),
+    ).toBe("");
+  });
+
+  it("lists .worktrees once in the exclude file, however many it creates", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-git-test-"));
+    const repos = await setupRepos();
+    const exclude = await excludeFileOf(repos.cloneDir);
+    // A repository made without git's templates has no `info/` at all.
+    fs.rmSync(path.dirname(exclude), { recursive: true, force: true });
+
+    expect((await worktreeCreate(repos.cloneDir, "one")).ok).toBe(true);
+    expect((await worktreeCreate(repos.cloneDir, "two")).ok).toBe(true);
+
+    const lines = fs.readFileSync(exclude, "utf-8").split("\n");
+    expect(lines.filter((line) => line === "/.worktrees/")).toHaveLength(1);
+  });
+
+  it("keeps the lines already in the exclude file", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-git-test-"));
+    const repos = await setupRepos();
+    const exclude = await excludeFileOf(repos.cloneDir);
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    // No trailing newline: the added line must not join the last one.
+    fs.writeFileSync(exclude, "# mine\n*.log\nscratch/");
+
+    expect((await worktreeCreate(repos.cloneDir, "kept")).ok).toBe(true);
+
+    expect(fs.readFileSync(exclude, "utf-8")).toBe(
+      "# mine\n*.log\nscratch/\n/.worktrees/\n",
+    );
+  });
 });
 
 // --- watchGitHead: shared refcounted watcher (#748) ---
