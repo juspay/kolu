@@ -18,8 +18,9 @@ export const GitInfoSchema = Schema.Struct({
    *  repository's main one (`repoRoot !== mainRepoRoot`). */
   isWorktree: Schema.Boolean,
   /** The repository's root, by kolu's one rule (`repositoryRootOf`): the
-   *  folder the shared git dir belongs to. For a linked worktree it is the
-   *  main checkout; otherwise it equals `repoRoot`. */
+   *  folder the shared git dir belongs to, confirmed by git. For a linked
+   *  worktree it is the root of the repository the worktree belongs to (its
+   *  main checkout, when there is one); otherwise it equals `repoRoot`. */
   mainRepoRoot: Schema.String,
   /** The `origin` remote URL with credentials stripped, or null when the
    *  repo has no `origin`. Best-effort (a remote-less repo is normal). Carried

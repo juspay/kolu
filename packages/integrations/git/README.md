@@ -25,7 +25,7 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 | Module         | Exports                                                                           | Purpose                                                                  |
 | -------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `schemas.ts`   | `GitInfoSchema`, `GitDiffOutputSchema`, etc.                                      | Effect Schema definitions (re-exported by `kolu-common`)                 |
-| `resolve.ts`   | `resolveGitInfo`, `repositoryRootOf`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `subscribeGitInfo` | Repo context resolution (`GitInfo.isBare` says the root has no working tree; a submodule is a repository of its own, rooted at its folder and not in the parent's `.git/modules`) + `.git/HEAD` watching + combined subscribe loop. `GitInfo` says where the CHECKOUT is, never where the asker stands: the same answer from any subfolder (see below) |
+| `resolve.ts`   | `resolveGitInfo`, `repositoryRootOf`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `isRepositoryTop`, `subscribeGitInfo` | Repo context resolution + `.git/HEAD` watching + combined subscribe loop. `GitInfo` says where the CHECKOUT is, never where the asker stands: the same answer from any subfolder (see below) |
 | `branch-checkout.ts` | `branchCheckout`, `subscribeBranchCheckout`, `parseWorktreeList` | Where a BRANCH is checked out: the repository's root and the worktree holding it (or none), re-read when HEAD moves in any checkout listed last, a worktree is cut or removed, or the path becomes a repository; an answer that is no listing keeps every watcher, and an `unavailable` one is asked again on a spaced timer (its dedup predicate, `branchCheckoutEqual`, sits with the others in `equals.ts`) |
 | `worktree.ts`  | `worktreeCreate`, `worktreeRemove`, `worktreeCheck`, `worktreeRetire`, `detectDefaultBranch` | Worktree lifecycle, and the careful unforced removal a merged work's folder gets |
 | `review.ts`    | `getStatus`, `getDiff`, `parseNameStatus`                                         | Diff review (local + branch modes)                                       |
@@ -65,15 +65,42 @@ when a merged work's folder is about to go, and neither passes `--force`.
   left alone, and a deleted branch's `branch.<name>` config section goes with
   it.
 
+## The repository's root
+
+`repositoryRootOf` names the folder kolu runs git in to create, list and remove a repository's worktrees. `S` is the shared git folder (`--git-common-dir`); the first of these that applies is the root:
+
+1. The folder above `S`, when that folder's own `.git` leads to `S`. A `.git` folder counts without asking git.
+2. Asked from the main checkout itself: git's `--show-toplevel`.
+3. The checkout `S` records in `core.worktree`, when git asked there names `S`. If git names anything else, the call throws, naming both paths.
+4. `S` itself.
+
+| Layout | Asked from | Root | `repoName` |
+| --- | --- | --- | --- |
+| Plain `r/.git` | `r`, a subfolder, a worktree | `r` | `r` |
+| Bare `p/.git`, worktrees in `p/.worktrees/` | `p`, `p/.worktrees`, a worktree | `p` | `p` |
+| Bare `p/.bare` behind a `p/.git` pointer file | `p`, a worktree | `p` | `p` |
+| Bare `x/foo.git` or `x/foo` | itself, a worktree | the bare folder | `foo` |
+| Bare `outer/foo.git` inside an unrelated repository `outer` | itself, a worktree | `outer/foo.git`, never `outer` | `foo` |
+| Submodule `super/vendor/lib` | its checkout, a subfolder, a worktree | `super/vendor/lib` | `lib` |
+| Git folder `c/.gitdata` inside its checkout `c` | `c`, a worktree | `c` | `c` |
+| Git folder `g` outside its checkout `c` | `c` | `c` | `c` |
+| Git folder `g` outside its checkout `c` | a worktree | `g` | `g` |
+
+The invariant: git, asked at the root, names the same shared git folder as git asked where the terminal stands.
+
+Git's one limit is the last row. A git folder kept outside its checkout (`git init --separate-git-dir`) records no pointer back, so from one of its linked worktrees the root is the git folder itself.
+
+`isRepositoryTop(dir)` answers, by stats alone, whether a folder is a repository's top: it has a `.git` entry, or it holds `HEAD` and `objects`. padi's recent-repositories list keeps only such folders.
+
 ## What `GitInfo` says
 
 | Field | What it is |
 | --- | --- |
-| `repoRoot` | The top folder of the checkout the folder is in: a linked worktree's own folder, a plain repository's folder, or the repository itself when bare |
-| `mainRepoRoot` | The repository's root by `repositoryRootOf`: the main checkout for a linked worktree, else `repoRoot` |
+| `repoRoot` | The top folder of the checkout the folder is in: a linked worktree's own folder, a plain repository's folder, or, asked from a place with no working tree, the repository's root |
+| `mainRepoRoot` | The repository's root by `repositoryRootOf` (see above). For a linked worktree it is the root of the repository the worktree belongs to (its main checkout, when there is one); otherwise it equals `repoRoot` |
 | `isWorktree` | `repoRoot` is a linked worktree (`repoRoot !== mainRepoRoot`) |
 | `isBare` | No working tree at `repoRoot`, so the Code tab reads the folder from disk |
-| `repoName`, `branch`, `remoteUrl` | The repository's name, HEAD's branch, and `origin` with credentials stripped (or null) |
+| `repoName`, `branch`, `remoteUrl` | The repository's name (the root's folder name, without a trailing `.git` when the root is the git folder itself), HEAD's branch, and `origin` with credentials stripped (or null) |
 
 The folder that was asked about is not a field: a terminal's `cwd` says it.
 
