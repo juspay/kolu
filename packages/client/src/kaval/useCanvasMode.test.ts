@@ -30,7 +30,7 @@ const h = vi.hoisted(() => ({
   mapLive: true,
   // The connected-arm facts the census pins below flip; benign elsewhere.
   daemonPending: true,
-  listAuthoritative: true,
+  listIsCensus: true,
 }));
 
 vi.mock("../wire", () => ({
@@ -67,7 +67,7 @@ vi.mock("./useDaemonStatus", () => ({
   daemonChannelLive: () => true,
   daemonWarming: () => false,
   downState: () => undefined,
-  listIsAuthoritative: () => h.listAuthoritative,
+  activeListIsCensus: () => h.listIsCensus,
   localDaemonStatus: () => undefined,
 }));
 
@@ -98,7 +98,7 @@ beforeEach(() => {
   h.connInfo = undefined;
   h.mapLive = true;
   h.daemonPending = true;
-  h.listAuthoritative = true;
+  h.listIsCensus = true;
 });
 
 describe("canvasMode — an empty list reads as `empty` only when it is the host's census", () => {
@@ -119,15 +119,15 @@ describe("canvasMode — an empty list reads as `empty` only when it is the host
     h.daemonPending = false;
   });
 
-  it("passes `listIsAuthoritative()` through: `connecting` while it is false, `empty` once it is true", () => {
-    h.listAuthoritative = false;
+  it("passes `activeListIsCensus()` through: `connecting` while it is false, `empty` once it is true", () => {
+    h.listIsCensus = false;
     expect(idleAt(0)).toEqual({ kind: "connecting" });
-    h.listAuthoritative = true;
+    h.listIsCensus = true;
     expect(idleAt(1_000)).toEqual({ kind: "empty" });
   });
 
   it("a list that never becomes the census escapes past the ceiling on the client session leg", () => {
-    h.listAuthoritative = false;
+    h.listIsCensus = false;
     expect(idleAt(0)).toEqual({ kind: "connecting" });
     expect(idleAt(CEILING_MS.local - 1_000)).toEqual({ kind: "connecting" });
     expect(idleAt(CEILING_MS.local + 1_000)).toEqual({

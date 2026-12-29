@@ -7,7 +7,7 @@
  *
  *  The facts are a DISCRIMINATED UNION keyed on the ACTIVE entry's connection
  *  state (`padiMap.entry(activeHost()).state().kind`), so the kaval-derived facts
- *  (`daemonState`/`down`/`warming`/`terminalCount`/`recordsAwaited`/`listAuthoritative`) are
+ *  (`daemonState`/`down`/`warming`/`terminalCount`/`recordsAwaited`/`listIsCensus`) are
  *  structurally reachable ONLY on the `connected` arm — a non-connected host's
  *  re-served `daemonStatus` is FROZEN stale, so consulting a kaval fact off it is
  *  a lie the type system now makes UNSPELLABLE (reading `.daemonState` on the
@@ -98,7 +98,7 @@
  *      would spawn/restore into the daemon the recycle is about to kill
  *      (terminal creation must wait for `connected`).
  *    - with no tile on screen, `connecting` beats `empty` until the list is the
- *      host's CENSUS (`listAuthoritative`) and every record it names has
+ *      host's CENSUS (`listIsCensus`, floored on `channelLive`) and every record it names has
  *      arrived. An empty list is "no terminals" only when the host says it is
  *      complete: right after a restart the status reads `connected` while the
  *      list is still empty and the roster still `settling`, and reading that
@@ -381,17 +381,20 @@ export type CanvasFacts =
       daemonState: DaemonState | undefined;
       terminalCount: number;
       /** How many listed terminals' composed records have NOT arrived yet (the
-       *  `awaited` arm of the metadata census). Non-zero means the key list resolved
+       *  `awaited` arm of `recordPhases()`). Non-zero means the key list resolved
        *  but per-terminal metadata is still in flight — the reload window where
        *  `terminalCount` is transiently 0 because records haven't composed. With no
        *  tile on screen this is one of the two holds on `empty` (the other is
-       *  {@link listAuthoritative}): it stops the restore card from flashing before a
+       *  {@link listIsCensus}): it stops the restore card from flashing before a
        *  reload's live terminals appear. A genuine reboot arrives with records PARKED
        *  (awaited 0, count 0) under a census list, so it reaches `empty` as it should. */
       recordsAwaited: number;
       /** The active host's terminal list is its census — what lets an empty list be
-       *  read as no terminals (`listIsAuthoritative()` in `useDaemonStatus.ts`). */
-      listAuthoritative: boolean;
+       *  read as no terminals (`activeListIsCensus()` in `useDaemonStatus.ts`). It
+       *  carries NO liveness leg: a standing can be remembered over a dropped link, and
+       *  {@link channelLive} is what floors it, here in the resolver, beside every other
+       *  claim this arm makes. */
+      listIsCensus: boolean;
       /** The FULL channel liveness of the daemonStatus stream — the ws transport AND
        *  the active entry's own connection. Floors the `empty` claim ("no terminals"),
        *  which a dead channel can't confirm, so a dead/half-open ws makes NO
@@ -553,7 +556,7 @@ function resolvePrecedence(facts: CanvasFacts): Precedence {
         if (f.down) return clear({ kind: "down", down: f.down });
         if (f.warming)
           return retain({ kind: "warming", daemonState: f.daemonState });
-        // AN INCOMPLETE CENSUS IS A CLOCK, NEVER A SURFACE SWAP (#2381 review R2).
+        // RECORDS STILL ARRIVING ARE A CLOCK, NEVER A SURFACE SWAP (#2381 review R2).
         //
         // `recordsAwaited > 0` means the key list named a terminal whose composed record
         // has not arrived. That happens on every terminal CREATION, mid-session: the list
@@ -568,56 +571,55 @@ function resolvePrecedence(facts: CanvasFacts): Precedence {
         // makes it so (a pane that has measured keeps its grid; one that has not simply
         // waits) — which is what lets the SURFACE stay settled while the CLOCK runs.
         //
-        // So the census rides the tag, not the mode: `accrue` while it is incomplete over a
-        // live channel, against the SAME boot ceiling every other stalled leg uses. A census
-        // that completes in the normal window costs a user nothing at all (the anchor is
-        // armed and released, and no frame differs); one that never completes — the per-key
+        // So the awaited records ride the tag, not the mode: `accrue` while any is missing over
+        // a live channel, against the SAME boot ceiling every other stalled leg uses. Records
+        // that arrive in the normal window cost a user nothing at all (the anchor is
+        // armed and released, and no frame differs); a record that never arrives — the per-key
         // record stream wedging without erroring, the hazard `useTerminalMetadata.ts`
         // names — escapes to the boot-stalled card with its Retry instead of leaving a
         // canvas of terminals that can never size themselves, silently. `resolveCanvasMode`
         // is what escapes it, off the tag alone, so the mode below is free to be the honest
         // one for the tiles that ARE composed.
         //
-        // The clock itself is built ONCE, here, and only over a live channel: it is the
-        // same `session`-leg tag for the census and for the not-yet-a-census hold below.
-        const sessionClock: AccruingBootTag | undefined = f.channelLive
-          ? {
-              accrual: "accrue",
-              // The per-terminal record and the list itself ride the host's session/list
-              // leg, and a fresh boot is what re-runs it — the same recovery the loading
-              // gate above hands a session that never produced its first value.
-              leg: "session",
-              ceiling: ceilingFor(f.isLocalHost, undefined),
-              phase: undefined,
-              log: NO_LOG_LINES,
-              logAbsence: undefined,
-              quiet: undefined,
-            }
-          : undefined;
-        const census = f.recordsAwaited > 0 ? sessionClock : undefined;
-        // Terminals on screen → show them. SETTLED unless the census is still running, in
-        // which case the same surface carries the clock (above).
+        // The clock is spelled ONCE, and built only where a tag uses it: the `session`-leg
+        // tag for records still arriving and for the hold on a list that is not yet the
+        // host's census (below). The per-terminal record and the list itself ride the host's
+        // session/list leg, and a fresh boot is what re-runs it — the same recovery the
+        // loading gate above hands a session that never produced its first value.
+        const sessionClock = (): AccruingBootTag => ({
+          accrual: "accrue",
+          leg: "session",
+          ceiling: ceilingFor(f.isLocalHost, undefined),
+          phase: undefined,
+          log: NO_LOG_LINES,
+          logAbsence: undefined,
+          quiet: undefined,
+        });
+        // Terminals on screen → show them. SETTLED unless records are still arriving over a
+        // live channel, in which case the same surface carries the clock (above).
         if (f.terminalCount > 0) {
-          return census
-            ? { mode: { kind: "workspace" }, tag: census }
+          return f.recordsAwaited > 0 && f.channelLive
+            ? { mode: { kind: "workspace" }, tag: sessionClock() }
             : clear({ kind: "workspace" });
         }
         // No tile composed yet, and the emptiness is not yet the host's word → hold
         // `connecting` rather than flashing `empty`'s restore card. Two ways the list can
         // still be arriving: records it names have not composed (`recordsAwaited`), or the
-        // list is not the host's census (`!listAuthoritative` — after a restart the status
+        // list is not the host's census (`!listIsCensus` — after a restart the status
         // reads `connected` while the roster is still `settling` and the list has delivered
         // nothing). Both carry the same session clock when the channel is live; over a dead
         // one the hold stays RETAIN — a stall we cannot watch is not one we may certify
         // (#1568 SHAPE A). A genuine reboot's records arrive PARKED under a census list
-        // (`awaited` 0, authoritative, no live tile), so it reaches `empty` as it should.
-        if (f.recordsAwaited > 0 || !f.listAuthoritative) {
-          return sessionClock
-            ? { mode: { kind: "connecting" }, tag: sessionClock }
+        // (`awaited` 0, the list the census, no live tile), so it reaches `empty` as it should.
+        if (f.recordsAwaited > 0 || !f.listIsCensus) {
+          return f.channelLive
+            ? { mode: { kind: "connecting" }, tag: sessionClock() }
             : retain({ kind: "connecting" });
         }
-        // `empty` is a settled surface → CLEAR. A dead-channel connecting is owned by the
-        // post-grace TRANSPORT overlay, not the boot deadline: a non-boot overlay → RETAIN.
+        // `empty` is a settled surface → CLEAR — and only over a live channel, since a
+        // census remembered across a dropped link is not one this channel can confirm.
+        // A dead-channel connecting is owned by the post-grace TRANSPORT overlay, not the
+        // boot deadline: a non-boot overlay → RETAIN.
         return f.channelLive
           ? clear({ kind: "empty" })
           : retain({ kind: "connecting" });

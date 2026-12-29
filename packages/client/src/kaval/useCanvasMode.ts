@@ -43,12 +43,12 @@ import {
 } from "./connectTailClock";
 import {
   activeEntryState,
+  activeListIsCensus,
   daemonChannelLive,
   daemonStatusPending,
   daemonWarming,
   downState,
   isActiveHostLocal,
-  listIsAuthoritative,
   localDaemonStatus,
 } from "./useDaemonStatus";
 
@@ -178,7 +178,7 @@ export function canvasMode(deps: {
         daemonState: localDaemonStatus()?.state,
         terminalCount: deps.terminalCount(),
         recordsAwaited: deps.recordsAwaited(),
-        listAuthoritative: listIsAuthoritative(),
+        listIsCensus: activeListIsCensus(),
         channelLive: daemonChannelLive(),
       };
       break;

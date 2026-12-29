@@ -56,7 +56,7 @@ function connected(
     daemonState: "connected",
     terminalCount: 1,
     recordsAwaited: 0,
-    listAuthoritative: true,
+    listIsCensus: true,
     channelLive: true,
     ...overrides,
   };
@@ -379,7 +379,7 @@ describe("resolveCanvasMode — an empty list is `empty` only when it is the hos
   const notCensus = connected({
     terminalCount: 0,
     recordsAwaited: 0,
-    listAuthoritative: false,
+    listIsCensus: false,
   });
 
   it("holds `connecting` on the session clock while the list is not yet the census", () => {
@@ -399,7 +399,7 @@ describe("resolveCanvasMode — an empty list is `empty` only when it is the hos
     const blind = connected({
       terminalCount: 0,
       recordsAwaited: 0,
-      listAuthoritative: false,
+      listIsCensus: false,
       channelLive: false,
     });
     expect(mode(blind)).toEqual({ kind: "connecting" });
@@ -410,14 +410,14 @@ describe("resolveCanvasMode — an empty list is `empty` only when it is the hos
     const census = connected({
       terminalCount: 0,
       recordsAwaited: 0,
-      listAuthoritative: true,
+      listIsCensus: true,
     });
     expect(mode(census)).toEqual({ kind: "empty" });
     expect(tag(census)).toEqual({ accrual: "clear" });
   });
 
   it("leaves tiles on screen alone — the workspace does not wait for the census", () => {
-    const tiles = connected({ terminalCount: 2, listAuthoritative: false });
+    const tiles = connected({ terminalCount: 2, listIsCensus: false });
     expect(mode(tiles)).toEqual({ kind: "workspace" });
     expect(tag(tiles)).toEqual({ accrual: "clear" });
   });
