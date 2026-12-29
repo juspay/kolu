@@ -523,8 +523,9 @@ export const WorktreeCreateErrorSchema = Schema.Union([
   GitFailed,
 ]);
 
-/** A worktree REMOVE can fail as every read does, or be refused because a
- *  terminal still stands in the worktree. */
+/** A worktree REMOVE answers that the folder is gone (`FileGone`), that git or
+ *  the OS failed (`GitFailed`), or that a terminal still stands in the
+ *  worktree (`WorktreeInUse`). */
 export const WorktreeRemoveErrorSchema = Schema.Union([
   FileGone,
   GitFailed,

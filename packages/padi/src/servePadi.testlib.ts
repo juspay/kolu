@@ -1,10 +1,11 @@
 /**
  * Shared fixtures for the `buildPadiSurfaceDeps` test suites — the ONE spelling
- * of the stub logger + fake endpoint that `servePadi.test.ts` (the terminals
- * differential) and `servePadi.recycleKaval.test.ts` (the SK3 typed rethrow)
- * both construct the deps with. Extracted so a `TerminalEndpoint` / padi-deps
- * shape change is a one-file edit, not two divergent copies (the `*.testutil`
- * convention, cf. `@kolu/log/loggerStubs.testutil`).
+ * of the stub logger + fake endpoint every such suite constructs the deps with
+ * (`servePadi.test.ts`, `servePadi.recycleKaval.test.ts`, the worktree suites),
+ * and of the three-arm terminal record the worktree suites stand in a folder
+ * (`registerTerminalIn`). Extracted so a `TerminalEndpoint` / padi-deps /
+ * record shape change is a one-file edit, not divergent copies (the
+ * `*.testutil` convention, cf. `@kolu/log/loggerStubs.testutil`).
  */
 
 import {

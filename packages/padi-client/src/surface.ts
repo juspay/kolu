@@ -978,7 +978,9 @@ export * from "./transcriptSchema.ts";
  *  by real path — the close dialog's removal guard. `git.worktreeRemove`'s
  *  input is reshaped to `{ worktreeRoot }` (the 4.5 class) and its declared
  *  error widens with `WorktreeInUse` (the 7.22 class): padi refuses by itself
- *  to remove a worktree a terminal is in. And the record's `git` fact loses
+ *  to remove a worktree a terminal is in, removes the real path it checked,
+ *  and answers a gone folder with the already-declared `FileGone` instead of
+ *  asking git. And the record's `git` fact loses
  *  `worktreePath`, the folder the reading was asked about under a name that
  *  read as the worktree's root (#2519) — the terminal's `cwd` says the first,
  *  `repoRoot` the second. A newer reader ignores the key from an older padi;

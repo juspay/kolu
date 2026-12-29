@@ -10,10 +10,11 @@
  *
  *  So: a new request drops the pending one, and so does anything the person
  *  does with the dialog (`drop`: cancel, close, close-and-remove); an answer
- *  never opens over an open dialog. Dropping LATCHES the request retired
- *  before it interrupts the fiber: the interrupt is asynchronous, so an answer
- *  already past its last suspension can still arrive, and the latch is what
- *  refuses it (the `codeTabOpenController` pattern).
+ *  never opens over an open dialog. Dropping FORGETS the request before it
+ *  interrupts the fiber: the interrupt is asynchronous, so an answer already
+ *  past its last suspension can still arrive, and an answer from a request
+ *  that is no longer the pending one is refused (the `codeTabOpenController`
+ *  latch).
  *
  *  A plain closure, outside the shell, as `createImportSessionAction` is: the
  *  shell's reactive budget stays where it is (`App.shell.test.ts`), and the
@@ -40,23 +41,19 @@ export function createCloseRequest<Target, Answer>(deps: {
   /** Is a dialog on screen now? */
   isOpen: () => boolean;
 }): CloseRequest<Target> {
-  type Pending = {
-    retired: boolean;
-    fiber: Fiber.Fiber<unknown, never> | null;
-  };
-  let pending: Pending | null = null;
+  /** The one pending request — its identity is the latch: an answer whose
+   *  request is no longer this one is refused. */
+  let pending: { fiber: Fiber.Fiber<unknown, never> | null } | null = null;
 
   const drop = (): void => {
     const current = pending;
-    if (current === null) return;
     pending = null;
-    current.retired = true;
-    current.fiber?.interruptUnsafe();
+    current?.fiber?.interruptUnsafe();
   };
 
   const request = (target: Target): Fiber.Fiber<unknown, never> => {
     drop();
-    const mine: Pending = { retired: false, fiber: null };
+    const mine: { fiber: Fiber.Fiber<unknown, never> | null } = { fiber: null };
     pending = mine;
     // `runAction` runs on this stack until the first suspension, so an answer
     // that needs no host (a terminal in no worktree) opens the dialog here,
@@ -66,15 +63,15 @@ export function createCloseRequest<Target, Answer>(deps: {
       deps.ask(target).pipe(
         Effect.tap((answer) =>
           Effect.sync(() => {
-            if (mine.retired) return;
-            if (pending === mine) pending = null;
+            if (pending !== mine) return;
+            pending = null;
             if (deps.isOpen()) return;
             deps.open(target, answer);
           }),
         ),
       ),
     );
-    if (pending === mine) mine.fiber = fiber;
+    mine.fiber = fiber;
     return fiber;
   };
 
