@@ -341,7 +341,6 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     const info = {
       repoRoot: "/proj",
       repoName: "proj",
-      worktreePath: "/proj",
       branch: "master",
       isWorktree: false,
       mainRepoRoot: "/proj",
@@ -411,7 +410,6 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     const info = {
       repoRoot: "/srv/code/kestrel",
       repoName: "kestrel",
-      worktreePath: "/srv/code/kestrel",
       branch: "main",
       isWorktree: false,
       mainRepoRoot: "/srv/code/kestrel",

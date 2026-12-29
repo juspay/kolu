@@ -5,12 +5,21 @@ import { Effect, Schema } from "effect";
 
 // --- Git context ---
 
+/** The git context of a folder. The folder that was asked about is not
+ *  here — it is the terminal's `cwd`. */
 export const GitInfoSchema = Schema.Struct({
+  /** The top folder of the checkout the folder is in: a linked worktree's
+   *  own folder, a plain repository's folder, or the repository itself when
+   *  bare. Asked from any subfolder, the answer is the same. */
   repoRoot: Schema.String,
   repoName: Schema.String,
-  worktreePath: Schema.String,
   branch: Schema.String,
+  /** True when `repoRoot` is a linked worktree — a checkout other than the
+   *  repository's main one (`repoRoot !== mainRepoRoot`). */
   isWorktree: Schema.Boolean,
+  /** The repository's root, by kolu's one rule (`repositoryRootOf`): the
+   *  folder the shared git dir belongs to. For a linked worktree it is the
+   *  main checkout; otherwise it equals `repoRoot`. */
   mainRepoRoot: Schema.String,
   /** The `origin` remote URL with credentials stripped, or null when the
    *  repo has no `origin`. Best-effort (a remote-less repo is normal). Carried
@@ -94,8 +103,9 @@ export const WorktreeCreateOutputSchema = Schema.Struct({
   branch: Schema.String,
 });
 
+/** A linked worktree's TOP folder — its `repoRoot`, never a folder inside it. */
 export const WorktreeRemoveInputSchema = Schema.Struct({
-  worktreePath: Schema.String,
+  worktreeRoot: Schema.String,
 });
 
 /** WHETHER THE WORK'S HEAD IS ON THE FORGE, as the record knows it — the

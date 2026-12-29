@@ -54,7 +54,6 @@ it("an unrelated metadata tick does not republish the pane header", () => {
       info: {
         repoRoot: "/home/u/repo",
         repoName: "repo",
-        worktreePath: "/home/u/repo",
         branch: "main",
         isWorktree: false,
         mainRepoRoot: "/home/u/repo",

@@ -472,6 +472,19 @@ export class GitFailed extends Schema.TaggedError<GitFailed>("padi/GitFailed")(
   }
 }
 
+/** A worktree removal refused because terminals on the host still stand
+ *  somewhere inside the worktree — at its root, in a subfolder, or in a
+ *  repository nested in it, in any arm (active, sleeping, parked). Removing
+ *  it would pull the folder out from under them. `terminals` is how many.
+ *  Actionable (close them, or keep the worktree), so declared. */
+export class WorktreeInUse extends Schema.TaggedError<WorktreeInUse>(
+  "padi/WorktreeInUse",
+)("WorktreeInUse", { terminals: Schema.Int }) {
+  override get message(): string {
+    return `${this.terminals} terminal(s) are still in this worktree, so it was kept.`;
+  }
+}
+
 // ── Declared unions, per member family ────────────────────────────────────
 //
 // A `ProcedureSpec.error` is ONE schema, so each family's union is named once
@@ -509,6 +522,14 @@ export const WorktreeCreateErrorSchema = Schema.Union([
   GitFailed,
 ]);
 
+/** A worktree REMOVE can fail as every read does, or be refused because a
+ *  terminal still stands in the worktree. */
+export const WorktreeRemoveErrorSchema = Schema.Union([
+  FileGone,
+  GitFailed,
+  WorktreeInUse,
+]);
+
 /** The whole declared vocabulary as CLASSES — the one list, from which both the
  *  closed union below and the runtime predicate are derived, so neither can
  *  drift from the other or from this file. */
@@ -526,6 +547,7 @@ const PADI_ERROR_CLASSES = [
   FileGone,
   WorktreeBaseBranchMissing,
   WorktreeNameCollision,
+  WorktreeInUse,
   GitFailed,
   AgentModelsUnavailable,
   AgentLaunchUnavailable,

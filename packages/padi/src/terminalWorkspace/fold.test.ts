@@ -27,7 +27,6 @@ const gitInfo = (branch: string) =>
     info: {
       repoRoot: "/r",
       repoName: "r",
-      worktreePath: "/r",
       branch,
       isWorktree: false,
       mainRepoRoot: "/r",

@@ -136,6 +136,42 @@ Feature: Git worktree management
     Then the workspace switcher should have 1 fewer terminal entry
     And there should be no page errors
 
+  Scenario: Remove option is hidden when another terminal is in a subfolder of the worktree
+    When I set up a git repo at "/tmp/kolu-wt-shared-sub"
+    And I add a git worktree at "/tmp/kolu-wt-shared-sub/.worktrees/sub-wt" in repo "/tmp/kolu-wt-shared-sub" on branch "sub-wt"
+    And I run "mkdir -p /tmp/kolu-wt-shared-sub/.worktrees/sub-wt/src && cd /tmp/kolu-wt-shared-sub/.worktrees/sub-wt/src"
+    Then the header CWD should show "/src"
+    When I create a terminal
+    And I run "cd /tmp/kolu-wt-shared-sub/.worktrees/sub-wt"
+    Then the header should show a branch name
+    Given I note the workspace switcher entry count
+    When I open the command palette
+    And I select "Close terminal" in the palette
+    Then the close confirmation should be visible
+    And the close confirmation should not offer worktree removal because "sharedWithOtherTerminals"
+    When I confirm close all in the close confirmation
+    Then the workspace switcher should have 1 fewer terminal entry
+    And the directory "/tmp/kolu-wt-shared-sub/.worktrees/sub-wt/src" should exist
+    And there should be no page errors
+
+  Scenario: Removing the worktree works from a subfolder of it
+    When I set up a git repo at "/tmp/kolu-wt-remove-sub"
+    And I add a git worktree at "/tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt" in repo "/tmp/kolu-wt-remove-sub" on branch "remove-sub-wt"
+    When I create a terminal
+    And I run "mkdir -p /tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt/src && cd /tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt/src"
+    Then the header CWD should show "/src"
+    And the header should show a branch name
+    Given I note the workspace switcher entry count
+    When I open the command palette
+    And I select "Close terminal" in the palette
+    Then the close confirmation should be visible
+    And the close confirmation should name a folder ending with "/.worktrees/remove-sub-wt"
+    When I confirm worktree removal
+    Then the workspace switcher should have 1 fewer terminal entry
+    And a toast should appear with text "Worktree removed"
+    And the directory "/tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt" should not exist
+    And there should be no page errors
+
   # Sub-terminal create-via-palette in a worktree-spawned terminal stalls
   # waiting for [data-sub-terminal] to appear. Reproduces only when the
   # right panel is open AND the parent was created through the worktree

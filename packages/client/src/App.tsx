@@ -245,17 +245,19 @@ const App: Component = () => {
       return;
     }
     const splitCount = store.getDisplayInfo(id)?.subCount ?? 0;
-    // Only a resolved worktree offers removal; `none`/`unresolved` offer none.
-    const worktreePath =
-      meta.git.kind === "repo" && meta.git.info.isWorktree
-        ? meta.git.info.worktreePath
-        : undefined;
-    const worktreeRemoval = worktreePath
-      ? store.isWorktreeShared(worktreePath, id)
-        ? ({ eligible: false, reason: "sharedWithOtherTerminals" } as const)
-        : ({ eligible: true } as const)
-      : undefined;
-    setCloseConfirmTarget({ id, meta, splitCount, worktreeRemoval });
+    // A terminal in a linked worktree opens the dialog once its host has said
+    // who else stands in the worktree; any other opens it at once (the
+    // check answers without suspending).
+    runAction(
+      "close terminal",
+      worktree
+        .worktreeRemovalFor(id)
+        .pipe(
+          Effect.map((worktreeRemoval) =>
+            setCloseConfirmTarget({ id, meta, splitCount, worktreeRemoval }),
+          ),
+        ),
+    );
   }
 
   // Import runs host-side now (padi is the one restore writer): replace the
@@ -468,13 +470,13 @@ const App: Component = () => {
             );
           else runAction("close terminal", crud.handleKillWithSubs(target.id));
         }}
-        onCloseAndRemove={() => {
+        onCloseAndRemove={(worktreeRoot) => {
           const target = closeConfirmTarget();
           setCloseConfirmTarget(null);
           if (target)
             runAction(
               "close terminal and remove worktree",
-              worktree.handleKillWorktree(target.id),
+              worktree.handleKillWorktree(target.id, worktreeRoot),
             );
         }}
       />

@@ -57,7 +57,6 @@ const memberIn = (
         info: {
           repoRoot,
           repoName: "kestrel",
-          worktreePath: repoRoot,
           branch: "feat/export",
           isWorktree: true,
           mainRepoRoot: "/srv/code/kestrel",

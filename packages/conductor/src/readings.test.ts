@@ -100,7 +100,6 @@ const record = (over: Over): PadiTerminal =>
               info: {
                 repoRoot: over.inRepo.top,
                 repoName: "tidepool",
-                worktreePath: over.inRepo.at,
                 branch: "feat/csv-export",
                 isWorktree: true,
                 mainRepoRoot: "/srv/code/tidepool",

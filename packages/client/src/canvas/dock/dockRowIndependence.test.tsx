@@ -51,7 +51,6 @@ const BOB = "terminal-bob" as TerminalId;
 const GIT: GitInfo = {
   repoRoot: "/home/dev/proj",
   repoName: "proj",
-  worktreePath: "/home/dev/proj",
   branch: "main",
   isWorktree: false,
   mainRepoRoot: "/home/dev/proj",

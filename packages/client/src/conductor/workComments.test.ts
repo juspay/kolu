@@ -58,7 +58,6 @@ const memberIn = (host: string, id: string, repoRoot: string): MemberLine => ({
         info: {
           repoRoot,
           repoName: "kestrel",
-          worktreePath: repoRoot,
           branch: "feat/export",
           isWorktree: true,
           mainRepoRoot: "/srv/code/kestrel",

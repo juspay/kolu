@@ -19,6 +19,7 @@ import {
   backfillAgentsStamp,
   backfillGitFact,
   backfillSavedTerminal,
+  backfillWorktreePath,
   type AuthoredActiveTerminal,
   type AuthoredSleepingTerminal,
   composeTerminalMetadata,
@@ -247,9 +248,58 @@ describe("backfillGitFact — the old nullable git becomes the three-case fact",
 
   it("runs after the remoteUrl backfill in the saved-terminal ladder", () => {
     const { remoteUrl: _, ...preRemoteUrl } = info;
+    const { worktreePath: _dropped, ...current } = info;
     expect(backfillSavedTerminal({ id: "t", git: preRemoteUrl }).git).toEqual({
       kind: "repo",
-      info,
+      info: current,
+    });
+  });
+});
+
+describe("backfillWorktreePath — the git fact stops naming the folder the terminal stood in", () => {
+  const old = {
+    repoRoot: "/r/.worktrees/feat",
+    repoName: "r",
+    worktreePath: "/r/.worktrees/feat/src",
+    branch: "feat",
+    isWorktree: true,
+    mainRepoRoot: "/r",
+    remoteUrl: null,
+    isBare: false,
+  };
+  const { worktreePath: _dropped, ...current } = old;
+
+  it("drops the key from a resolved repo and keeps every other field", () => {
+    const repaired = backfillWorktreePath({
+      id: "t",
+      git: { kind: "repo", info: old },
+    });
+    expect(repaired).toEqual({ id: "t", git: { kind: "repo", info: current } });
+  });
+
+  it("leaves none, unresolved and an already-clean repo untouched", () => {
+    for (const git of [
+      { kind: "none" },
+      { kind: "unresolved" },
+      { kind: "repo", info: current },
+    ]) {
+      const t = { id: "t", git };
+      expect(backfillWorktreePath(t)).toBe(t);
+    }
+  });
+
+  it("is idempotent", () => {
+    const once = backfillWorktreePath({
+      id: "t",
+      git: { kind: "repo", info: old },
+    });
+    expect(backfillWorktreePath(once)).toBe(once);
+  });
+
+  it("runs in the saved-terminal ladder, after an old bare GitInfo becomes a fact", () => {
+    expect(backfillSavedTerminal({ id: "t", git: old }).git).toEqual({
+      kind: "repo",
+      info: current,
     });
   });
 });

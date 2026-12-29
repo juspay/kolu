@@ -20,7 +20,6 @@ function git(overrides: Partial<GitInfo>): GitInfo {
   return {
     repoRoot: "/r",
     repoName: "r",
-    worktreePath: "/r",
     branch: "main",
     isWorktree: false,
     mainRepoRoot: "/r",

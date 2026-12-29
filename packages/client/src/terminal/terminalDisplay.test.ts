@@ -34,7 +34,6 @@ function makeGit(overrides: Partial<GitInfo> = {}): GitFact {
     info: {
       repoRoot: "/home/user/repo",
       repoName: "repo",
-      worktreePath: "/home/user/repo",
       branch: "main",
       isWorktree: false,
       mainRepoRoot: "/home/user/repo",

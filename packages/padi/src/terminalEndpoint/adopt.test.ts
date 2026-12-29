@@ -43,7 +43,6 @@ const sentinel: SavedActiveTerminal = {
     info: {
       repoRoot: "/sentinel/repo",
       repoName: "sentinel-repo",
-      worktreePath: "/sentinel/wt",
       branch: "sentinel-branch",
       isWorktree: true,
       mainRepoRoot: "/sentinel/main",

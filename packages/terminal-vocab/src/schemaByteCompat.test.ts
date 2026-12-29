@@ -120,7 +120,6 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
         info: {
           repoRoot: "/home/u/code/kolu",
           repoName: "kolu",
-          worktreePath: "/home/u/code/kolu",
           branch: "effect",
           isWorktree: false,
           mainRepoRoot: "/home/u/code/kolu",
@@ -173,7 +172,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
 
     expect(encodeJson(TerminalSnapshotSchema)(full)).toBe(
       '{"cwd":"/home/u/code/kolu",' +
-        '"git":{"kind":"repo","info":{"repoRoot":"/home/u/code/kolu","repoName":"kolu","worktreePath":"/home/u/code/kolu",' +
+        '"git":{"kind":"repo","info":{"repoRoot":"/home/u/code/kolu","repoName":"kolu",' +
         '"branch":"effect","isWorktree":false,"mainRepoRoot":"/home/u/code/kolu",' +
         '"remoteUrl":"https://github.com/juspay/kolu","isBare":false}},' +
         '"pr":{"kind":"ok","value":{"number":2100,"title":"Wave 3",' +
