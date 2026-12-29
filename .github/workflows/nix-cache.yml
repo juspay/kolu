@@ -310,7 +310,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # Pushes the `ca-index` branch of this repository.
+    # Pushes the `ca-index` branch of this repository; the action hands the
+    # token to git in its push step alone.
     permissions:
       contents: write
     steps:
@@ -318,9 +319,7 @@ jobs:
         with:
           # The same tree `build-and-push` warmed — see its `ref:` note.
           ref: ${{ github.event.pull_request.head.sha }}
-          # Kept on purpose: the action's "Push the index" step pushes the
-          # `ca-index` branch with this checkout's credential.
-          persist-credentials: true
+          persist-credentials: false
 
       # What a remote may resolve from the agent source, DERIVED from the one
       # inventory (`nix/agent-packages.json`'s `expose`), never hand-listed.
