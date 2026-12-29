@@ -50,6 +50,7 @@ export { subscribeFileChange, subscribeRepoChange } from "./repo-change.ts";
 export {
   gitInfoEqual,
   hasGitDir,
+  isRepositoryTop,
   repositoryRootOf,
   resolveGitInfo,
   subscribeGitInfo,

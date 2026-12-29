@@ -66,6 +66,21 @@ export function hasGitDir(cwd: string): boolean {
   }
 }
 
+/** Fast check: is this folder the top of a repository on disk — a checkout
+ *  with a `.git` entry, or a bare repository holding `HEAD` and `objects`?
+ *  Stats only, like {@link hasGitDir}. The folder above a submodule's git
+ *  dir (`super/.git/modules/vendor` for `vendor/lib`) is neither. */
+export function isRepositoryTop(dir: string): boolean {
+  if (hasGitDir(dir)) return true;
+  try {
+    fs.accessSync(path.join(dir, "HEAD"));
+    fs.accessSync(path.join(dir, "objects"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The folder above the shared git dir `commonDir`, when that folder's own
  *  `.git` entry leads to `commonDir`; otherwise null. A `.git` is its
  *  folder's by identity, so the common case asks git nothing. Any other name

@@ -16,7 +16,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { backgroundGit } from "./background.ts";
 import { branchCheckout } from "./branch-checkout.ts";
 import { resolveGitCommonDir } from "./git-dir.ts";
-import { repositoryRootOf, resolveGitInfo } from "./resolve.ts";
+import {
+  isRepositoryTop,
+  repositoryRootOf,
+  resolveGitInfo,
+} from "./resolve.ts";
 import { testGit } from "./testGit.ts";
 import { worktreeCreate, worktreeRemove } from "./worktree.ts";
 
