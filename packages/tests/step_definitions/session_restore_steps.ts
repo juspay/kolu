@@ -12,6 +12,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { Schema } from "effect";
 import { padiStateDir } from "../support/hooks.ts";
+import { restartRecord } from "../support/kavalRestartRecorder.ts";
 import { pollFor } from "../support/poll.ts";
 import { padiCall } from "../support/rpcWire.ts";
 import {
@@ -155,36 +156,16 @@ Then(
 // After kolu restarted the kaval itself it restores the session by itself, so
 // there is nothing to press: the card must not show at any point of the
 // restart — not now, and not for a frame on the way back. The restart step's
-// recorder (`kaval_daemon_steps.ts`) latched whether the card was ever in the
-// DOM since the confirm click; read that latch and the DOM in ONE evaluate.
-// Every use follows a restart step, so a missing recorder is a wiring fault.
+// recorder (`support/kavalRestartRecorder.ts`) latched whether the card was
+// ever in the DOM since the confirm click; a card on screen now is latched too.
 Then(
   "the session restore card should not be shown",
   async function (this: KoluWorld) {
-    const seen = await this.page.evaluate(() => {
-      const record = (
-        window as unknown as { __kavalRestart?: { card: boolean } }
-      ).__kavalRestart;
-      return {
-        ever: record === undefined ? null : record.card,
-        now: document.querySelectorAll('[data-testid="session-restore"]')
-          .length,
-      };
-    });
-    if (seen.ever === null) {
-      throw new Error(
-        "no restart recorder on this page — this step only follows a restart step",
-      );
-    }
+    const { card } = await restartRecord(this.page);
     assert.equal(
-      seen.ever,
+      card,
       false,
-      `the restore card showed during kolu's own restart (ever: ${seen.ever}, now: ${seen.now})`,
-    );
-    assert.equal(
-      seen.now,
-      0,
-      `the restore card is shown after kolu's own restart (ever: ${seen.ever}, now: ${seen.now})`,
+      "the restore card showed during kolu's own restart",
     );
   },
 );

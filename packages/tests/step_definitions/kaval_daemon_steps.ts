@@ -23,77 +23,22 @@ import {
   identityChipSelector,
   openActiveHostDiagnostics,
 } from "../support/hostChip.ts";
+import {
+  armRestartRecorder,
+  restartRecord,
+  waitForRestartShown,
+} from "../support/kavalRestartRecorder.ts";
 import { APP_KEY, type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
-
-/** What the page showed since the restart was confirmed, latched in the page as
- *  `window.__kavalRestart`: `warming` once the restart screen
- *  (`daemon-warming`) was in the DOM, `card` once the restore card
- *  (`session-restore`) was. */
-interface RestartRecord {
-  warming: boolean;
-  card: boolean;
-}
-
-// A restart's end state equals its start state: the same terminals come back
-// under the same ids, and the daemon mark reads `connected` both before and
-// after. So no check after a restart means anything unless the page is first
-// seen to have SHOWN the restart — the confirm click resolves ~40 ms in, and
-// the page shows the restart only ~60 ms in. This recorder is armed just
-// before the confirm click and stays connected, so every later step can ask
-// both "did the restart show?" and "did the restore card ever show?".
-async function armRestartRecorder(world: KoluWorld): Promise<void> {
-  // No named function bindings inside evaluate (esbuild keepNames — see the
-  // toast recorder below); the observer callback is passed inline.
-  await world.page.evaluate(() => {
-    const state = window as unknown as {
-      __kavalRestart?: { warming: boolean; card: boolean };
-      __kavalRestartObserver?: MutationObserver;
-    };
-    state.__kavalRestartObserver?.disconnect();
-    const record = {
-      warming:
-        document.querySelector('[data-testid="daemon-warming"]') !== null,
-      card: document.querySelector('[data-testid="session-restore"]') !== null,
-    };
-    state.__kavalRestart = record;
-    const observer = new MutationObserver(() => {
-      if (document.querySelector('[data-testid="daemon-warming"]')) {
-        record.warming = true;
-      }
-      if (document.querySelector('[data-testid="session-restore"]')) {
-        record.card = true;
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    state.__kavalRestartObserver = observer;
-  });
-}
-
-/** The recorder's latches, or `null` when no restart step armed it. */
-async function readRestartRecord(
-  world: KoluWorld,
-): Promise<RestartRecord | null> {
-  return world.page.evaluate(
-    () =>
-      (window as unknown as { __kavalRestart?: RestartRecord })
-        .__kavalRestart ?? null,
-  );
-}
 
 /** Confirm the Restart kaval guard, then wait until the page has SHOWN the
  *  restart (the warming screen mounted). Shared by both restart steps, so no
- *  check after either can run against the state from before the restart. */
+ *  check after either can run against the state from before the restart (see
+ *  `support/kavalRestartRecorder.ts` for why that state is indistinguishable). */
 async function confirmRestartAndSeeIt(world: KoluWorld): Promise<void> {
-  await armRestartRecorder(world);
+  await armRestartRecorder(world.page);
   await world.page.locator('[data-testid="restart-kaval-confirm"]').click();
   try {
-    await world.page.waitForFunction(
-      () =>
-        (window as unknown as { __kavalRestart?: RestartRecord }).__kavalRestart
-          ?.warming === true,
-      undefined,
-      { timeout: POLL_TIMEOUT },
-    );
+    await waitForRestartShown(world.page, POLL_TIMEOUT);
   } catch (cause) {
     const shown = await world.page.evaluate(() => ({
       daemonStates: [...document.querySelectorAll("[data-daemon-state]")].map(
@@ -563,12 +508,10 @@ When(
 Then(
   "the warming canvas is shown while kaval restarts",
   async function (this: KoluWorld) {
-    const record = await readRestartRecord(this);
+    const { warming } = await restartRecord(this.page);
     assert.ok(
-      record?.warming === true,
-      record === null
-        ? "no restart recorder on this page — this step only follows a restart step"
-        : "the warming canvas was never shown while kaval restarted",
+      warming,
+      "the warming canvas was never shown while kaval restarted",
     );
   },
 );
@@ -632,10 +575,10 @@ Then("the daemon returns to running", async function (this: KoluWorld) {
   // The mark reads `connected` before the restart too, so this step means
   // nothing unless the page first showed the restart — the restart step
   // waited for that; refuse to run without it.
-  const record = await readRestartRecord(this);
-  if (record === null || !record.warming) {
+  const { warming } = await restartRecord(this.page);
+  if (!warming) {
     throw new Error(
-      "no restart was seen on this page — this step only follows a restart step",
+      "the page never showed the restart, so its end state proves nothing",
     );
   }
   // Quiet strip: the connected-state attribute lives on the Kaval mark inside
