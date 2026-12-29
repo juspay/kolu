@@ -62,7 +62,7 @@ export const removeNote = (id: string): void => {
  *  publish (debounce timer) and subscribe (event source) paths.
  *
  *  Cell + collection channels are surface-derived: `implementSurface`
- *  computes `"prefs:changed"`, `"notes:keys"`, and `"notes:<id>"` from
+ *  computes `"prefs:changed"`, `"notes:keys"`, and `"notes:key:<id>"` from
  *  the surface keys and wires them internally — no exports needed here. */
 export const autosaveChannel = (id: string) =>
   publisherChannel<{ noteId: string; noteTitle: string; savedAt: number }>(

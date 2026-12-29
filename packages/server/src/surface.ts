@@ -30,7 +30,7 @@
  *
  * Publisher channel names are framework-derived in two layers. Each surface
  * names its own channels by primitive: `<prim>:changed` for cells,
- * `<prim>:keys` + `<prim>:<key>` for collections,
+ * `<prim>:keys` + `<prim>:key:<key>` for collections,
  * `<prim>:<JSON.stringify(input)>` for events. `implementSurfaces` then
  * key-namespaces every name with its sibling key before it reaches the shared
  * publisher — so the wire publisher actually sees `kolu/preferences:changed`,

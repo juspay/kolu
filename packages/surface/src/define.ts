@@ -16,11 +16,11 @@
  *     manual primitives (`cellHandlers` etc.) still accept these.
  *
  * The framework owns publish channel naming: cells use `"<key>:changed"`,
- * collections use `"<key>:keys"` and `"<key>:" + String(k)`, events use
- * `"<key>:" + String(input)`. There are no per-entry overrides — if you
- * need a different on-disk persistence key (e.g. to land an existing
- * `Conf` store), use the consumer's `Conf` migration ladder, not a
- * framework override.
+ * collections use `"<key>:keys"`, `"<key>:deltas"`, and
+ * `"<key>:key:" + String(k)`, events use `"<key>:" + String(input)`. There are
+ * no per-entry overrides — if you need a different on-disk persistence key
+ * (e.g. to land an existing `Conf` store), use the consumer's `Conf` migration
+ * ladder, not a framework override.
  *
  * ── The two invariants this file exists to hold ────────────────────────
  *

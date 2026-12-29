@@ -22,15 +22,24 @@
  *      no `system/*` tag, exactly as the oRPC-era map contract carried none.
  */
 
-import { defineSurface, siblingTagPrefix } from "@kolu/surface/define";
-import { Schema } from "effect";
+import {
+  defineSurface,
+  siblingTagPrefix,
+  surfaceTag,
+} from "@kolu/surface/define";
+import { directDispatch } from "@kolu/surface/links/direct";
+import { Effect, Fiber, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import { defineSurfaceMap } from "./define";
 import {
   buildTestMap,
+  connected,
+  entrySurface,
   HostKeySchema,
   identityCodec,
+  makeEntry,
   makeRegistry,
+  settle,
   testFailureSchema,
 } from "./mapHarness.testlib";
 import { serveSurfaceMap } from "./server";
@@ -207,6 +216,71 @@ describe("serveSurfaceMap — route-set identity (D1)", () => {
     expect(Object.keys(served.handlers).sort()).toEqual(
       [...map.group.requests.keys()].sort(),
     );
+    served.dispose();
+  });
+});
+
+describe("serveSurfaceMap — entries channel namespacing (#1715)", () => {
+  it('an entries key literally "keys" does not alias the keyset channel', async () => {
+    const map = buildTestMap({
+      key: HostKeySchema,
+      entry: entrySurface,
+      codec: identityCodec,
+    });
+    const reg = makeRegistry();
+    const served = serveSurfaceMap(map, reg.registry);
+    const dispatch = directDispatch(served);
+    const keysTag = surfaceTag(map.tagPrefix, "entries", "keys");
+    const getTag = surfaceTag(map.tagPrefix, "entries", "get");
+
+    const collect = <A>(stream: Stream.Stream<A, unknown>) => {
+      const seen: A[] = [];
+      const fiber = Effect.runFork(
+        Stream.runForEach(stream, (value) =>
+          Effect.sync(() => {
+            seen.push(value);
+          }),
+        ),
+      );
+      return {
+        seen,
+        stop: () => Effect.runPromise(Fiber.interrupt(fiber)),
+      };
+    };
+
+    const keysSeen = collect<readonly string[]>(
+      dispatch.stream(keysTag) as Stream.Stream<readonly string[], unknown>,
+    );
+    const statusSeen = collect<unknown>(
+      dispatch.stream(getTag, { key: "keys" }) as Stream.Stream<
+        unknown,
+        unknown
+      >,
+    );
+
+    // Attach both streams before the member is born — a client may watch the
+    // membership and a key before either exists.
+    await settle();
+
+    reg.addSession(
+      identityCodec.decode("keys"),
+      makeEntry({ awaiting: 0, awaitingIds: [] }).dispatch,
+      connected(0),
+    );
+    await settle();
+
+    // The keyset stream carries only key arrays, including the member "keys";
+    // the per-key stream carries only that member's EntryStatus.
+    expect(keysSeen.seen.at(-1)).toEqual(["keys"]);
+    expect(keysSeen.seen.every(Array.isArray)).toBe(true);
+    expect(statusSeen.seen.at(-1)).toMatchObject({
+      kind: "connected",
+      clockOffset: 0,
+    });
+    expect(statusSeen.seen.some(Array.isArray)).toBe(false);
+
+    await keysSeen.stop();
+    await statusSeen.stop();
     served.dispose();
   });
 });
