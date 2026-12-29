@@ -265,24 +265,29 @@ Then(
 Then(
   "there should be {int} workspace switcher entries",
   async function (this: KoluWorld, expected: number) {
-    const entries = this.page.locator(DOCK_ROW_SELECTOR);
-    await this.page.waitForFunction(
-      ({ selector, count }) =>
-        document.querySelectorAll(selector).length === count,
-      { selector: DOCK_ROW_SELECTOR, count: expected },
-      // A DAEMON-DRIVEN WAIT, so it gets the daemon's budget: after a kaval
-      // restart the switcher is empty until padi has re-spawned the programs and
-      // the client's reseed lands. That is not a click's direct answer — the
-      // daemon's own wait allows 45s for a fresh spawn under CI load — and a
-      // fixed 15s here has already been outrun on a loaded shard.
-      { timeout: HYDRATION_TIMEOUT },
-    );
-    const actual = await entries.count();
-    assert.strictEqual(
-      actual,
-      expected,
-      `Expected ${expected} workspace switcher entries, got ${actual}`,
-    );
+    // The wait's own observation IS the answer. Counting the rows again after
+    // it is a check/use race: a kaval restart still tearing the old rows down
+    // turned a seen 2 into a read 0 (the same race `world.createTerminal`
+    // returns its observation to avoid).
+    await this.page
+      .waitForFunction(
+        ({ selector, count }) =>
+          document.querySelectorAll(selector).length === count,
+        { selector: DOCK_ROW_SELECTOR, count: expected },
+        // A DAEMON-DRIVEN WAIT, so it gets the daemon's budget: after a kaval
+        // restart the switcher is empty until padi has re-spawned the programs
+        // and the client's reseed lands. That is not a click's direct answer —
+        // the daemon's own wait allows 45s for a fresh spawn under CI load — and
+        // a fixed 15s here has already been outrun on a loaded shard.
+        { timeout: HYDRATION_TIMEOUT },
+      )
+      .catch(async (cause: unknown) => {
+        const actual = await this.page.locator(DOCK_ROW_SELECTOR).count();
+        throw new Error(
+          `Expected ${expected} workspace switcher entries, got ${actual}`,
+          { cause },
+        );
+      });
   },
 );
 

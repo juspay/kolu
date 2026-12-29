@@ -15088,6 +15088,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "d3db6796995ef8a5117e22a289cfed04c6fa16d1"
+    },
+    {
+      "revisionId": "revision-487cb53d88b16812fd06",
+      "scenarioKey": "scenario-72485355f5882279dd5f",
+      "feature": "features/session-restore.feature",
+      "scenario": "Restart kaval brings the session back by itself after an earlier Restore",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "da509992e68aeecd5aedc7c7593196efab7e1517ab8cb86f645b8ff05180ede6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "33846c231450ec69f2a24452d72bae9149daa1f6"
     }
   ]
 }
