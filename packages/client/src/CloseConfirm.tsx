@@ -12,19 +12,10 @@ import type { TerminalId } from "kolu-common/surface";
 import { type Component, createSignal, Show } from "solid-js";
 import { PrMarks } from "@kolu/solid-dockrow";
 import { prTooltip } from "@kolu/solid-dockrow/rowValues";
+import type { WorktreeRemovalEligibility } from "./terminal/useWorktreeOps";
 import { WorktreeIcon } from "./ui/Icons";
 import ModalDialog from "./ui/ModalDialog";
 import { surface } from "./ui/Surface";
-
-/** Whether the close dialog may offer worktree removal, as the host answered
- *  (`useWorktreeOps`' `worktreeRemovalFor`). `root` is the worktree's top
- *  folder — the one the dialog names and the removal acts on. A removal is
- *  withheld while another terminal on the host stands anywhere inside the
- *  worktree, or when the host could not say (`words` is why). */
-export type WorktreeRemovalEligibility =
-  | { eligible: true; root: string }
-  | { eligible: false; reason: "sharedWithOtherTerminals" }
-  | { eligible: false; reason: "checkFailed"; words: string };
 
 type WorktreeRemovalBlocker = Extract<
   WorktreeRemovalEligibility,
@@ -76,7 +67,7 @@ const CloseConfirm: Component<{
   /** The folder a removal would take, when one is offered. */
   const removableRoot = (): string | undefined => {
     const e = props.target?.worktreeRemoval;
-    return isWorktree() && e?.eligible ? e.root : undefined;
+    return e?.eligible ? e.root : undefined;
   };
   const canRemoveWorktree = () => removableRoot() !== undefined;
   const removalBlocker = (): WorktreeRemovalBlocker | undefined => {

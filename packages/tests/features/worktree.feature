@@ -140,7 +140,7 @@ Feature: Git worktree management
     When I set up a git repo at "/tmp/kolu-wt-shared-sub"
     And I add a git worktree at "/tmp/kolu-wt-shared-sub/.worktrees/sub-wt" in repo "/tmp/kolu-wt-shared-sub" on branch "sub-wt"
     And I run "mkdir -p /tmp/kolu-wt-shared-sub/.worktrees/sub-wt/src && cd /tmp/kolu-wt-shared-sub/.worktrees/sub-wt/src"
-    Then the header CWD should show "/src"
+    Then the header CWD should show "sub-wt/src"
     When I create a terminal
     And I run "cd /tmp/kolu-wt-shared-sub/.worktrees/sub-wt"
     Then the header should show a branch name
@@ -159,7 +159,7 @@ Feature: Git worktree management
     And I add a git worktree at "/tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt" in repo "/tmp/kolu-wt-remove-sub" on branch "remove-sub-wt"
     When I create a terminal
     And I run "mkdir -p /tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt/src && cd /tmp/kolu-wt-remove-sub/.worktrees/remove-sub-wt/src"
-    Then the header CWD should show "/src"
+    Then the header CWD should show "remove-sub-wt/src"
     And the header should show a branch name
     Given I note the workspace switcher entry count
     When I open the command palette

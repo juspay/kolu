@@ -1,11 +1,10 @@
 /** Worktree operations — create and remove git worktrees with associated terminals. */
 
-import { sleepingArm } from "@kolu/padi-client/surface";
+import { sleepingArm, type TerminalMetadata } from "@kolu/padi-client/surface";
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
 import { toast } from "solid-sonner";
-import type { WorktreeRemovalEligibility } from "../CloseConfirm";
 import type { UiAction } from "../runAction";
 import { activePadiRpc } from "../wire";
 import type {
@@ -13,6 +12,16 @@ import type {
   TerminalDiscardFailed,
 } from "./useTerminalCrud";
 import type { TerminalStore } from "./useTerminalStore";
+
+/** Whether the close dialog may offer worktree removal, as the host answered.
+ *  `root` is the worktree's top folder — the one the dialog names and the
+ *  removal acts on. A removal is withheld while another terminal on the host
+ *  stands anywhere inside the worktree, or when the host could not say
+ *  (`words` is why). */
+export type WorktreeRemovalEligibility =
+  | { eligible: true; root: string }
+  | { eligible: false; reason: "sharedWithOtherTerminals" }
+  | { eligible: false; reason: "checkFailed"; words: string };
 
 /** WHETHER CLOSING A FAMILY MAY REMOVE ITS WORKTREE, from the host's answer.
  *  `standing` is every terminal the host says stands inside `worktreeRoot`
@@ -107,21 +116,25 @@ export function useWorktreeOps(deps: {
 
   /** What the close dialog may offer for `id`'s worktree — asked of the host
    *  (`git.worktreeTerminals`), which sees every terminal on it at any depth
-   *  inside the worktree, asleep ones too, by real path. `undefined`, with no
-   *  call, for a terminal that is not in a resolved linked worktree. A failed
-   *  ask is `checkFailed` with its words: unknown keeps the worktree. */
+   *  inside the worktree, asleep ones too, by real path. `meta` is the
+   *  snapshot the dialog shows: the folder it names and the `root` this
+   *  answers are the one value, read once. `undefined`, with no call, for a
+   *  terminal that is not in a resolved linked worktree. A failed ask is
+   *  `checkFailed` with its words: unknown keeps the worktree. */
   function worktreeRemovalFor(
     id: TerminalId,
+    meta: TerminalMetadata,
   ): UiAction<WorktreeRemovalEligibility | undefined> {
     return Effect.suspend(() => {
-      const git = store.getMetadata(id)?.git;
-      if (git?.kind !== "repo" || !git.info.isWorktree)
+      const git = meta.git;
+      if (git.kind !== "repo" || !git.info.isWorktree)
         return Effect.succeed(undefined);
       const worktreeRoot = git.info.repoRoot;
+      const family = store.getTilePaneIds(id);
       return activePadiRpc.git.worktreeTerminals({ worktreeRoot }).pipe(
         Effect.map(
           ({ ids }): WorktreeRemovalEligibility =>
-            worktreeRemovalOf(worktreeRoot, ids, store.getTilePaneIds(id)),
+            worktreeRemovalOf(worktreeRoot, ids, family),
         ),
         Effect.catch((err) =>
           Effect.succeed<WorktreeRemovalEligibility>({
