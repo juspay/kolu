@@ -452,7 +452,8 @@ export function listIsAuthoritative(): boolean {
 }
 
 /** The ACTIVE host's standing-and-list reading (`HostWire.listIsCensus`) with NO
- *  liveness leg: the list holds every id the host's roster names, as last heard.
+ *  liveness leg: the roster, as last heard, says `established`, and the list has
+ *  answered and holds every id the roster names.
  *  {@link listIsAuthoritative} conjoins it with {@link daemonConnected}; a reader
  *  that floors on liveness itself (the canvas resolver's `channelLive`) reads
  *  this half alone. `false` while no host scope is active.

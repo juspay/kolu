@@ -98,11 +98,12 @@
  *      would spawn/restore into the daemon the recycle is about to kill
  *      (terminal creation must wait for `connected`).
  *    - with no tile on screen, `connecting` beats `empty` until the list is the
- *      host's CENSUS (`listIsCensus`, floored on `channelLive`) and every record it names has
- *      arrived. An empty list is "no terminals" only when the host says it is
- *      complete: right after a restart the status reads `connected` while the
- *      list is still empty and the roster still `settling`, and reading that
- *      as `empty` flashed the welcome and its restore card for a few frames. */
+ *      host's CENSUS (`listIsCensus`, floored on `channelLive`) and every
+ *      record it names has arrived. An empty list is "no terminals" only when
+ *      the host says it is complete: right after a restart the status reads
+ *      `connected` while the list is still empty and the roster still
+ *      `settling`, and reading that as `empty` flashed the welcome and its
+ *      restore card for a few frames. */
 
 import type { DaemonState } from "@kolu/padi-client/surface";
 import type { ConnectPhase } from "kolu-common/surfacesWithPadi";
@@ -525,27 +526,28 @@ function resolvePrecedence(facts: CanvasFacts): Precedence {
         },
       )
       .with({ entry: "connected" }, (f): Precedence => {
+        // The ONE boot clock this arm runs, for whichever leg is unsettled — built only where a
+        // tag uses it. A connected fact carries no connect phase → the handshake/local cell; and
+        // no connection-cell narration either, an absence that is a fact about this ARM, not
+        // about the link, so no reason.
+        const bootClock = (leg: StalledLeg): AccruingBootTag => ({
+          accrual: "accrue",
+          leg,
+          ceiling: ceilingFor(f.isLocalHost, undefined),
+          phase: undefined,
+          log: NO_LOG_LINES,
+          logAbsence: undefined,
+          quiet: undefined,
+        });
         // A connected entry ALWAYS reaches its workspace/down/empty surface. The loading gate
         // still covers a connected entry whose session/list or daemon-status leg has not produced
         // its first value (#1034) — a BOOT overlay (Hole B): a hung session leg past the ceiling
         // escapes even though the daemon leg delivered. Leg = `session` if the session/list is
         // what's pending, else `daemon`.
         if (f.isLoading || f.daemonPending) {
-          const leg: StalledLeg = f.isLoading ? "session" : "daemon";
           return {
             mode: { kind: "connecting" },
-            tag: {
-              accrual: "accrue",
-              // A connected fact carries no connect phase → the handshake/local cell.
-              leg,
-              ceiling: ceilingFor(f.isLocalHost, undefined),
-              // A connected fact carries no connection-cell narration either — and its
-              // absence is a fact about this ARM, not about the link, so no reason.
-              phase: undefined,
-              log: NO_LOG_LINES,
-              logAbsence: undefined,
-              quiet: undefined,
-            },
+            tag: bootClock(f.isLoading ? "session" : "daemon"),
           };
         }
         // `down` and `warming` arrive ALREADY floored on channel liveness at their source
@@ -581,25 +583,16 @@ function resolvePrecedence(facts: CanvasFacts): Precedence {
         // is what escapes it, off the tag alone, so the mode below is free to be the honest
         // one for the tiles that ARE composed.
         //
-        // The clock is spelled ONCE, and built only where a tag uses it: the `session`-leg
-        // tag for records still arriving and for the hold on a list that is not yet the
-        // host's census (below). The per-terminal record and the list itself ride the host's
-        // session/list leg, and a fresh boot is what re-runs it — the same recovery the
-        // loading gate above hands a session that never produced its first value.
-        const sessionClock = (): AccruingBootTag => ({
-          accrual: "accrue",
-          leg: "session",
-          ceiling: ceilingFor(f.isLocalHost, undefined),
-          phase: undefined,
-          log: NO_LOG_LINES,
-          logAbsence: undefined,
-          quiet: undefined,
-        });
+        // Records still arriving, and a list not yet the host's census (below), run the
+        // `session` leg of {@link bootClock}: the per-terminal record and the list itself ride
+        // the host's session/list leg, and a fresh boot is what re-runs it — the same recovery
+        // the loading gate above hands a session that never produced its first value.
+        //
         // Terminals on screen → show them. SETTLED unless records are still arriving over a
-        // live channel, in which case the same surface carries the clock (above).
+        // live channel, in which case the same surface carries the clock.
         if (f.terminalCount > 0) {
           return f.recordsAwaited > 0 && f.channelLive
-            ? { mode: { kind: "workspace" }, tag: sessionClock() }
+            ? { mode: { kind: "workspace" }, tag: bootClock("session") }
             : clear({ kind: "workspace" });
         }
         // No tile composed yet, and the emptiness is not yet the host's word → hold
@@ -613,7 +606,7 @@ function resolvePrecedence(facts: CanvasFacts): Precedence {
         // (`awaited` 0, the list the census, no live tile), so it reaches `empty` as it should.
         if (f.recordsAwaited > 0 || !f.listIsCensus) {
           return f.channelLive
-            ? { mode: { kind: "connecting" }, tag: sessionClock() }
+            ? { mode: { kind: "connecting" }, tag: bootClock("session") }
             : retain({ kind: "connecting" });
         }
         // `empty` is a settled surface → CLEAR — and only over a live channel, since a
