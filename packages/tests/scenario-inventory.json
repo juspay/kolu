@@ -15064,6 +15064,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "9b4addfcbae18ea885536322a8c64745182c0b07"
+    },
+    {
+      "revisionId": "revision-54c2127f875cdf2d5c2f",
+      "scenarioKey": "scenario-3bf6b4c769fd788ac39a",
+      "feature": "features/worktree.feature",
+      "scenario": "Remove option is hidden when another terminal is in a subfolder of the worktree",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "75bdb86f3f64120f6599c9793669cfa10a07c105171d77ce273ea5afb2219f33",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "d3db6796995ef8a5117e22a289cfed04c6fa16d1"
+    },
+    {
+      "revisionId": "revision-7d209676fd73621ded7f",
+      "scenarioKey": "scenario-52568f94cb8451a9ff9e",
+      "feature": "features/worktree.feature",
+      "scenario": "Removing the worktree works from a subfolder of it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "306594896fea684ec2dd64b63f2b327271ee457996f7621afea5024cf0d20c02",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "d3db6796995ef8a5117e22a289cfed04c6fa16d1"
     }
   ]
 }
