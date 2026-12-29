@@ -5,17 +5,22 @@
  * provider calls these functions and bridges results into its event system.
  */
 
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { WatchAsker } from "kolu-io";
 import type { Logger } from "kolu-shared";
 import type { SimpleGit } from "simple-git";
-import { backgroundGit } from "./background.ts";
+import { backgroundGit, backgroundGitEnv } from "./background.ts";
 import { watchGitConfig } from "./config-watcher.ts";
 import { watchCwdForGitDir } from "./cwd-git-watcher.ts";
 import { err, type GitResult, ok } from "./errors.ts";
+import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
 import { watchGitHead } from "./head-watcher.ts";
 import type { GitInfo } from "./schemas.ts";
+
+const execFileAsync = promisify(execFile);
 
 /** Strip embedded credentials (`https://user:token@host/…` → `https://host/…`)
  *  before a remote URL is persisted or published. scp-style `git@host:path`
@@ -65,13 +70,53 @@ export function hasGitDir(cwd: string): boolean {
   }
 }
 
+/** The main checkout of a repository whose git dir is NOT a `.git` inside it:
+ *  a submodule, or a `git init --separate-git-dir`. The git dir's parent is
+ *  some other folder, and for a submodule it is inside the parent project's
+ *  `.git`, where git answers for the wrong repository.
+ *
+ *  From inside that checkout git names it. From one of its linked worktrees
+ *  the git dir's own `core.worktree` does, which a submodule always has. A
+ *  separate git dir records none, so there the answer is the git dir itself,
+ *  which is how `git worktree list` names it too. */
+async function checkoutOfDetachedGitDir(
+  git: SimpleGit,
+  cwd: string,
+  commonDir: string,
+): Promise<string> {
+  const gitDir = await fs.promises.realpath(
+    path.resolve(cwd, (await git.raw(["rev-parse", "--git-dir"])).trim()),
+  );
+  if (gitDir === commonDir)
+    return (await git.revparse(["--show-toplevel"])).trim();
+  // Asked FROM the git dir: with `extensions.worktreeConfig` the setting is in
+  // the main checkout's own config, which a linked worktree does not read.
+  const { stdout } = await execFileAsync(
+    "git",
+    ["config", "--default", "", "--get", "core.worktree"],
+    {
+      cwd: commonDir,
+      encoding: "utf-8",
+      env: backgroundGitEnv(),
+      timeout: GIT_QUERY_TIMEOUT_MS,
+    },
+  );
+  const configured = stdout.trim();
+  if (configured === "") return commonDir;
+  // Relative to the git dir, as git reads it.
+  return fs.promises.realpath(path.resolve(commonDir, configured));
+}
+
 /** THE REPOSITORY'S ROOT, by kolu's one rule — the folder the shared git
  *  dir (`--git-common-dir`) belongs to, symlinks resolved. For a checkout or
  *  any of its linked worktrees that is the main checkout's folder; for a bare
  *  repository it is the repository itself (`/foo.git`), or the folder holding
- *  a bare `.git`. What `resolveGitInfo` calls `mainRepoRoot`, and what a
- *  branch's checkout is answered against ({@link branchCheckout}), so two
- *  spellings of one repository name one root. Throws what git throws. */
+ *  a bare `.git`. A submodule's git dir lives in its parent project
+ *  (`/super/.git/modules/lib`), so its folder is asked of git, never read off
+ *  that path ({@link checkoutOfDetachedGitDir}). What `resolveGitInfo` calls
+ *  `mainRepoRoot`, and what a branch's checkout is answered against
+ *  ({@link branchCheckout}), so two spellings of one repository name one root.
+ *  Throws what git throws. */
 export async function repositoryRootOf(
   git: SimpleGit,
   cwd: string,
@@ -90,7 +135,15 @@ export async function repositoryRootOf(
       (await git.raw(["rev-parse", "--git-common-dir"])).trim(),
     ),
   );
-  if (!bare) return { root: path.dirname(commonDir), bare, commonDir };
+  if (!bare)
+    return {
+      root:
+        path.basename(commonDir) === ".git"
+          ? path.dirname(commonDir)
+          : await checkoutOfDetachedGitDir(git, cwd, commonDir),
+      bare,
+      commonDir,
+    };
   // Three shapes of a bare repository:
   //   /proj/.git        → root /proj
   //   /foo.git          → root /foo.git

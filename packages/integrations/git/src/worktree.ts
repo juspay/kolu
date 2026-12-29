@@ -12,13 +12,13 @@ import { simpleGit } from "simple-git";
 import { branchCheckout } from "./branch-checkout.ts";
 import { err, type GitResult, ok } from "./errors.ts";
 import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
+import { repositoryRootOf } from "./resolve.ts";
 import type { WorktreePushed, WorktreeRetireWhy } from "./schemas.ts";
 
-/** Resolve the main repo root from any path inside a repo (including worktrees). */
+/** Resolve the main repo root from any path inside a repo (including worktrees),
+ *  by the one rule `resolveGitInfo` names a repository with. */
 async function resolveMainRepoRoot(repoPath: string): Promise<string> {
-  const git = simpleGit(repoPath);
-  const gitCommonDir = (await git.revparse(["--git-common-dir"])).trim();
-  return path.dirname(fs.realpathSync(path.resolve(repoPath, gitCommonDir)));
+  return (await repositoryRootOf(simpleGit(repoPath), repoPath)).root;
 }
 
 /** Detect the default branch name on the remote (e.g. "main" or "master"). */
