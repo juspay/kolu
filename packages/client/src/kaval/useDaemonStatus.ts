@@ -407,10 +407,13 @@ export function daemonConnected(): boolean {
 
 /** Whether the ACTIVE host's terminal LIST can be trusted as a COMPLETE census —
  *  its membership has reconciled, not merely "a first frame arrived". The one
- *  named fact two consumers gate on: `useDeepLinks`'s gone-verdict (a terminal
- *  absent from a non-authoritative list is NOT-YET, never "gone" — #1900) and
+ *  named fact three consumers gate on: `useDeepLinks`'s gone-verdict (a terminal
+ *  absent from a non-authoritative list is NOT-YET, never "gone" — #1900),
  *  `useActiveReconcile`'s promote-on-departure eviction (a departure seen while
- *  the list isn't authoritative is the server's doing, not a user close).
+ *  the list isn't authoritative is the server's doing, not a user close), and
+ *  the canvas's `empty` surface (`useCanvasMode` — an empty list that is not the
+ *  census holds `connecting`, so a restart never flashes the welcome and its
+ *  restore card before the terminals come back).
  *
  *  IT IS PADI'S OWN ANSWER NOW (`padiSurface` 7.4's `roster` cell), which is the
  *  #1902 marker this used to approximate with `daemonConnected()` and a

@@ -48,6 +48,7 @@ import {
   daemonWarming,
   downState,
   isActiveHostLocal,
+  listIsAuthoritative,
   localDaemonStatus,
 } from "./useDaemonStatus";
 
@@ -177,6 +178,7 @@ export function canvasMode(deps: {
         daemonState: localDaemonStatus()?.state,
         terminalCount: deps.terminalCount(),
         recordsAwaited: deps.recordsAwaited(),
+        listAuthoritative: listIsAuthoritative(),
         channelLive: daemonChannelLive(),
       };
       break;

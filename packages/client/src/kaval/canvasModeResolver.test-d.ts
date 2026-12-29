@@ -40,6 +40,7 @@ const connected: CanvasFacts = {
   daemonState,
   terminalCount: 1,
   recordsAwaited: 0,
+  listAuthoritative: true,
   channelLive: true,
 };
 void connected;
@@ -56,6 +57,7 @@ const connectedWithPhase: CanvasFacts = {
   daemonState,
   terminalCount: 1,
   recordsAwaited: 0,
+  listAuthoritative: true,
   channelLive: true,
   // @ts-expect-error — `connectPhase` does not exist on the connected arm (A'): the overlay
   // cannot be routed while the map reports the host connected.
@@ -73,6 +75,7 @@ const connectedArm: Extract<CanvasFacts, { entry: "connected" }> = {
   daemonState,
   terminalCount: 1,
   recordsAwaited: 0,
+  listAuthoritative: true,
   channelLive: true,
 };
 // @ts-expect-error — `connectPhase` does not exist on the connected arm.

@@ -56,6 +56,7 @@ function connected(
     daemonState: "connected",
     terminalCount: 1,
     recordsAwaited: 0,
+    listAuthoritative: true,
     channelLive: true,
     ...overrides,
   };
@@ -366,6 +367,65 @@ describe("resolveCanvasMode connected-arm precedence (#1034)", () => {
     });
     expect(mode(connected({ channelLive: true, terminalCount: 0 }))).toEqual({
       kind: "empty",
+    });
+  });
+});
+
+describe("resolveCanvasMode — an empty list is `empty` only when it is the host's census", () => {
+  // Right after a Restart kaval the status reads `connected` while the key list is
+  // still empty and the roster still `settling`. Reading that list as "no terminals"
+  // painted the welcome and its restore card for a few frames before the restored
+  // terminals arrived.
+  const notCensus = connected({
+    terminalCount: 0,
+    recordsAwaited: 0,
+    listAuthoritative: false,
+  });
+
+  it("holds `connecting` on the session clock while the list is not yet the census", () => {
+    expect(mode(notCensus)).toEqual({ kind: "connecting" });
+    expect(tag(notCensus)).toEqual({
+      accrual: "accrue",
+      leg: "session",
+      ceiling: "local",
+      phase: undefined,
+      log: [],
+      logAbsence: undefined,
+      quiet: undefined,
+    });
+  });
+
+  it("over a DEAD channel the same hold is retained, never timed", () => {
+    const blind = connected({
+      terminalCount: 0,
+      recordsAwaited: 0,
+      listAuthoritative: false,
+      channelLive: false,
+    });
+    expect(mode(blind)).toEqual({ kind: "connecting" });
+    expect(tag(blind)).toEqual({ accrual: "retain" });
+  });
+
+  it("reaches `empty` once the list IS the census", () => {
+    const census = connected({
+      terminalCount: 0,
+      recordsAwaited: 0,
+      listAuthoritative: true,
+    });
+    expect(mode(census)).toEqual({ kind: "empty" });
+    expect(tag(census)).toEqual({ accrual: "clear" });
+  });
+
+  it("leaves tiles on screen alone — the workspace does not wait for the census", () => {
+    const tiles = connected({ terminalCount: 2, listAuthoritative: false });
+    expect(mode(tiles)).toEqual({ kind: "workspace" });
+    expect(tag(tiles)).toEqual({ accrual: "clear" });
+  });
+
+  it("a list that never becomes the census escapes to the boot-stalled card on the client session leg", () => {
+    expect(mode(notCensus, true)).toEqual({
+      kind: "boot-stalled",
+      recovery: { via: "client", leg: "session" },
     });
   });
 });

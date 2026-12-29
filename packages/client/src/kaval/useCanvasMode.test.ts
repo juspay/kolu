@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
   // floor's input. Live by default: every pin below is about a boot that genuinely
   // stalled, not about a browser that lost the server; the outage pins flip this one flag.
   mapLive: true,
+  // The connected-arm facts the census pins below flip; benign elsewhere.
+  daemonPending: true,
+  listAuthoritative: true,
 }));
 
 vi.mock("../wire", () => ({
@@ -58,12 +61,13 @@ vi.mock("./useDaemonStatus", () => ({
     h.mapLive || h.entryKind === "not-a-member"
       ? { kind: h.entryKind }
       : { kind: "unobservable", published: h.entryKind },
-  daemonStatusPending: () => true,
+  daemonStatusPending: () => h.daemonPending,
   isActiveHostLocal: () => h.local,
   // connected-arm-only accessors — unread on the not-a-member arm, benign stubs:
   daemonChannelLive: () => true,
   daemonWarming: () => false,
   downState: () => undefined,
+  listIsAuthoritative: () => h.listAuthoritative,
   localDaemonStatus: () => undefined,
 }));
 
@@ -93,6 +97,8 @@ beforeEach(() => {
   h.local = true;
   h.connInfo = undefined;
   h.mapLive = true;
+  h.daemonPending = true;
+  h.listAuthoritative = true;
 });
 
 describe("canvasMode — Hole A membership stall escapes past the deadline (codex-debate F1)", () => {
