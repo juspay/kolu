@@ -105,7 +105,6 @@ vi.mock("./useTerminalStore", () => {
       reset: vi.fn(),
       setActiveSilently: vi.fn(),
       getDisplayInfo: () => undefined,
-      isWorktreeShared: () => false,
     }),
   };
 });

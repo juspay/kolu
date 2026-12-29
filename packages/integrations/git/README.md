@@ -25,7 +25,7 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 | Module         | Exports                                                                           | Purpose                                                                  |
 | -------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `schemas.ts`   | `GitInfoSchema`, `GitDiffOutputSchema`, etc.                                      | Effect Schema definitions (re-exported by `kolu-common`)                 |
-| `resolve.ts`   | `resolveGitInfo`, `repositoryRootOf`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `subscribeGitInfo` | Repo context resolution (`GitInfo.isBare` says the root has no working tree) + `.git/HEAD` watching + combined subscribe loop |
+| `resolve.ts`   | `resolveGitInfo`, `repositoryRootOf`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `subscribeGitInfo` | Repo context resolution + `.git/HEAD` watching + combined subscribe loop. `GitInfo` says where the CHECKOUT is, never where the asker stands: the same answer from any subfolder (see below) |
 | `branch-checkout.ts` | `branchCheckout`, `subscribeBranchCheckout`, `parseWorktreeList` | Where a BRANCH is checked out: the repository's root and the worktree holding it (or none), re-read when HEAD moves in any checkout listed last, a worktree is cut or removed, or the path becomes a repository; an answer that is no listing keeps every watcher, and an `unavailable` one is asked again on a spaced timer (its dedup predicate, `branchCheckoutEqual`, sits with the others in `equals.ts`) |
 | `worktree.ts`  | `worktreeCreate`, `worktreeRemove`, `worktreeCheck`, `worktreeRetire`, `detectDefaultBranch` | Worktree lifecycle, and the careful unforced removal a merged work's folder gets |
 | `review.ts`    | `getStatus`, `getDiff`, `parseNameStatus`                                         | Diff review (local + branch modes)                                       |
@@ -39,9 +39,16 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 
 ## The careful removal
 
-`worktreeRemove` is the canvas's human verb and is forced: a person pressed
-the button. `worktreeCheck` and `worktreeRetire` are kolu's own, run when a
-merged work's folder is about to go, and neither passes `--force`.
+`worktreeRemove(worktreeRoot)` is the close dialog's human verb and is
+forced: a person pressed the button. It takes a linked worktree's top folder
+(`GitInfo.repoRoot`) as an absolute path, and refuses a relative one before
+running anything, because git matches a relative name by the tail of any
+worktree's path. Given an absolute path, git itself refuses anything but a
+worktree's top — a subfolder, the main checkout — before anything is removed,
+branch included. It does not ask who
+stands in the folder: padi's `git.worktreeRemove` handler refuses first while
+a terminal is inside. `worktreeCheck` and `worktreeRetire` are kolu's own, run
+when a merged work's folder is about to go, and neither passes `--force`.
 
 - **`worktreeCheck(repoPath, branch, pushed)`** asks git where the branch is
   checked out NOW (never a caller's path) and answers `absent`, `kept` with a
@@ -57,6 +64,18 @@ merged work's folder is about to go, and neither passes `--force`.
   `git update-ref -d refs/heads/<branch> <head>`, so a branch that moved is
   left alone, and a deleted branch's `branch.<name>` config section goes with
   it.
+
+## What `GitInfo` says
+
+| Field | What it is |
+| --- | --- |
+| `repoRoot` | The top folder of the checkout the folder is in: a linked worktree's own folder, a plain repository's folder, or the repository itself when bare |
+| `mainRepoRoot` | The repository's root by `repositoryRootOf`: the main checkout for a linked worktree, else `repoRoot` |
+| `isWorktree` | `repoRoot` is a linked worktree (`repoRoot !== mainRepoRoot`) |
+| `isBare` | No working tree at `repoRoot`, so the Code tab reads the folder from disk |
+| `repoName`, `branch`, `remoteUrl` | The repository's name, HEAD's branch, and `origin` with credentials stripped (or null) |
+
+The folder that was asked about is not a field: a terminal's `cwd` says it.
 
 ## Who asked for a watch
 

@@ -165,9 +165,9 @@ export const recordName = (record: PadiTerminal | undefined): string => {
 /** WHERE THE TERMINAL IS WORKING, off the git fact padi already resolved for
  *  it — the TOP FOLDER of its worktree (`repoRoot`: for a linked worktree,
  *  the worktree's own folder; for a plain repository, the repository's), the
- *  folder a work's `.waterfall/` files are listed from. Not `worktreePath`,
- *  which is the directory the reading was asked about: a terminal first read
- *  in a subfolder would have pinned the work to that subfolder.
+ *  folder a work's `.waterfall/` files are listed from. Not the terminal's
+ *  `cwd`: a terminal first read in a subfolder would have pinned the work to
+ *  that subfolder.
  *
  *  `null` for every case that is not a resolved repository (`unresolved`,
  *  `none`, a dormant record): "nobody has looked" and "it is in no repo" are

@@ -53,7 +53,6 @@ const repo = (
       info: {
         repoRoot: `${mainRepoRoot}/.worktrees/${branch}`,
         repoName,
-        worktreePath: `${mainRepoRoot}/.worktrees/${branch}`,
         branch,
         isWorktree: true,
         mainRepoRoot,

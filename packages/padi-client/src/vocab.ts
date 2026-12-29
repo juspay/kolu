@@ -1115,6 +1115,27 @@ export function backfillGitFact(
   return t;
 }
 
+/** Drop `git.info.worktreePath` from a saved terminal from before the git fact
+ *  stopped carrying it (#2519). It held the folder the terminal stood in,
+ *  under a name that read as the worktree's root — the terminal's `cwd` says
+ *  the first, `repoRoot` the second. Runs AFTER `backfillGitFact`, which
+ *  shapes an old bare `GitInfo` into the `repo` arm first. Presence-keyed and
+ *  idempotent: a `none` / `unresolved` fact, a `repo` whose info has no such
+ *  key, and a malformed `git` (left for the schema to refuse) pass through
+ *  untouched. */
+export function backfillWorktreePath(
+  t: Record<string, unknown>,
+): Record<string, unknown> {
+  const git = t.git;
+  if (!git || typeof git !== "object") return t;
+  const fact = git as Record<string, unknown>;
+  if (fact.kind !== "repo") return t;
+  const info = fact.info;
+  if (!info || typeof info !== "object" || !("worktreePath" in info)) return t;
+  const { worktreePath: _dropped, ...rest } = info as Record<string, unknown>;
+  return { ...t, git: { ...fact, info: rest } };
+}
+
 /** Backfill `location = { kind: "local" }` on a saved terminal from before
  *  `location` became a required field (#1398). Every terminal that could have
  *  been persisted before then was an in-process (local) PTY — remote terminals
@@ -1309,7 +1330,9 @@ export function backfillSavedTerminal(
       backfillRestoreTargetArgv(
         backfillSnapshotCutover(
           backfillTerminalState(
-            backfillLocation(backfillGitFact(backfillRemoteUrl(t))),
+            backfillLocation(
+              backfillWorktreePath(backfillGitFact(backfillRemoteUrl(t))),
+            ),
           ),
         ),
       ),

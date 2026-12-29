@@ -61,7 +61,6 @@ describe("createPreviewModel", () => {
           info: {
             repoRoot: "/home/u/code/kolu",
             repoName: "kolu",
-            worktreePath: "/home/u/code/kolu",
             branch: "main",
             isWorktree: false,
             mainRepoRoot: "/home/u/code/kolu",

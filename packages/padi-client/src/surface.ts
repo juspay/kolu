@@ -137,6 +137,7 @@ import {
   AgentModelsUnavailable,
   FsGitReadErrorSchema,
   GitBaseReadErrorSchema,
+  GitFailed,
   KavalContractSkew,
   KavalNotReplaced,
   PreviewTooLarge,
@@ -148,6 +149,7 @@ import {
   TranscriptNotFound,
   WatchSubscriptionNotFound,
   WorktreeCreateErrorSchema,
+  WorktreeRemoveErrorSchema,
 } from "./errors.ts";
 import {
   DEFAULT_NEW_TERMINAL_POLICY,
@@ -968,8 +970,24 @@ export * from "./transcriptSchema.ts";
  *  against an older padi fails the minor rule and drains it first, and an
  *  older binder against a newer padi is build-mismatched and drained by the
  *  build axis, so no client schema without the tag ever reads it. kaval and
- *  its contract are untouched. */
-export const PADI_SURFACE_VERSION = "7.22";
+ *  its contract are untouched.
+ *
+ *  7.23 (minor) — THE HOST SAYS WHO IS IN A WORKTREE, AND KEEPS IT. A new
+ *  member, `git.worktreeTerminals` (`{ worktreeRoot }` → `{ ids }`): every
+ *  terminal on this host standing anywhere inside the worktree, in any arm,
+ *  by real path — the close dialog's removal guard. `git.worktreeRemove`'s
+ *  input is reshaped to `{ worktreeRoot }` (the 4.5 class) and its declared
+ *  error widens with `WorktreeInUse` (the 7.22 class): padi refuses by itself
+ *  to remove a worktree a terminal is in, removes the real path it checked,
+ *  and answers a gone folder with the already-declared `FileGone` instead of
+ *  asking git. And the record's `git` fact loses
+ *  `worktreePath`, the folder the reading was asked about under a name that
+ *  read as the worktree's root (#2519) — the terminal's `cwd` says the first,
+ *  `repoRoot` the second. A newer reader ignores the key from an older padi;
+ *  an older binder against a newer padi is build-mismatched and drained by
+ *  the build axis; an older GATE-ONLY face meets a loud decode refusal on the
+ *  record (the 5.10 caveat). Kept a minor, as 5.10 was. */
+export const PADI_SURFACE_VERSION = "7.23";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -2506,6 +2524,18 @@ export const PadiRepoRootForTerminalOutputSchema = Schema.Struct({
   repoRoot: Schema.NullOr(Schema.String),
 });
 
+/** `git.worktreeTerminals` — which terminals on this host stand anywhere
+ *  inside a worktree: at `worktreeRoot`, in a subfolder of it, or in a
+ *  repository nested in it, in every arm, compared by real path. A folder
+ *  that is gone answers no ids. Its schemas live here, not in `kolu-git`:
+ *  the git package knows folders, never terminal ids. */
+export const PadiWorktreeTerminalsInputSchema = Schema.Struct({
+  worktreeRoot: Schema.String,
+});
+export const PadiWorktreeTerminalsOutputSchema = Schema.Struct({
+  ids: Schema.Array(TerminalIdSchema),
+});
+
 export const PadiPreviewReadOutputSchema = Schema.Struct({
   /** HTTP status — `200` | `206` (ranged) | `400` | `403` | `404` | `416` |
    *  `500`, verbatim from `serveFile`. */
@@ -3197,9 +3227,21 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         output: WorktreeCreateOutputSchema,
         error: WorktreeCreateErrorSchema,
       },
+      /** Remove a linked worktree and its local branch, `--force`. padi
+       *  resolves `worktreeRoot` once and acts on that real path: `FileGone`
+       *  when it is gone (git is never asked), `WorktreeInUse` while any
+       *  terminal on this host stands inside it. Given that absolute path,
+       *  git itself refuses a folder that is not a worktree's top. */
       worktreeRemove: {
         input: WorktreeRemoveInputSchema,
-        error: FsGitReadErrorSchema,
+        error: WorktreeRemoveErrorSchema,
+      },
+      /** Who stands in a worktree — the close dialog asks before it offers
+       *  removal. See {@link PadiWorktreeTerminalsInputSchema}. */
+      worktreeTerminals: {
+        input: PadiWorktreeTerminalsInputSchema,
+        output: PadiWorktreeTerminalsOutputSchema,
+        error: GitFailed,
       },
       /** THE ONE CAREFUL ACTION A WORK'S MACHINE LEARNS, when a merged work's
        *  folder is about to go: remove the branch's worktree if nothing in it

@@ -370,7 +370,6 @@ describe("gitInfoEqual", () => {
   const info: GitInfo = {
     repoRoot: "/home/user/repo",
     repoName: "repo",
-    worktreePath: "/home/user/repo",
     branch: "main",
     isWorktree: false,
     mainRepoRoot: "/home/user/repo",
@@ -399,7 +398,6 @@ describe("gitInfoEqual", () => {
   it.each([
     { field: "repoRoot", value: "/other" },
     { field: "branch", value: "develop" },
-    { field: "worktreePath", value: "/other" },
     // remoteUrl is compared so a `git remote set-url` re-triggers the
     // downstream forge dispatch.
     { field: "remoteUrl", value: "https://github.com/o/r.git" },
@@ -493,6 +491,25 @@ describe("resolveGitInfo", () => {
     if (!result.ok) return;
     expect(result.value.repoRoot).toBe(fs.realpathSync(dir));
     expect(result.value.branch).toBe("main");
+  });
+
+  it("answers the same from a subfolder of a linked worktree as from its root", async () => {
+    // The git fact says where the CHECKOUT is, never where the asker stands
+    // (#2519): a field that differed between the two is a field a reader
+    // could take for the worktree's root.
+    const { git } = await initRepo("wt-sub-repo");
+    const worktreeDir = path.join(tmpDir, "wt-sub-feature");
+    await git.raw(["worktree", "add", "-b", "wt-sub", worktreeDir]);
+    const subDir = path.join(worktreeDir, "src");
+    fs.mkdirSync(subDir);
+
+    const fromRoot = await resolveGitInfo(worktreeDir);
+    const fromSub = await resolveGitInfo(subDir);
+    expect(fromRoot.ok).toBe(true);
+    if (!fromRoot.ok) return;
+    expect(fromRoot.value.repoRoot).toBe(fs.realpathSync(worktreeDir));
+    expect(fromRoot.value.isWorktree).toBe(true);
+    expect(fromSub).toEqual(fromRoot);
   });
 
   it("detects detached HEAD", async () => {

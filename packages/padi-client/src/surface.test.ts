@@ -39,6 +39,7 @@ import {
   TranscriptNoAgent,
   TranscriptNotFound,
   WorktreeBaseBranchMissing,
+  WorktreeInUse,
   urgencyEqual,
 } from "./surface.ts";
 
@@ -206,7 +207,11 @@ describe("padiSurface contract", () => {
     // older padi omits it — a field on an emitted value: a minor.
     // 7.22 ADDS `KavalNotReplaced` to `recycleKaval`'s declared error — a new
     // emitted variant: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.22");
+    // 7.23 ADDS `git.worktreeTerminals`, reshapes `git.worktreeRemove`'s
+    // input to `{ worktreeRoot }` and widens its error with `WorktreeInUse`,
+    // and drops `worktreePath` from the record's git fact — the 5.10 class:
+    // a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.23");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),
@@ -352,6 +357,7 @@ describe("padiSurface contract", () => {
       "getDiff",
       "worktreeCreate",
       "worktreeRemove",
+      "worktreeTerminals",
       "worktreeRetire",
     ]);
     expect(Object.keys(procs.scratch ?? {})).toEqual(["write"]);
@@ -761,6 +767,9 @@ describe("the declared error vocabulary (PLAN D4)", () => {
         "git.getStatus",
         "git.worktreeCreate",
         "git.worktreeRemove",
+        // `git.worktreeTerminals` refuses with the OS's words when it cannot
+        // read the worktree's folder — never an empty "nobody is in it".
+        "git.worktreeTerminals",
         "lifecycle.create",
         "lifecycle.kill",
         "lifecycle.recycleKaval",
@@ -803,6 +812,7 @@ describe("the declared error vocabulary (PLAN D4)", () => {
       new TranscriptNoAgent(),
       new TranscriptNotFound({ agentKind: "claude-code", sessionId: "s-1" }),
       new KavalContractSkew({ daemonVersion: "6.0", requiredVersion: "7.0" }),
+      new WorktreeInUse({ terminals: 2 }),
     ];
     for (const original of cases) {
       // The class IS the schema — a `Schema.TaggedError` is both. The cast
@@ -837,6 +847,24 @@ describe("the declared error vocabulary (PLAN D4)", () => {
     }).toEqual({ daemonVersion: "6.0", requiredVersion: "7.0" });
     expect(err.message).toContain("6.0");
     expect(err.message).toContain("7.0");
+  });
+
+  it("a worktree kept for its terminals crosses git.worktreeRemove with its count", () => {
+    const original = new WorktreeInUse({ terminals: 1 });
+    const schema = padiSurface.spec.procedures.git.worktreeRemove
+      .error as Schema.Codec<unknown, unknown>;
+    const back = Schema.decodeUnknownSync(schema)(
+      JSON.parse(JSON.stringify(Schema.encodeUnknownSync(schema)(original))),
+    );
+    if (!(back instanceof WorktreeInUse))
+      throw new Error("expected WorktreeInUse back");
+    expect(back.terminals).toBe(1);
+    expect(back.message).toBe(
+      "1 terminal is still in this worktree, so it was kept.",
+    );
+    expect(new WorktreeInUse({ terminals: 2 }).message).toBe(
+      "2 terminals are still in this worktree, so it was kept.",
+    );
   });
 
   it("a missing base branch crosses git.getStatus and git.getDiff with its sentence", () => {

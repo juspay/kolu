@@ -46,4 +46,6 @@ On a Mac, a `.DS_Store` file that Finder left counts as a changed file unless gi
 
 ## What kolu never does
 
-kolu never forces a worktree removal, never removes one with changes or unpushed commits, and never removes a closed or stopped work's folder. The Conductor is told the same: it never removes a worktree or a branch, and never asks an agent to. A removal is kolu's own step, at the end of a merged work, and on the machine the work ran on.
+kolu never forces the removal of a work's worktree, never removes one with changes or unpushed commits, and never removes a closed or stopped work's folder. The Conductor is told the same: it never removes a worktree or a branch, and never asks an agent to. A removal is kolu's own step, at the end of a merged work, and on the machine the work ran on.
+
+Closing a terminal can also remove its worktree, when you choose it in the close dialog. See [Closing a terminal in a worktree](/tiles#closing-a-terminal-in-a-worktree).

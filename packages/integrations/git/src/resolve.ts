@@ -138,7 +138,6 @@ export async function resolveGitInfo(
       return ok({
         repoRoot,
         repoName,
-        worktreePath: repoRoot,
         branch,
         isWorktree: false,
         mainRepoRoot: repoRoot,
@@ -160,7 +159,6 @@ export async function resolveGitInfo(
     return ok({
       repoRoot,
       repoName: path.basename(mainRepoRoot),
-      worktreePath: cwd,
       branch,
       isWorktree,
       mainRepoRoot,
@@ -188,7 +186,6 @@ export function gitInfoEqual(a: GitInfo | null, b: GitInfo | null): boolean {
   return (
     a.repoRoot === b.repoRoot &&
     a.branch === b.branch &&
-    a.worktreePath === b.worktreePath &&
     a.remoteUrl === b.remoteUrl &&
     a.isBare === b.isBare
   );

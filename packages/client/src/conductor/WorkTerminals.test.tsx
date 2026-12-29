@@ -237,7 +237,6 @@ describe("a work's terminal row", () => {
           info: {
             repoRoot: `/srv/repo/.worktrees/${branch}`,
             repoName: "repo",
-            worktreePath: `/srv/repo/.worktrees/${branch}`,
             branch,
             isWorktree: true,
             mainRepoRoot: "/srv/repo",

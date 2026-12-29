@@ -77,7 +77,6 @@ const DOCK_TERMINAL: TerminalMetadata = {
     info: {
       repoRoot: "/srv/code/tidepool",
       repoName: "tidepool",
-      worktreePath: "/srv/code/tidepool",
       branch: "feat/csv-export",
       isWorktree: false,
       mainRepoRoot: "/srv/code/tidepool",

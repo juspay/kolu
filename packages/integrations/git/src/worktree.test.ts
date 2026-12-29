@@ -18,7 +18,7 @@ import type { SimpleGit } from "simple-git";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WorktreePushed } from "./schemas.ts";
 import { testGit } from "./testGit.ts";
-import { worktreeCheck, worktreeRetire } from "./worktree.ts";
+import { worktreeCheck, worktreeRemove, worktreeRetire } from "./worktree.ts";
 
 let tmpDir: string;
 
@@ -419,6 +419,60 @@ describe("worktreeRetire", () => {
       head,
     });
     expect(answer.kind).toBe("kept");
+    expect(fs.existsSync(worktree)).toBe(true);
+    expect(await branchExists(dir, "feature")).toBe(true);
+  });
+});
+
+describe("worktreeRemove", () => {
+  it("removes the worktree and its branch, given the worktree's top folder", async () => {
+    const { dir } = await repo("remove-root");
+    const worktree = await linked(dir);
+    fs.mkdirSync(path.join(worktree, "src"));
+    fs.writeFileSync(path.join(worktree, "src", "notes.txt"), "my work\n");
+
+    expect(await worktreeRemove(worktree)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(fs.existsSync(worktree)).toBe(false);
+    expect(await branchExists(dir, "feature")).toBe(false);
+  });
+
+  it("fails with git's words given a subfolder, and removes nothing", async () => {
+    const { dir } = await repo("remove-sub");
+    const worktree = await linked(dir);
+    const src = path.join(worktree, "src");
+    fs.mkdirSync(src);
+
+    const answer = await worktreeRemove(src);
+    expect(answer.ok).toBe(false);
+    if (answer.ok) return;
+    expect(answer.error).toEqual({
+      code: "GIT_FAILED",
+      message: expect.stringContaining("is not a working tree"),
+    });
+    expect(fs.existsSync(src)).toBe(true);
+    expect(await branchExists(dir, "feature")).toBe(true);
+  });
+});
+
+describe("worktreeRemove — a relative name", () => {
+  it("removes nothing, even when it is the unique tail of a worktree's path", async () => {
+    // git matches a relative `<worktree>` by the tail of a worktree's path, so
+    // `feature` could name `.worktrees/feature` from wherever git runs.
+    const { dir } = await repo("remove-relative");
+    const worktree = await linked(dir);
+
+    for (const name of ["feature", path.join(".worktrees", "feature")]) {
+      const answer = await worktreeRemove(name);
+      expect(answer.ok).toBe(false);
+      if (answer.ok) return;
+      expect(answer.error).toEqual({
+        code: "GIT_FAILED",
+        message: expect.stringContaining("absolute path"),
+      });
+    }
     expect(fs.existsSync(worktree)).toBe(true);
     expect(await branchExists(dir, "feature")).toBe(true);
   });

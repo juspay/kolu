@@ -12,26 +12,24 @@ import type { TerminalId } from "kolu-common/surface";
 import { type Component, createSignal, Show } from "solid-js";
 import { PrMarks } from "@kolu/solid-dockrow";
 import { prTooltip } from "@kolu/solid-dockrow/rowValues";
+import type { WorktreeRemovalEligibility } from "./terminal/useWorktreeOps";
 import { WorktreeIcon } from "./ui/Icons";
 import ModalDialog from "./ui/ModalDialog";
 import { surface } from "./ui/Surface";
 
-/** Reasons why the "Remove worktree" action is suppressed.
- *
- *  One blocker today (`"sharedWithOtherTerminals"`); the union shape
- *  is ready for future reasons (unpushed commits, per-user preference,
- *  running agent) without a breaking change to `CloseConfirmTarget`. */
-export type WorktreeRemovalBlocker = "sharedWithOtherTerminals";
+type WorktreeRemovalBlocker = Extract<
+  WorktreeRemovalEligibility,
+  { eligible: false }
+>;
 
-/** Whether the close dialog may offer worktree removal. */
-export type WorktreeRemovalEligibility =
-  | { eligible: true }
-  | { eligible: false; reason: WorktreeRemovalBlocker };
-
-const BLOCKER_MESSAGES: Record<WorktreeRemovalBlocker, string> = {
-  sharedWithOtherTerminals:
-    "Another terminal is using this worktree — it will remain on disk.",
-};
+function blockerMessage(blocker: WorktreeRemovalBlocker): string {
+  switch (blocker.reason) {
+    case "sharedWithOtherTerminals":
+      return "Another terminal is using this worktree — it will remain on disk.";
+    case "checkFailed":
+      return `kolu could not check whether another terminal is using this worktree (${blocker.words}) — it will remain on disk.`;
+  }
+}
 
 export interface CloseConfirmTarget {
   id: TerminalId;
@@ -50,7 +48,9 @@ const CloseConfirm: Component<{
   target: CloseConfirmTarget | null;
   onCancel: () => void;
   onClose: () => void;
-  onCloseAndRemove: () => void;
+  /** Close, then remove the worktree at `worktreeRoot` — the folder the
+   *  dialog showed. */
+  onCloseAndRemove: (worktreeRoot: string) => void;
 }> = (props) => {
   // Corvu reads `initialFocusEl` two animation frames after the open edge, so
   // the ref has to be a SIGNAL: a bare `let` is captured by value at the JSX
@@ -64,12 +64,15 @@ const CloseConfirm: Component<{
     return git?.kind === "repo" ? git.info : undefined;
   };
   const isWorktree = () => repo()?.isWorktree ?? false;
-  const removalEligibility = () => props.target?.worktreeRemoval;
-  const canRemoveWorktree = () =>
-    isWorktree() && removalEligibility()?.eligible === true;
+  /** The folder a removal would take, when one is offered. */
+  const removableRoot = (): string | undefined => {
+    const e = props.target?.worktreeRemoval;
+    return e?.eligible ? e.root : undefined;
+  };
+  const canRemoveWorktree = () => removableRoot() !== undefined;
   const removalBlocker = (): WorktreeRemovalBlocker | undefined => {
-    const e = removalEligibility();
-    return e && !e.eligible ? e.reason : undefined;
+    const e = props.target?.worktreeRemoval;
+    return e && !e.eligible ? e : undefined;
   };
   const splitCount = () => props.target?.splitCount ?? 0;
   // A sleeping terminal has no live PTY — closing it DISCARDS the record and,
@@ -123,12 +126,12 @@ const CloseConfirm: Component<{
           </Show>
 
           <Show when={removalBlocker()}>
-            {(reason) => (
+            {(blocker) => (
               <p
                 data-testid="close-confirm-removal-blocker"
-                data-blocker={reason()}
+                data-blocker={blocker().reason}
               >
-                {BLOCKER_MESSAGES[reason()]}
+                {blockerMessage(blocker())}
               </p>
             )}
           </Show>
@@ -153,9 +156,13 @@ const CloseConfirm: Component<{
               </div>
             )}
           </Show>
-          <Show when={repo()?.worktreePath}>
+          <Show when={repo()?.repoRoot}>
             {(path) => (
-              <div class="text-xs text-fg-3 truncate" title={path()}>
+              <div
+                class="text-xs text-fg-3 truncate"
+                title={path()}
+                data-testid="close-confirm-folder"
+              >
                 {path()}
               </div>
             )}
@@ -190,7 +197,7 @@ const CloseConfirm: Component<{
             Cancel
           </button>
           <Show
-            when={canRemoveWorktree()}
+            when={removableRoot()}
             fallback={
               <button
                 type="button"
@@ -202,22 +209,26 @@ const CloseConfirm: Component<{
               </button>
             }
           >
-            <button
-              type="button"
-              class="px-3 py-1.5 text-xs rounded-lg bg-surface-2 text-fg-2 hover:bg-surface-3 transition-colors cursor-pointer"
-              data-testid="close-confirm-close-only"
-              onClick={() => props.onClose()}
-            >
-              {closeLabel()}
-            </button>
-            <button
-              type="button"
-              data-testid="close-confirm-remove"
-              class="px-3 py-1.5 text-xs rounded-lg bg-danger text-white hover:brightness-110 transition-colors cursor-pointer"
-              onClick={() => props.onCloseAndRemove()}
-            >
-              {closeLabel()} and remove worktree
-            </button>
+            {(root) => (
+              <>
+                <button
+                  type="button"
+                  class="px-3 py-1.5 text-xs rounded-lg bg-surface-2 text-fg-2 hover:bg-surface-3 transition-colors cursor-pointer"
+                  data-testid="close-confirm-close-only"
+                  onClick={() => props.onClose()}
+                >
+                  {closeLabel()}
+                </button>
+                <button
+                  type="button"
+                  data-testid="close-confirm-remove"
+                  class="px-3 py-1.5 text-xs rounded-lg bg-danger text-white hover:brightness-110 transition-colors cursor-pointer"
+                  onClick={() => props.onCloseAndRemove(root())}
+                >
+                  {closeLabel()} and remove worktree
+                </button>
+              </>
+            )}
           </Show>
         </div>
       </Dialog.Content>

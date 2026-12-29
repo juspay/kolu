@@ -1,11 +1,13 @@
 import * as assert from "node:assert";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import { Then, When } from "@cucumber/cucumber";
 import {
   type KoluWorld,
   POLL_TIMEOUT,
   DOCK_ROW_SELECTOR,
 } from "../support/world.ts";
+import { pollFor } from "../support/poll.ts";
 
 When(
   "I set up a git repo at {string}",
@@ -167,6 +169,40 @@ Then(
       ({ sel, exp }) => document.querySelectorAll(sel).length === exp,
       { sel, exp: expected },
       { timeout: POLL_TIMEOUT },
+    );
+  },
+);
+
+for (const [word, want] of [
+  ["exist", true],
+  ["not exist", false],
+] as const)
+  Then(
+    `the directory {string} should ${word}`,
+    async function (this: KoluWorld, dir: string) {
+      // Polled: a removal lands after the close, a toast later still.
+      await pollFor({
+        observe: async () => fs.existsSync(dir),
+        isDone: (exists) => exists === want,
+        onTimeout: (exists, elapsedMs) =>
+          new Error(
+            `Expected "${dir}" to ${word} within ${elapsedMs}ms; exists=${exists}`,
+          ),
+        timeoutMs: POLL_TIMEOUT,
+      });
+    },
+  );
+
+Then(
+  "the close confirmation should name a folder ending with {string}",
+  async function (this: KoluWorld, suffix: string) {
+    // A suffix, not the whole path: a Mac spells `/tmp` as `/private/tmp`.
+    const folder = this.page.locator('[data-testid="close-confirm-folder"]');
+    await folder.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    const text = (await folder.textContent())?.trim() ?? "";
+    assert.ok(
+      text.endsWith(suffix),
+      `Expected the close confirmation to name a folder ending with "${suffix}", got "${text}"`,
     );
   },
 );
