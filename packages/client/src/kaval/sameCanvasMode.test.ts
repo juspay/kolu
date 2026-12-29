@@ -50,6 +50,7 @@ vi.mock("./useDaemonStatus", () => ({
   daemonChannelLive: () => true,
   daemonWarming: () => h.warming,
   downState: () => h.down,
+  activeListIsCensus: () => true,
   localDaemonStatus: () => undefined,
 }));
 

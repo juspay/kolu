@@ -12,6 +12,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { Schema } from "effect";
 import { padiStateDir } from "../support/hooks.ts";
+import { restartRecord } from "../support/kavalRestartRecorder.ts";
 import { pollFor } from "../support/poll.ts";
 import { padiCall } from "../support/rpcWire.ts";
 import {
@@ -153,19 +154,18 @@ Then(
 );
 
 // After kolu restarted the kaval itself it restores the session by itself, so
-// there is nothing to press: the canvas holds the terminals and no card shows.
-// Read once the terminals are back (the step before waits for them), so a card
-// that flashed during the restart is not what this asserts about.
+// there is nothing to press: the card must not show at any point of the
+// restart — not now, and not for a frame on the way back. The restart step's
+// recorder (`support/kavalRestartRecorder.ts`) latched whether the card was
+// ever in the DOM since the confirm click; a card on screen now is latched too.
 Then(
   "the session restore card should not be shown",
   async function (this: KoluWorld) {
-    const shown = await this.page
-      .locator('[data-testid="session-restore"]')
-      .count();
+    const { card } = await restartRecord(this.page);
     assert.equal(
-      shown,
-      0,
-      "the restore card is shown after kolu's own restart",
+      card,
+      false,
+      "the restore card showed during kolu's own restart",
     );
   },
 );
