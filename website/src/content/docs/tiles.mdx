@@ -120,6 +120,23 @@ click, and the same confirmation guards the palette command.
 For what the restart does to agents, see
 [Restarting a terminal onto the current agents](/agents#restarting-a-terminal-onto-the-current-agents).
 
+## Closing a terminal in a worktree
+
+Closing a tile whose terminal is in a linked git worktree can also remove that
+worktree: click **Close terminal and remove worktree**. The dialog names the
+worktree's top folder, even from a subfolder. A split never offers it.
+
+Removal is offered only while no other terminal on that machine is anywhere
+inside the worktree: in any subfolder, in a nested repository, asleep or
+running. The tile's own splits close with it, so they do not count. Otherwise
+the dialog says the worktree will remain on disk. If kolu cannot check, it
+keeps the worktree too.
+
+<Aside type="caution" title="Removal deletes files">
+Removing deletes the whole worktree folder and its local branch, uncommitted
+files included.
+</Aside>
+
 ## Font zoom
 
 Zoom the font with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd>. It zooms
