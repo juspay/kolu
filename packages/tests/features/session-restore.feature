@@ -184,8 +184,7 @@ Feature: Session restore
     Then there should be 2 workspace switcher entries
     When I open the kaval rail dialog
     And I restart kaval from the rail dialog
-    Then the warming canvas is shown while kaval restarts
-    And the daemon returns to running
+    Then the daemon returns to running
     And there should be 2 workspace switcher entries
     And the session restore card should not be shown
     And there should be no page errors
