@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Effect, Stream } from "effect";
+import { Effect, Fiber, Stream } from "effect";
 import type { Logger } from "pino";
 import {
   afterAll,
@@ -122,6 +122,22 @@ const statePr = (
     }),
   );
 };
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait up to `ms` for `done`, checking every 100 ms. */
+const until = async (done: () => boolean, ms: number): Promise<boolean> => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    if (done()) return true;
+  }
+  return done();
+};
+
+/** Longer than the lookups' 5 s floor, so an ask held by it has run. Real
+ *  time, not a fake clock: the watchers are the OS's, and "nothing was
+ *  asked" can only be seen over a window. */
+const PAST_THE_FLOOR_MS = 6_000;
 
 /** The first frame this subscription yields — the snapshot, which is the
  *  pull request as it stands. */
@@ -302,6 +318,59 @@ describe("the pull request of a branch", () => {
       fs.rmSync(elsewhere, { recursive: true, force: true });
     }
   });
+
+  it("asks gh again when the branch's remote-tracking ref moves, and not after a commit", async () => {
+    git(
+      "-c",
+      "user.name=kolu",
+      "-c",
+      "user.email=kolu@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    statePr({ number: 181, state: "OPEN" });
+    const frames: unknown[] = [];
+    const work = Effect.runFork(
+      Stream.runForEach(
+        branchPrStream(
+          {
+            repoPath: repo,
+            ask: { kind: "of-branch", branch: "fix-the-parser" },
+          },
+          log,
+        ),
+        (frame) => Effect.sync(() => frames.push(frame)),
+      ),
+    );
+    try {
+      expect(await until(() => frames.length > 0, 10_000)).toBe(true);
+      // The work's watches attach and settle; whatever they asked has run.
+      await sleep(PAST_THE_FLOOR_MS);
+      const settled = ghRuns();
+
+      // A COMMIT moves nothing on the remote side: nothing is asked.
+      git(
+        "-c",
+        "user.name=kolu",
+        "-c",
+        "user.email=kolu@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "local work",
+      );
+      await sleep(PAST_THE_FLOOR_MS);
+      expect(ghRuns()).toBe(settled);
+
+      // A PUSH moves the branch's remote-tracking ref: gh is asked again.
+      git("update-ref", "refs/remotes/origin/fix-the-parser", "HEAD");
+      expect(await until(() => ghRuns() > settled, 10_000)).toBe(true);
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(work));
+    }
+  }, 40_000);
 
   it("asks about ONE pull request by number", async () => {
     statePr({ number: 181, state: "OPEN" });
