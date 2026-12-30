@@ -2,6 +2,7 @@ import { GRAMMARS } from "@kolu/grammars";
 import { SAMPLES } from "@kolu/grammars/samples";
 import {
   DEFAULT_THEMES,
+  EXTENSION_TO_FILE_FORMAT,
   disposeHighlighter,
   getFiletypeFromFileName,
   getSharedHighlighter,
@@ -18,7 +19,10 @@ describe("custom syntax highlighting", () => {
     GRAMMARS,
   )("takes no file ending Pierre already knows ($id)", (grammar) => {
     for (const ext of grammar.extensions) {
-      expect(getFiletypeFromFileName(`src/example.${ext}`)).toBe("text");
+      expect(
+        Object.hasOwn(EXTENSION_TO_FILE_FORMAT, ext),
+        `Pierre already maps .${ext}`,
+      ).toBe(false);
     }
   });
 

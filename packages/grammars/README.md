@@ -4,14 +4,13 @@ The one list of languages kolu highlights that Shiki does not bundle. Each
 grammar is a TextMate grammar file fetched by Nix from its upstream repository
 at an npins pin, loaded lazily by whichever highlighter needs it.
 
-The current entries are Blood (`.blood`) and Rhai (`.rhai`).
-
 The entries:
 
 - `.` exports `GRAMMARS`, `Grammar` and `GrammarId`.
 - `./samples` exports `SAMPLES`, one short snippet per language for tests.
 - `./vite` exports `grammarsAlias()`, which every Vite and Vitest config whose
-  module graph reaches this package puts in `resolve.alias`.
+  module graph reaches this package puts in `resolve.alias`, and `grammarsDir()`,
+  the Nix-built directory it reads.
 
 Depended on by `@kolu/solid-pierre` (the Code tab and diffs),
 `@kolu/solid-markdown` (fenced code in a Markdown preview) and `kolu-client`
@@ -26,6 +25,8 @@ Depended on by `@kolu/solid-pierre` (the Code tab and diffs),
    `src/samples.ts`.
 4. Add its licence to `THIRD_PARTY_NOTICES.md`.
 5. Re-enter the dev shell.
+6. Name the language on the Code tab docs page
+   (`website/src/content/docs/code-tab.mdx`) and in the changelog.
 
 The tests of both consumers pick it up alone.
 
@@ -37,3 +38,5 @@ The tests of both consumers pick it up alone.
 - A host that bundles this package must take `grammarsAlias()` in its Vite
   config.
 - No grammar file is ever copied into this tree.
+- kolu.dev's own build does not read this list, so a docs page cannot show a
+  fenced block in one of these languages (the site build fails on it).

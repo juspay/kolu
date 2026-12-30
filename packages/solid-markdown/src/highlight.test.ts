@@ -16,7 +16,7 @@ describe("highlight — alias/grammar consistency", () => {
   });
 });
 
-describe("highlight — grammar packages", () => {
+describe("highlight — the languages kolu adds itself (@kolu/grammars)", () => {
   it.each(GRAMMARS.map((g) => g.id))("colours a %s fence", async (id) => {
     await loadHighlighter();
     const html = highlightCode(SAMPLES[id], id) ?? "";

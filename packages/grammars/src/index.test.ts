@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { bundledLanguages } from "shiki";
 import { describe, expect, it } from "vitest";
 import { GRAMMARS } from "./index";
+import { grammarsDir } from "./vite";
 
 describe("@kolu/grammars", () => {
   it("holds only languages Shiki does not bundle", () => {
@@ -15,13 +16,7 @@ describe("@kolu/grammars", () => {
   });
 
   it("agrees with the Nix-built grammar directory both ways", () => {
-    const dir = process.env.KOLU_GRAMMARS_DIR;
-    if (!dir) {
-      throw new Error(
-        "KOLU_GRAMMARS_DIR is not set. Run inside the Nix dev shell.",
-      );
-    }
-    expect(readdirSync(dir).sort()).toEqual(
+    expect(readdirSync(grammarsDir()).sort()).toEqual(
       GRAMMARS.map((g) => `${g.id}.tmLanguage.json`).sort(),
     );
   });

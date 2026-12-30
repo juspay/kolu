@@ -3,10 +3,6 @@ import { SOLID_INLINE_DEPS } from "@kolu/solid-test-setup/vitest";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig } from "vitest/config";
 
-// The `@kolu/solid-pierre` and `@kolu/solid-markdown` wrappers reach
-// `@kolu/grammars`, whose grammar files resolve through this alias, so a client
-// test can mount the real wrappers.
-
 export default defineConfig({
   // The Solid JSX transform, so a `.test.tsx` render harness compiles its JSX to
   // real DOM under happy-dom (mirrors `packages/surface/vitest.config.ts`).
@@ -17,6 +13,9 @@ export default defineConfig({
   // the DEVELOPMENT builds of `solid-js` and `@solidjs/web`, so Solid's dev
   // diagnostics fire under test.
   plugins: [solid({ refresh: false })],
+  // The `@kolu/solid-pierre` and `@kolu/solid-markdown` wrappers reach
+  // `@kolu/grammars`, whose grammar files resolve through this alias, so a
+  // client test can mount the real wrappers.
   resolve: { alias: grammarsAlias() },
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],

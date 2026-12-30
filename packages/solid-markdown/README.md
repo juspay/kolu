@@ -28,10 +28,12 @@ for a `<figure>` holding a light and a dark `<img>`.
 
 Depended on by `kolu-client` and `@kolu/solid-fileview`. It depends on
 `@kolu/grammars`, `@kolu/html-escape` and `@kolu/url-shape` inside the
-workspace, plus `marked`
-and three of its plugins, `dompurify`, `shiki`, `yaml`, `solid-js` 2 and `@solidjs/web` 2, and
-`mermaid`. Only mermaid's prebuilt single file is used, as an asset URL loaded
-into the frame.
+workspace, plus `marked` and three of its plugins, `dompurify`, `shiki`,
+`yaml`, `solid-js` 2 and `@solidjs/web` 2, and `mermaid`. Only mermaid's
+prebuilt single file is used, as an asset URL loaded into the frame.
+
+A host that bundles this package takes `grammarsAlias()` from
+`@kolu/grammars/vite` in its Vite config.
 
 ## Variants
 
