@@ -111,17 +111,7 @@ async function subscribed(
       ),
     ),
   ).toBe(true);
-  await _settledSharedConfigWatchers();
-  await _settledRemoteRefsWatchers();
-  expect(
-    await waitFor(() =>
-      listRemoteRefsWatcherRows().some(
-        (r) =>
-          r.refsDir === path.join(gitDir, "refs") &&
-          r.state.kind === "watching",
-      ),
-    ),
-  ).toBe(true);
+  await remoteAxesWatching(gitDir);
   await quiesce(() => pulses);
   return () => pulses;
 }
@@ -138,6 +128,14 @@ async function subscribedRemote(
       pulses += 1;
     }),
   );
+  await remoteAxesWatching(gitDir);
+  await quiesce(() => pulses);
+  return () => pulses;
+}
+
+/** Resolve once the config and remote-refs watches of the repository whose
+ *  COMMON git dir is `gitDir` are installed and watching. */
+async function remoteAxesWatching(gitDir: string): Promise<void> {
   await _settledSharedConfigWatchers();
   await _settledRemoteRefsWatchers();
   expect(
@@ -149,8 +147,6 @@ async function subscribedRemote(
       ),
     ),
   ).toBe(true);
-  await quiesce(() => pulses);
-  return () => pulses;
 }
 
 /** Run `write` and answer whether the pulse reported it. */

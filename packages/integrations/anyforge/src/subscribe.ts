@@ -161,16 +161,22 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
     if (due.size > 0) pacer = setTimeout(pace, gap);
   }
 
-  function clearTimers(line: Line<S>): void {
+  /** The line waits for nothing any more: no recheck, no held refresh, no
+   *  turn in the due set — and no pacer once that set is empty. */
+  function stopWaiting(line: Line<S>): void {
     clearTimeout(line.recheck);
     clearTimeout(line.held);
     line.recheck = undefined;
     line.held = undefined;
+    due.delete(line);
+    if (due.size === 0) {
+      clearTimeout(pacer);
+      pacer = undefined;
+    }
   }
 
   function lookup(line: Line<S>, cause: PrResolveCause): void {
-    clearTimers(line);
-    due.delete(line);
+    stopWaiting(line);
     line.running = true;
     void (async () => {
       let answer: PrResult<S> | null = null;
@@ -251,8 +257,7 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
     line.listeners.delete(listener);
     if (line.listeners.size > 0) return;
     line.closed = true;
-    clearTimers(line);
-    due.delete(line);
+    stopWaiting(line);
     lines.delete(line.key);
     line.log?.debug({}, "pr lookups: line closed");
   }

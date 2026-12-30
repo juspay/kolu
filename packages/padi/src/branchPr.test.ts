@@ -90,6 +90,19 @@ const git = (...args: string[]): void => {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
 };
 
+/** An empty commit on the branch checked out in this test's repo. */
+const commitEmpty = (message: string): void =>
+  git(
+    "-c",
+    "user.name=kolu",
+    "-c",
+    "user.email=kolu@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    message,
+  );
+
 /** State the pull request `gh` answers with, in `where` (this repo by
  *  default — a fixture for a branch checked out elsewhere goes there). */
 const statePr = (
@@ -134,10 +147,20 @@ const until = async (done: () => boolean, ms: number): Promise<boolean> => {
   return done();
 };
 
-/** Longer than the lookups' 5 s floor, so an ask held by it has run. Real
- *  time, not a fake clock: the watchers are the OS's, and "nothing was
- *  asked" can only be seen over a window. */
+/** Longer than the lookups' 5 s floor, so an ask held by it has run. */
 const PAST_THE_FLOOR_MS = 6_000;
+
+/** The `gh` run count once it has stopped moving for a whole window past
+ *  the floor. Real time, not a fake clock: the watchers are the OS's, and
+ *  "nothing more was asked" can only be seen over a window. */
+const settledRuns = async (): Promise<number> => {
+  for (let seen = -1; ; ) {
+    const now = ghRuns();
+    if (now === seen) return now;
+    seen = now;
+    await sleep(PAST_THE_FLOOR_MS);
+  }
+};
 
 /** The first frame this subscription yields — the snapshot, which is the
  *  pull request as it stands. */
@@ -243,16 +266,7 @@ describe("the pull request of a branch", () => {
   });
 
   it("asks from the folder the branch is checked out in", async () => {
-    git(
-      "-c",
-      "user.name=kolu",
-      "-c",
-      "user.email=kolu@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "base",
-    );
+    commitEmpty("base");
     const elsewhere = fs.mkdtempSync(
       path.join(os.tmpdir(), "kolu-branch-pr-wt-"),
     );
@@ -275,16 +289,7 @@ describe("the pull request of a branch", () => {
   });
 
   it("runs gh once for a terminal and a work on the same branch of a linked worktree", async () => {
-    git(
-      "-c",
-      "user.name=kolu",
-      "-c",
-      "user.email=kolu@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "base",
-    );
+    commitEmpty("base");
     const elsewhere = fs.mkdtempSync(
       path.join(os.tmpdir(), "kolu-branch-pr-wt-"),
     );
@@ -320,16 +325,7 @@ describe("the pull request of a branch", () => {
   });
 
   it("asks gh again when the branch's remote-tracking ref moves, and not after a commit", async () => {
-    git(
-      "-c",
-      "user.name=kolu",
-      "-c",
-      "user.email=kolu@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "base",
-    );
+    commitEmpty("base");
     statePr({ number: 181, state: "OPEN" });
     const frames: unknown[] = [];
     const work = Effect.runFork(
@@ -347,22 +343,11 @@ describe("the pull request of a branch", () => {
     try {
       expect(await until(() => frames.length > 0, 10_000)).toBe(true);
       // The work's watches attach and settle; whatever they asked has run.
-      await sleep(PAST_THE_FLOOR_MS);
-      const settled = ghRuns();
+      const settled = await settledRuns();
 
       // A COMMIT moves nothing on the remote side: nothing is asked.
-      git(
-        "-c",
-        "user.name=kolu",
-        "-c",
-        "user.email=kolu@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "local work",
-      );
-      await sleep(PAST_THE_FLOOR_MS);
-      expect(ghRuns()).toBe(settled);
+      commitEmpty("local work");
+      expect(await settledRuns()).toBe(settled);
 
       // A PUSH moves the branch's remote-tracking ref: gh is asked again.
       git("update-ref", "refs/remotes/origin/fix-the-parser", "HEAD");
@@ -370,7 +355,7 @@ describe("the pull request of a branch", () => {
     } finally {
       await Effect.runPromise(Fiber.interrupt(work));
     }
-  }, 40_000);
+  }, 60_000);
 
   it("asks about ONE pull request by number", async () => {
     statePr({ number: 181, state: "OPEN" });
@@ -396,16 +381,7 @@ describe("the pull request of a branch", () => {
   });
 
   it("a detached HEAD has no pull request, and gh is not run", async () => {
-    git(
-      "-c",
-      "user.name=kolu",
-      "-c",
-      "user.email=kolu@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "base",
-    );
+    commitEmpty("base");
     git("checkout", "--detach");
     statePr({ number: 181, state: "OPEN" });
     expect(

@@ -94,11 +94,12 @@ export function branchPrStream(
     const watcher = prLookups.subscribe(say, plog);
     // THE REMOTE SIDE CHANGED, so ASK AGAIN. A pull request moves when
     // something is pushed or fetched, or the remote settings change — each
-    // writes a remote-tracking ref or the repository's config, which is all
-    // `subscribeRemoteChange` watches. A file save, a `git add` or a commit
-    // cannot move a pull request, so they ask nothing. Waiting out the
-    // thirty-second recheck for news already on disk would leave a card saying
-    // the old thing; a re-resolve that finds the same answer emits nothing.
+    // always moves a remote-tracking ref or the repository's config, and
+    // those are what `subscribeRemoteChange` watches. A file save, a `git
+    // add` or a commit cannot move a pull request, so they ask nothing.
+    // Waiting out the thirty-second recheck for news already on disk would
+    // leave a card saying the old thing; a re-resolve that finds the same
+    // answer emits nothing.
     const asker = askerLabel.pullRequestStream(at.ask);
     const unwatch = subscribeRemoteChange(
       at.repoPath,
