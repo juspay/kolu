@@ -7,14 +7,16 @@
  * The stand-in is the one the e2e harness uses (`packages/tests/support/
  * fake-gh.ts`) in miniature — it answers `pr view --json` from a file in the
  * repo root and refuses anything else, which is what makes "the sensor started
- * asking a different question" a failure rather than a silent `absent`.
+ * asking a different question" a failure rather than a silent `absent`. It
+ * also counts its own runs, in a file beside it, so a test can say how many
+ * times `gh` ran.
  */
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Effect, Stream } from "effect";
+import { Effect, Fiber, Stream } from "effect";
 import type { Logger } from "pino";
 import {
   afterAll,
@@ -26,7 +28,10 @@ import {
   it,
 } from "vitest";
 import { branchPrStream } from "./branchPr.ts";
+import { prLookups } from "./prLookups.ts";
 import type { PullRequestAsk } from "@kolu/padi-client/surface";
+import type { PrResult } from "@kolu/terminal-vocab/schema";
+import { resolveGitInfo } from "kolu-git";
 import { githubForgeAdapter } from "kolu-github";
 
 const log = {
@@ -47,6 +52,7 @@ const FAKE_GH = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const argv = process.argv.slice(2);
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), "runs"), "run\\n");
 const json = argv.indexOf("--json");
 if (argv[0] !== "pr" || argv[1] !== "view" || json < 2 || json > 3) {
   process.stderr.write("fake gh: unexpected call: " + argv.join(" ") + "\\n");
@@ -72,9 +78,30 @@ let repo: string;
 let ghDir: string;
 let ghWas: string | undefined;
 
+/** How many times the stand-in `gh` has run since this test began. */
+const ghRuns = (): number => {
+  const file = path.join(ghDir, "runs");
+  return fs.existsSync(file)
+    ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length
+    : 0;
+};
+
 const git = (...args: string[]): void => {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
 };
+
+/** An empty commit on the branch checked out in this test's repo. */
+const commitEmpty = (message: string): void =>
+  git(
+    "-c",
+    "user.name=kolu",
+    "-c",
+    "user.email=kolu@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    message,
+  );
 
 /** State the pull request `gh` answers with, in `where` (this repo by
  *  default — a fixture for a branch checked out elsewhere goes there). */
@@ -109,6 +136,32 @@ const statePr = (
   );
 };
 
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait up to `ms` for `done`, checking every 100 ms. */
+const until = async (done: () => boolean, ms: number): Promise<boolean> => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    if (done()) return true;
+  }
+  return done();
+};
+
+/** Longer than the lookups' 5 s floor, so an ask held by it has run. */
+const PAST_THE_FLOOR_MS = 6_000;
+
+/** The `gh` run count once it has stopped moving for a whole window past
+ *  the floor. Real time, not a fake clock: the watchers are the OS's, and
+ *  "nothing more was asked" can only be seen over a window. */
+const settledRuns = async (): Promise<number> => {
+  for (let seen = -1; ; ) {
+    const now = ghRuns();
+    if (now === seen) return now;
+    seen = now;
+    await sleep(PAST_THE_FLOOR_MS);
+  }
+};
+
 /** The first frame this subscription yields — the snapshot, which is the
  *  pull request as it stands. */
 const firstFrame = (ask: PullRequestAsk): Promise<unknown> =>
@@ -137,6 +190,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  fs.rmSync(path.join(ghDir, "runs"), { force: true });
   repo = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-branch-pr-"));
   git("init", "--initial-branch=fix-the-parser");
   git("remote", "add", "origin", "https://github.com/kolu/kolu.git");
@@ -212,16 +266,7 @@ describe("the pull request of a branch", () => {
   });
 
   it("asks from the folder the branch is checked out in", async () => {
-    git(
-      "-c",
-      "user.name=kolu",
-      "-c",
-      "user.email=kolu@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "base",
-    );
+    commitEmpty("base");
     const elsewhere = fs.mkdtempSync(
       path.join(os.tmpdir(), "kolu-branch-pr-wt-"),
     );
@@ -243,6 +288,75 @@ describe("the pull request of a branch", () => {
     }
   });
 
+  it("runs gh once for a terminal and a work on the same branch of a linked worktree", async () => {
+    commitEmpty("base");
+    const elsewhere = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kolu-branch-pr-wt-"),
+    );
+    git("worktree", "add", "-b", "topic", elsewhere);
+    statePr({ number: 181, state: "OPEN" }, elsewhere);
+    // THE TERMINAL, the way the PR sensor feeds it: a context built from git's
+    // own reading of the folder the terminal sits in.
+    const info = await resolveGitInfo(elsewhere);
+    if (!info.ok) throw new Error("git could not read the worktree");
+    const heard = Promise.withResolvers<PrResult>();
+    const terminal = prLookups.subscribe((pr) => {
+      if (pr.kind !== "pending") heard.resolve(pr);
+    }, log);
+    terminal.setGit({
+      repoRoot: info.value.repoRoot,
+      ask: { kind: "checked-out", branch: info.value.branch },
+      remoteUrl: info.value.remoteUrl,
+    });
+    try {
+      // THE WORK, asked by the repository it names and the branch.
+      expect(
+        await firstFrame({ kind: "of-branch", branch: "topic" }),
+      ).toMatchObject({ kind: "ok", value: { number: 181 } });
+      expect(await heard.promise).toMatchObject({
+        kind: "ok",
+        value: { number: 181 },
+      });
+      expect(ghRuns()).toBe(1);
+    } finally {
+      terminal.stop();
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("asks gh again when the branch's remote-tracking ref moves, and not after a commit", async () => {
+    commitEmpty("base");
+    statePr({ number: 181, state: "OPEN" });
+    const frames: unknown[] = [];
+    const work = Effect.runFork(
+      Stream.runForEach(
+        branchPrStream(
+          {
+            repoPath: repo,
+            ask: { kind: "of-branch", branch: "fix-the-parser" },
+          },
+          log,
+        ),
+        (frame) => Effect.sync(() => frames.push(frame)),
+      ),
+    );
+    try {
+      expect(await until(() => frames.length > 0, 10_000)).toBe(true);
+      // The work's watches attach and settle; whatever they asked has run.
+      const settled = await settledRuns();
+
+      // A COMMIT moves nothing on the remote side: nothing is asked.
+      commitEmpty("local work");
+      expect(await settledRuns()).toBe(settled);
+
+      // A PUSH moves the branch's remote-tracking ref: gh is asked again.
+      git("update-ref", "refs/remotes/origin/fix-the-parser", "HEAD");
+      expect(await until(() => ghRuns() > settled, 10_000)).toBe(true);
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(work));
+    }
+  }, 60_000);
+
   it("asks about ONE pull request by number", async () => {
     statePr({ number: 181, state: "OPEN" });
     expect(await firstFrame({ kind: "number", number: 181 })).toMatchObject({
@@ -261,22 +375,13 @@ describe("the pull request of a branch", () => {
       kind: "of-branch",
       branch: "fix-the-parser",
     })) as { kind: string };
-    // Which of the two depends on whether the repository-change refresh or the
-    // checkout answer lands first; both say kolu has no pull request to report.
+    // Which of the two depends on whether the lookup's answer or the checkout
+    // answer lands first; both say kolu has no pull request to report.
     expect(["pending", "absent"]).toContain(frame.kind);
   });
 
   it("a detached HEAD has no pull request, and gh is not run", async () => {
-    git(
-      "-c",
-      "user.name=kolu",
-      "-c",
-      "user.email=kolu@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "base",
-    );
+    commitEmpty("base");
     git("checkout", "--detach");
     statePr({ number: 181, state: "OPEN" });
     expect(

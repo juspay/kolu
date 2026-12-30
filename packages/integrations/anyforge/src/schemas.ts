@@ -227,7 +227,7 @@ export function prLabel(pr: PrInfo): string {
 }
 
 /** Compare two PR resolution states for equality — the dedup gate
- *  `subscribePr` runs before every emit. Generic over the source: the body
+ *  a PR watcher runs before every emit. Generic over the source: the body
  *  only compares `source.provider`/`source.code` (strings), so one
  *  implementation serves every concrete adapter and the closed app union. */
 export function prResultEqual<S extends PrUnavailableSourceBase>(

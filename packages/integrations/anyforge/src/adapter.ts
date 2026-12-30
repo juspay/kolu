@@ -1,11 +1,11 @@
 /** The forge-adapter contract — a pure resolver.
  *
  *  Deliberately *not* subscribe-shaped: an adapter is a stateless
- *  `resolve(git)`, and the generic watcher (`subscribePr`) calls it on
- *  each resolve. One watcher lives for a terminal's whole life — no
- *  teardown/rebuild machinery, no `lastKey`, and the git channel's
- *  synchronous `onEvent` contract is never crossed by an awaited
- *  detection (see the anyforge Atlas note, decision D3). */
+ *  `resolve(git)`, and the shared lookups (`createPrLookups`) call it once
+ *  per lookup on a line, whoever is listening. One watcher lives for a
+ *  terminal's whole life — no teardown/rebuild machinery, no `lastKey`, and
+ *  the git channel's synchronous `onEvent` contract is never crossed by an
+ *  awaited detection (see the anyforge Atlas note, decision D3). */
 
 import type { Logger } from "@kolu/log";
 import type { PrResult, PrUnavailableSourceBase } from "./schemas.ts";
@@ -26,6 +26,9 @@ export type PrAsk =
 /** The git state a resolve needs — handed through `PrWatcher.setGit` and
  *  passed verbatim to the adapter. */
 export type PrGitContext = {
+  /** The folder as git names it. Two askers share a lookup line only when
+   *  folder, remote and ask are the same text — so hand git's own spelling
+   *  through, not a path rewritten on the way. */
   repoRoot: string;
   ask: PrAsk;
   /** The repo's `origin` remote URL (credentials stripped), or null when the
@@ -35,9 +38,10 @@ export type PrGitContext = {
   remoteUrl: string | null;
 };
 
-/** WHY a resolve ran, as the watcher that triggered it knows:
- *  - `context` — the git context changed (a new repo, branch or remote);
- *  - `poll` — the 30 s re-check of the context already held;
+/** WHY a resolve ran, as the line that ran it knows:
+ *  - `context` — a line was opened (the first asker of a new repo, branch,
+ *    remote or pull request);
+ *  - `poll` — the 30 s re-check of a line already open;
  *  - `refresh` — a caller learned the repository changed and asked again
  *    (`PrWatcher.refresh`).
  *  An adapter may ignore it; a caller that meters its children reports it. */
@@ -57,7 +61,8 @@ export interface ForgeAdapter<
    *  `pending` when the folder left the branch while it was asked; the
    *  `unsupported` member is reserved
    *  for the dispatch layer ("no adapter for this remote") and must never be
-   *  returned by a real adapter's `resolve`. */
+   *  returned by a real adapter's `resolve`. Must SETTLE: a line runs one
+   *  lookup at a time, so a lookup that never ends stops its line. */
   resolve(
     git: PrGitContext,
     cause: PrResolveCause,

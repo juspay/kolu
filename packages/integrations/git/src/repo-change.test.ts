@@ -24,30 +24,47 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The mocked upstream watcher primitive — one `install`/`uninstall` tally
- *  shared by all six axes, plus the change callbacks so a test can fire one. */
+ *  shared by all six axes, which axes were installed, plus the change
+ *  callbacks so a test can fire one. */
 const upstream = vi.hoisted(() => {
-  const state = { installs: 0, uninstalls: 0, ticks: [] as Array<() => void> };
+  const state = {
+    installs: 0,
+    uninstalls: 0,
+    axes: [] as string[],
+    ticks: [] as Array<() => void>,
+  };
   return {
     state,
-    install: (_repoRoot: string, _askers: unknown, onChange: () => void) => {
-      state.installs += 1;
-      state.ticks.push(onChange);
-      return () => {
-        state.uninstalls += 1;
-      };
-    },
+    install:
+      (axis: string) =>
+      (_repoRoot: string, _askers: unknown, onChange: () => void) => {
+        state.installs += 1;
+        state.axes.push(axis);
+        state.ticks.push(onChange);
+        return () => {
+          state.uninstalls += 1;
+        };
+      },
   };
 });
 
-vi.mock("./config-watcher.ts", () => ({ watchGitConfig: upstream.install }));
-vi.mock("./head-watcher.ts", () => ({ watchGitHead: upstream.install }));
-vi.mock("./reflog-watcher.ts", () => ({ watchGitReflog: upstream.install }));
-vi.mock("./remote-refs-watcher.ts", () => ({
-  watchGitRemoteRefs: upstream.install,
+vi.mock("./config-watcher.ts", () => ({
+  watchGitConfig: upstream.install("config"),
 }));
-vi.mock("./index-watcher.ts", () => ({ watchGitIndex: upstream.install }));
+vi.mock("./head-watcher.ts", () => ({
+  watchGitHead: upstream.install("head"),
+}));
+vi.mock("./reflog-watcher.ts", () => ({
+  watchGitReflog: upstream.install("reflog"),
+}));
+vi.mock("./remote-refs-watcher.ts", () => ({
+  watchGitRemoteRefs: upstream.install("remote-refs"),
+}));
+vi.mock("./index-watcher.ts", () => ({
+  watchGitIndex: upstream.install("index"),
+}));
 vi.mock("./working-tree-watcher.ts", () => ({
-  watchWorkingTree: upstream.install,
+  watchWorkingTree: upstream.install("working-tree"),
 }));
 
 import type { Logger } from "kolu-shared";
@@ -55,6 +72,7 @@ import {
   _sharedFileChangeCount,
   _sharedRepoChangeCount,
   subscribeFileChange,
+  subscribeRemoteChange,
   subscribeRepoChange,
   WATCHER_RETIRE_GRACE_MS,
 } from "./repo-change.ts";
@@ -83,6 +101,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   upstream.state.installs = 0;
   upstream.state.uninstalls = 0;
+  upstream.state.axes.length = 0;
   upstream.state.ticks.length = 0;
   lines.length = 0;
   seq += 1;
@@ -162,5 +181,39 @@ describe("repo-change watcher lifetime", () => {
     expect(
       lines.filter((l) => l === "git: file-change watcher retired"),
     ).toHaveLength(1);
+  });
+});
+
+describe("remote-change watcher lifetime", () => {
+  const remoteLines = (what: "installed" | "retired"): number =>
+    lines.filter((l) => l === `git: remote-change watcher ${what}`).length;
+
+  it("installs the config and remote-refs watchers and nothing else", () => {
+    subscribeRemoteChange(repo, "test", () => {}, log)();
+
+    expect(upstream.state.axes.sort()).toEqual(["config", "remote-refs"]);
+    expect(remoteLines("installed")).toBe(1);
+  });
+
+  it("shares one entry between two subscribers", () => {
+    const one = subscribeRemoteChange(repo, "one", () => {}, log);
+    const two = subscribeRemoteChange(repo, "two", () => {}, log);
+
+    expect(upstream.state.installs).toBe(2);
+    expect(remoteLines("installed")).toBe(1);
+    one();
+    two();
+  });
+
+  it("retires only after the grace window", () => {
+    subscribeRemoteChange(repo, "test", () => {}, log)();
+
+    vi.advanceTimersByTime(WATCHER_RETIRE_GRACE_MS - 1);
+    expect(remoteLines("retired")).toBe(0);
+    expect(upstream.state.uninstalls).toBe(0);
+
+    vi.advanceTimersByTime(1);
+    expect(remoteLines("retired")).toBe(1);
+    expect(upstream.state.uninstalls).toBe(2);
   });
 });

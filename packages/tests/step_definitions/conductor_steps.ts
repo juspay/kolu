@@ -3611,23 +3611,29 @@ When(
   },
 );
 
-/** THE BRANCH IS ON THE REMOTE, as a pushed branch is — the remote-tracking
- *  ref the merge's removal reads. kolu never dials it; the fixture's head is
- *  a commit this clone has, and `git rev-list --count HEAD --not --remotes`
- *  then answers zero. */
-When("the work's branch is pushed", async function (this: KoluWorld) {
-  const dir = this.workWorktreeDir;
-  assert.ok(dir, "this scenario never moved the work's branch to a worktree");
-  assert.ok(this.workTitle, "this scenario never opened a work");
+/** WHAT A PUSH WRITES HERE: the work's branch's remote-tracking ref, moved to
+ *  the commit checked out in `checkout`. kolu never dials the remote, so this
+ *  is the whole of a push as kolu can see it. */
+function pushWorkBranch(world: KoluWorld, checkout: string): void {
+  assert.ok(world.workTitle, "this scenario never opened a work");
   run(
     "git",
     [
       "update-ref",
-      `refs/remotes/origin/${workBranchOf(this.workTitle)}`,
+      `refs/remotes/origin/${workBranchOf(world.workTitle)}`,
       "HEAD",
     ],
-    dir,
+    checkout,
   );
+}
+
+/** THE BRANCH IS ON THE REMOTE, as a pushed branch is — the remote-tracking
+ *  ref the merge's removal reads. The fixture's head is a commit this clone
+ *  has, and `git rev-list --count HEAD --not --remotes` then answers zero. */
+When("the work's branch is pushed", async function (this: KoluWorld) {
+  const dir = this.workWorktreeDir;
+  assert.ok(dir, "this scenario never moved the work's branch to a worktree");
+  pushWorkBranch(this, dir);
 });
 
 /** SOMETHING LEFT IN THE FOLDER that git counts as a change — the file a
@@ -4307,22 +4313,35 @@ When(
   },
 );
 
-/** STATE THE PULL REQUEST, and hurry the sensor honestly. padi re-resolves a
- *  work's PR on a 30-second poll OR the moment its repository changes;
- *  waiting out the poll would cost half a minute per step, so each statement
- *  commits — a real git change the repo's own watcher reports, after which gh
- *  is asked again and answers what the scenario just wrote. A commit, not a
- *  branch switch: the work's branch stays checked out, so its folder stays
- *  the work's. */
+/** STATE THE PULL REQUEST, and hurry the sensor honestly: with a PUSH. padi
+ *  asks again about a work's PR on a 30-second recheck OR the moment its
+ *  repository's remote side moves (a push, a fetch, a remote edit). A file
+ *  save or a commit alone asks nothing, because neither can move a pull
+ *  request. Waiting out the recheck would cost half a minute per step, so
+ *  each statement commits on the work's branch and pushes it: the branch's
+ *  remote-tracking ref moves, gh is asked again, and it answers what the
+ *  scenario just wrote.
+ *
+ *  EVERY statement pushes, the first included. A terminal already on the
+ *  branch holds the answer gh gave before, and a work joining that branch is
+ *  handed it rather than asking again. Back-to-back statements land about
+ *  5 s apart, the least gap kolu leaves between two asks about one branch. */
 function restatePullRequest(world: KoluWorld, pr: PrFixture): void {
   const repo = workRepo(world);
   statedPr = pr;
   statePullRequest(repo, pr);
   // GH IS ASKED FROM THE BRANCH'S CHECKOUT, which a scenario may have moved
-  // into a linked worktree — so the fixture is stated where gh will read it.
+  // into a linked worktree — so the fixture is stated where gh will read it,
+  // and the commit is made on the branch there.
   const at = world.workWorktreeDir;
   if (at !== undefined) statePullRequest(at, pr);
-  run("git", ["commit", "--allow-empty", "-q", "-m", "restate the PR"], repo);
+  const checkout = at ?? repo;
+  run(
+    "git",
+    ["commit", "--allow-empty", "-q", "-m", "restate the PR"],
+    checkout,
+  );
+  pushWorkBranch(world, checkout);
 }
 
 function statedPullRequest(): PrFixture {

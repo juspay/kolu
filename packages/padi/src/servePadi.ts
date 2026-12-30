@@ -864,11 +864,12 @@ export function buildPadiSurfaceDeps(deps: {
         },
       },
       ...fsGit.streams,
-      // THE PULL REQUEST OF A BRANCH (7.4) — the same `subscribePr` watcher the
-      // per-terminal PR sensor runs, asked about a repository and a branch
-      // instead of about a terminal, or asked about one pull request by number
-      // for a work that already holds one. One implementation, two callers: see
-      // `./branchPr.ts` for why a branch needs a door of its own.
+      // THE PULL REQUEST OF A BRANCH (7.4) — a watcher on the same shared
+      // lookups the per-terminal PR sensor uses (`./prLookups.ts`), asked
+      // about a repository and a branch instead of about a terminal, or about
+      // one pull request by number for a work that already holds one. A work
+      // and a terminal on one branch share a line. See `./branchPr.ts` for why
+      // a branch needs a door of its own.
       pullRequest: {
         source: ({ repoPath, ask }) => branchPrStream({ repoPath, ask }, log),
       },

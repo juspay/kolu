@@ -84,8 +84,10 @@ function rollupEntry(check: {
 }
 
 /** State the PR of `repoRoot`: the next `gh pr view` run there answers with
- *  it. Writing the file is the whole statement — the sensor re-reads on its
- *  own (poll, or the branch change `conductor_steps` makes to hurry it). */
+ *  it. Writing the file is the whole statement, and asks nothing by itself:
+ *  kolu reads it at its next recheck, or at once after the push
+ *  `conductor_steps` makes to hurry it (a push is what makes kolu ask a
+ *  work's pull request again; a save or a commit does not). */
 export function statePullRequest(repoRoot: string, pr: PrFixture): void {
   const payload = {
     number: pr.number,
