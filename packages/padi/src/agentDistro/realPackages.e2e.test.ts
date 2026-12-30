@@ -112,18 +112,11 @@ describe("the floor package this tree builds", () => {
         ? listing.harnesses.map((one) => one.name)
         : [];
     expect(names.length).toBeGreaterThan(0);
-    // Every harness is a separate process answer, asked together so the
-    // test's time is one startup rather than the sum of all of them.
-    const answers = await Promise.all(
-      names.map(async (harness) => ({
-        harness,
-        // Read by kolu's own parser; a harness the adapter has no word for
-        // would throw here, never answer an empty launch.
-        answer: await runAgentLaunch({ bundle: manifest.dir, harness }),
-      })),
-    );
-    for (const { harness, answer } of answers) {
-      expect(["flag", "config"], harness).toContain(answer.model.kind);
+    for (const harness of names) {
+      // Read by kolu's own parser; a harness the adapter has no word for
+      // would throw here, never answer an empty launch.
+      const answer = await runAgentLaunch({ bundle: manifest.dir, harness });
+      expect(["flag", "config"]).toContain(answer.model.kind);
     }
   });
 
