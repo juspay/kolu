@@ -321,8 +321,8 @@ describe("the pull request of a branch", () => {
       kind: "of-branch",
       branch: "fix-the-parser",
     })) as { kind: string };
-    // Which of the two depends on whether the repository-change refresh or the
-    // checkout answer lands first; both say kolu has no pull request to report.
+    // Which of the two depends on whether the lookup's answer or the checkout
+    // answer lands first; both say kolu has no pull request to report.
     expect(["pending", "absent"]).toContain(frame.kind);
   });
 

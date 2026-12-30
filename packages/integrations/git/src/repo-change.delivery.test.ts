@@ -28,7 +28,7 @@ import {
   listRemoteRefsWatcherRows,
   watchGitRemoteRefs,
 } from "./remote-refs-watcher.ts";
-import { subscribeRepoChange } from "./repo-change.ts";
+import { subscribeRemoteChange, subscribeRepoChange } from "./repo-change.ts";
 import { getStatus } from "./review.ts";
 import { quiesce, sleep, waitFor } from "./working-tree-watcher.testlib.ts";
 import { listWorkingTreeWatcherRows } from "./working-tree-watcher.ts";
@@ -111,6 +111,33 @@ async function subscribed(
       ),
     ),
   ).toBe(true);
+  await _settledSharedConfigWatchers();
+  await _settledRemoteRefsWatchers();
+  expect(
+    await waitFor(() =>
+      listRemoteRefsWatcherRows().some(
+        (r) =>
+          r.refsDir === path.join(gitDir, "refs") &&
+          r.state.kind === "watching",
+      ),
+    ),
+  ).toBe(true);
+  await quiesce(() => pulses);
+  return () => pulses;
+}
+
+/** Subscribe to `checkout`'s remote-change pulse and resolve once both its
+ *  axes are installed and whatever their install fired has landed. */
+async function subscribedRemote(
+  checkout: string,
+  gitDir: string,
+): Promise<() => number> {
+  let pulses = 0;
+  offs.push(
+    subscribeRemoteChange(checkout, "test", () => {
+      pulses += 1;
+    }),
+  );
   await _settledSharedConfigWatchers();
   await _settledRemoteRefsWatchers();
   expect(
@@ -345,6 +372,52 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("repo-change delivery", () => {
 
     await live;
     expect(tickedGoingLive).toBe(true);
+  }, 30_000);
+
+  // THE REMOTE-CHANGE PULSE — what a pull request's lookup listens to. A pull
+  // request moves when something is pushed or fetched, or the remote settings
+  // change; a file save, a stage or a commit cannot move it.
+  it("the remote-change pulse hears a fetch that moved a remote-tracking ref", async () => {
+    const { origin, upstream } = initOrigin();
+    const repo = cloneRepo(origin, "repo");
+    const pulses = await subscribedRemote(repo, path.join(repo, ".git"));
+
+    commitUpstream(upstream, "two\n");
+    expect(await pulsesAfter(pulses, () => git(repo, "fetch", "-q"))).toBe(
+      true,
+    );
+  }, 30_000);
+
+  it("the remote-change pulse hears a config write", async () => {
+    const { origin } = initOrigin();
+    const repo = cloneRepo(origin, "repo");
+    const pulses = await subscribedRemote(repo, path.join(repo, ".git"));
+
+    expect(
+      await pulsesAfter(pulses, () =>
+        git(repo, "remote", "set-url", "origin", `${origin}/`),
+      ),
+    ).toBe(true);
+  }, 30_000);
+
+  it("the remote-change pulse stays still through a file save, a git add and a commit", async () => {
+    const { origin } = initOrigin();
+    const repo = cloneRepo(origin, "repo");
+    const pulses = await subscribedRemote(repo, path.join(repo, ".git"));
+    // The install's own attach pulse has landed; nothing after it may.
+    const settled = pulses();
+
+    fs.writeFileSync(path.join(repo, "kept.md"), "saved\n");
+    await sleep(QUIET_WINDOW_MS);
+    expect(pulses()).toBe(settled);
+
+    git(repo, "add", "kept.md");
+    await sleep(QUIET_WINDOW_MS);
+    expect(pulses()).toBe(settled);
+
+    git(repo, "commit", "-qm", "saved");
+    await sleep(QUIET_WINDOW_MS);
+    expect(pulses()).toBe(settled);
   }, 30_000);
 
   // The pulse drives reads, and a read must not be a write the pulse hears:
