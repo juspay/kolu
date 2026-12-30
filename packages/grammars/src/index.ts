@@ -36,6 +36,13 @@ const grammar = <const Id extends string>(
 
 export const GRAMMARS = [
   grammar(
+    "blood",
+    "Blood",
+    ["blood"],
+    // biome-ignore lint/correctness/noUndeclaredDependencies: Vite resolves this Nix-backed alias.
+    () => import("kolu-grammars/blood.tmLanguage.json"),
+  ),
+  grammar(
     "rhai",
     "Rhai",
     ["rhai"],

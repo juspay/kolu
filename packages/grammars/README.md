@@ -4,6 +4,8 @@ The one list of languages kolu highlights that Shiki does not bundle. Each
 grammar is a TextMate grammar file fetched by Nix from its upstream repository
 at an npins pin, loaded lazily by whichever highlighter needs it.
 
+The current entries are Blood (`.blood`) and Rhai (`.rhai`).
+
 The entries:
 
 - `.` exports `GRAMMARS`, `Grammar` and `GrammarId`.

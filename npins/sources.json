@@ -26,6 +26,19 @@
       "url": "https://github.com/juspay/agent-distro/archive/c484767289442a956cc7681147a1b223382ab45f.tar.gz",
       "hash": "sha256-bVBeX2g3CENEk6DRbmIFVE8ABFkcc+fs1OymekaQ/kQ="
     },
+    "blood": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "anomalyco",
+        "repo": "blood"
+      },
+      "branch": "dev",
+      "submodules": false,
+      "revision": "c3b7430d145ebedb7248e0b92a86780d14c8c211",
+      "url": "https://github.com/anomalyco/blood/archive/c3b7430d145ebedb7248e0b92a86780d14c8c211.tar.gz",
+      "hash": "sha256-zrrGGLIhVESmj6Yd/4zyQJtJrrpoHn4gO2+DwNsaMEE="
+    },
     "corvu-next": {
       "type": "Git",
       "repository": {

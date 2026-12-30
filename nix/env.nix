@@ -8,6 +8,7 @@
 { pkgs }:
 let
   sources = import ../npins;
+  blood = sources.blood { inherit pkgs; };
   rhaiLsp = sources.rhai-lsp { inherit pkgs; };
   # Every TextMate grammar kolu adds to the set Shiki bundles, as one directory
   # of `<id>.tmLanguage.json` files. Each comes from its upstream repository at
@@ -15,6 +16,7 @@ let
   # reader; a new language is one `cp` line here.
   grammars = pkgs.runCommand "kolu-grammars" { } ''
     mkdir $out
+    cp ${blood}/editors/textmate/blood.tmLanguage.json $out/blood.tmLanguage.json
     cp ${rhaiLsp}/editors/vscode/syntax/rhai.tmLanguage.json $out/rhai.tmLanguage.json
   '';
   # ONE definition — same store path as `nix build .#osfacts`. The tool lives
