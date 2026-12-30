@@ -450,8 +450,11 @@ describe("getDiff — the user's diff output config", () => {
     ["diff.custom.command", "echo"],
     ["color.ui", "always"],
     ["color.diff", "always"],
+    ["diff.custom.textconv", "tr a-z A-Z <"],
   ])("%s=%s still yields a plain patch: edited, renamed, untracked and on the branch", async (key, value) => {
-    const git = simpleGit(repo, { unsafe: { allowUnsafeDiffExternal: true } });
+    const git = simpleGit(repo, {
+      unsafe: { allowUnsafeDiffExternal: true, allowUnsafeDiffTextConv: true },
+    });
     await git.init();
     await git.addConfig("user.email", "test@example.com");
     await git.addConfig("user.name", "Test");
@@ -485,5 +488,56 @@ describe("getDiff — the user's diff output config", () => {
       expect(raw).toMatch(/^@@ .* @@/m);
       expect(raw).toMatch(/^\+two$/m);
     }
+  });
+
+  it("diff.suppressBlankEmpty=true still yields a blank context line as a single space", async () => {
+    const git = simpleGit(repo);
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    fs.writeFileSync(path.join(repo, "blank.txt"), "a\n\nb\nc\n");
+    await git.add(".");
+    await git.commit("base");
+    fs.writeFileSync(path.join(repo, "blank.txt"), "a\n\nb\nd\n");
+    await git.addConfig("diff.suppressBlankEmpty", "true");
+
+    const result = await getDiff(repo, "blank.txt", "local");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.hunks.join("")).toMatch(/^ $/m);
+  });
+
+  it.each([
+    ["log"],
+    ["diff"],
+  ])("diff.submodule=%s still yields a changed submodule as a Subproject commit patch", async (value) => {
+    const git = simpleGit(repo);
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    const subDir = path.join(repo, "sub");
+    fs.mkdirSync(subDir);
+    const sub = simpleGit(subDir);
+    await sub.init();
+    await sub.addConfig("user.email", "test@example.com");
+    await sub.addConfig("user.name", "Test");
+    fs.writeFileSync(path.join(subDir, "x"), "one\n");
+    await sub.add(".");
+    await sub.commit("s1");
+    await git.raw(["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    await git.commit("base");
+    fs.writeFileSync(path.join(subDir, "x"), "two\n");
+    await sub.add(".");
+    await sub.commit("s2");
+    await git.addConfig("diff.submodule", value);
+
+    const result = await getDiff(repo, "sub", "local");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const raw = result.value.hunks.join("");
+    expect(raw.startsWith("diff --git a/sub b/sub\n")).toBe(true);
+    expect(raw).toMatch(/^@@ -1 \+1 @@/m);
+    expect(raw).toMatch(/^-Subproject commit [0-9a-f]{40}$/m);
+    expect(raw).toMatch(/^\+Subproject commit [0-9a-f]{40}$/m);
   });
 });

@@ -337,6 +337,17 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
     // by `.gitattributes`) prints its own format, and `color.ui=always` wraps
     // each `@@` in escape codes; either way no hunk is found and the diff shows
     // blank. Flags, not `-c` pins: no config value turns a driver's command off.
+    //
+    // `-c diff.suppressBlankEmpty=false` keeps a blank unchanged line as a
+    // single space; set to `true`, git prints it as an empty line instead,
+    // which is not the unified-diff shape the client's parser reads.
+    // `--submodule=short` keeps a changed submodule as a `-Subproject commit`
+    // / `+Subproject commit` hunk; a user's `diff.submodule=log` prints a
+    // commit list with no hunk at all, and `=diff` prints the inner files'
+    // diffs under the submodule's name. `--no-textconv` turns off a
+    // `diff.<driver>.textconv` filter picked by `.gitattributes`: the Code
+    // tab comments on and jumps to real line numbers of the file on disk, and
+    // converted text has other ones.
     const { stdout } = await execFileP(
       "git",
       [
@@ -350,9 +361,13 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
         "diff.srcPrefix=a/",
         "-c",
         "diff.dstPrefix=b/",
+        "-c",
+        "diff.suppressBlankEmpty=false",
         "diff",
         "--no-ext-diff",
         "--no-color",
+        "--no-textconv",
+        "--submodule=short",
         ...args,
       ],
       {
