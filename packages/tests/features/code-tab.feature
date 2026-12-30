@@ -927,6 +927,28 @@ Feature: Code tab (review + browse)
     Then the file content should contain "hello"
     And the file preview iframe should not be visible
 
+  # A language kolu adds itself (`@kolu/grammars`): Nix fetches the grammar,
+  # Vite bundles it, Pierre's highlight worker and the Markdown preview both
+  # load it. No unit test crosses that chain, so this opens real Blood code in
+  # all three places it shows.
+  Scenario: Blood code is highlighted as a file, as a diff and in a Markdown preview
+    When I run "rm -rf /tmp/kolu-blood-src && git init /tmp/kolu-blood-src && cd /tmp/kolu-blood-src"
+    And I run "printf 'fn plain(x: i32) -> i32 { x }\n' > main.blood"
+    And I run "printf '# Doc\n\n```blood\nfn plain(x: i32) -> i32 { x } // identity\n```\n' > README.md"
+    And I run "git add . && git commit -m init"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    When I click the file "main.blood" in the file browser
+    Then the file content should contain "fn plain"
+    And the file content should be highlighted in more than one colour
+    When I click the file "README.md" in the file browser
+    Then the markdown preview should be visible
+    And the markdown preview code should be highlighted in more than one colour
+    When I run "printf 'fn other(y: i32) -> i32 { y } // changed\n' >> main.blood"
+    And I click the Code tab mode "local"
+    And I click the changed file "main.blood" in the Code tab
+    Then the diff content should be highlighted in more than one colour
+
   # ── Browse mode: Markdown renders client-side with a Source ⇄ Rendered toggle ──
   # Unlike .html/.svg/.pdf (route-served, kind:"binary"), a .md file stays
   # kind:"text" on the wire — the client renders it from `content` via

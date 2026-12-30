@@ -1,3 +1,4 @@
+import { grammarsAlias } from "@kolu/grammars/vite";
 import { SOLID_INLINE_DEPS } from "@kolu/solid-test-setup/vitest";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig } from "vitest/config";
@@ -7,6 +8,7 @@ export default defineConfig({
   // JSX compiles to real DOM on Solid's development build. Harmless for the
   // `.test.ts` files, which hold no JSX.
   plugins: [solid()],
+  resolve: { alias: grammarsAlias() },
   test: {
     // sanitize.ts is an actual DOMPurify boundary. DOMPurify supports jsdom for
     // server-side policy tests; the production sanitizer and allowlist still

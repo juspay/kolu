@@ -1,13 +1,7 @@
+import { grammarsAlias } from "@kolu/grammars/vite";
 import { SOLID_INLINE_DEPS } from "@kolu/solid-test-setup/vitest";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig } from "vitest/config";
-
-const rhaiGrammarPath = process.env.KOLU_RHAI_GRAMMAR;
-if (!rhaiGrammarPath) {
-  throw new Error(
-    "KOLU_RHAI_GRAMMAR is not set. Run tests inside the Nix dev shell.",
-  );
-}
 
 export default defineConfig({
   // The Solid JSX transform — so the `.test.tsx` render harness compiles its JSX
@@ -15,11 +9,7 @@ export default defineConfig({
   // and Solid's development builds (the render test exercises real reactive
   // effects). Harmless for the `.test.ts` files (no JSX).
   plugins: [solid()],
-  resolve: {
-    alias: {
-      "kolu-rhai-grammar": rhaiGrammarPath,
-    },
-  },
+  resolve: { alias: grammarsAlias() },
   test: {
     // Two projects, both inheriting this config, split by file name: a test
     // that needs a DOM — it renders, imports a Solid component module, or calls

@@ -15100,6 +15100,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "33846c231450ec69f2a24452d72bae9149daa1f6"
+    },
+    {
+      "revisionId": "revision-bfa0a867442dc5795b10",
+      "scenarioKey": "scenario-bea80adfc0dc8423156e",
+      "feature": "features/code-tab.feature",
+      "scenario": "Blood code is highlighted as a file, as a diff and in a Markdown preview",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "0e9645ea1e019b6efd3feaacd247d1b7d78f540d3f1577814bacb7a1ec15fdfb",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "20141796cd0b48066e4ecd2be666d5ec269c2596"
     }
   ]
 }
