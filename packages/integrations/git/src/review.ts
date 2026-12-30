@@ -13,9 +13,10 @@
  *     same answer a PR's "Files changed" tab gives, computed locally and
  *     forge-agnostically. Untracked files are excluded (they can't ship).
  *
- * The diff itself is produced by `git diff` — we just pipe its output
- * through. Untracked files in local mode go through `git diff --no-index`,
- * which exits 1 by design when files differ; we capture stdout regardless.
+ * The diff itself is produced by `git diff`; `getDiff` passes it through
+ * when it is a patch and says what happens otherwise. Untracked files in
+ * local mode go through `git diff --no-index`, which exits 1 by design when
+ * files differ; we capture stdout regardless.
  */
 
 import { execFile } from "node:child_process";
@@ -255,8 +256,7 @@ export async function getStatus(
     // error — branch mode is meaningless here (#1244).
     if (baseResult.value === null)
       return ok({ mode: "branch", files: [], base: null });
-    const raw = await gitOutput(repoPath, [
-      "diff",
+    const raw = await gitDiff(repoPath, [
       "--name-status",
       "-z",
       baseResult.value.sha,
@@ -278,16 +278,32 @@ export async function getStatus(
   }
 }
 
-/** Single home for raw-diff parsing — every classification flag the wire
- *  schema gates rendering on lives here, not split across the result
- *  builder. */
-function parseRawDiffFlags(rawDiff: string): {
-  hasHunks: boolean;
-  oldAbsent: boolean;
-  newAbsent: boolean;
-  binary: boolean;
-} {
+type RawDiffReading =
+  | { kind: "empty" }
+  | { kind: "not-a-patch"; firstLine: string }
+  | {
+      kind: "patch";
+      patch: string;
+      hasHunks: boolean;
+      oldAbsent: boolean;
+      newAbsent: boolean;
+      binary: boolean;
+    };
+
+/** Single home for raw-diff parsing. git's answer is empty, not a patch
+ *  (with its first line, cut at 120 characters, for the error), or a patch
+ *  with every classification flag the wire schema gates rendering on;
+ *  `getDiff` only acts on the verdict. */
+function readRawDiff(rawDiff: string): RawDiffReading {
+  if (!rawDiff.trim().length) return { kind: "empty" };
+  if (!rawDiff.startsWith("diff --git ")) {
+    const lineEnd = rawDiff.indexOf("\n");
+    const firstLine = lineEnd === -1 ? rawDiff : rawDiff.slice(0, lineEnd);
+    return { kind: "not-a-patch", firstLine: firstLine.slice(0, 120) };
+  }
   return {
+    kind: "patch",
+    patch: rawDiff,
     // A pure rename produces a header (similarity index, rename from/to)
     // but no @@ hunks. The client renders renames via the
     // oldFileName/newFileName pair, so only emit hunks when the diff
@@ -306,13 +322,16 @@ function parseRawDiffFlags(rawDiff: string): {
 }
 
 /**
- * Run git and return stdout, surviving the `--no-index` exit-1 convention.
+ * Run `git diff` and return stdout, surviving the `--no-index` exit-1
+ * convention. Every `git diff` kolu runs goes through here, so the pins
+ * below shape every answer into the plain patch `readRawDiff` reads; a new
+ * `git diff` call goes through here too.
  *
  * `git diff --no-index` exits 1 when the two paths differ — that's its
  * successful signal, not an error. `execFile` rejects on any non-zero
  * exit, so we catch exit-1 and keep its stdout; anything else propagates.
  */
-async function gitOutput(cwd: string, args: string[]): Promise<string> {
+async function gitDiff(cwd: string, args: string[]): Promise<string> {
   try {
     // `-c core.quotePath=false` keeps unicode paths verbatim in the human-
     // readable diff *headers* (`+++ b/People/Amélie.md`). Without it git
@@ -331,6 +350,23 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
     // breaking multi-file (directory ↔ file) lookups (#2317). The
     // `srcPrefix`/`dstPrefix` keys are ignored by git < 2.45, but there the
     // two `=false` pins already restore the `a/` / `b/` defaults.
+    //
+    // `--no-ext-diff` and `--no-color` keep the output a plain patch. A user's
+    // external diff tool (`diff.external`, or a `diff.<driver>.command` picked
+    // by `.gitattributes`) prints its own format, and `color.ui=always` wraps
+    // each `@@` in escape codes; either way no hunk is found and the diff shows
+    // blank. Flags, not `-c` pins: no config value turns a driver's command off.
+    //
+    // `-c diff.suppressBlankEmpty=false` keeps a blank unchanged line as a
+    // single space; set to `true`, git prints it as an empty line instead,
+    // which is not the unified-diff shape the client's parser reads.
+    // `--submodule=short` keeps a changed submodule as a `-Subproject commit`
+    // / `+Subproject commit` hunk; a user's `diff.submodule=log` prints a
+    // commit list with no hunk at all, and `=diff` prints the inner files'
+    // diffs under the submodule's name. `--no-textconv` turns off a
+    // `diff.<driver>.textconv` filter picked by `.gitattributes`: the Code
+    // tab comments on and jumps to real line numbers of the file on disk, and
+    // converted text has other ones.
     const { stdout } = await execFileP(
       "git",
       [
@@ -344,6 +380,13 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
         "diff.srcPrefix=a/",
         "-c",
         "diff.dstPrefix=b/",
+        "-c",
+        "diff.suppressBlankEmpty=false",
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        "--no-textconv",
+        "--submodule=short",
         ...args,
       ],
       {
@@ -372,6 +415,12 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
  * Branch mode: `git diff <merge-base> -- <file>`. No `--no-index`
  * fallback — branch-mode files come from `git diff --name-status`, so
  * `git diff <merge-base> -- <file>` is guaranteed to produce output.
+ *
+ * A non-empty answer that does not start with `diff --git ` is not a patch
+ * the client can draw: it is a `GIT_FAILED` error quoting its first line,
+ * never a blank pane. An empty answer stays an empty diff (logged), and an
+ * honest patch with no `@@` (rename, mode change, binary, empty file) keeps
+ * empty `hunks`.
  */
 export async function getDiff(
   repoPath: string,
@@ -425,8 +474,8 @@ export async function getDiff(
 
   try {
     const tracked = oldPath
-      ? await gitOutput(repoPath, ["diff", "-M", baseRev, "--", oldRel, rel])
-      : await gitOutput(repoPath, ["diff", baseRev, "--", rel]);
+      ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
+      : await gitDiff(repoPath, [baseRev, "--", rel]);
 
     // Branch mode's file list comes from `git diff --name-status`, which
     // only surfaces files already in the diff — so `git diff <base> -- <f>`
@@ -434,40 +483,48 @@ export async function getDiff(
     // mode, on the other hand, also surfaces untracked files (via
     // `git.status().not_added`); those yield empty output from the normal
     // `git diff HEAD --` path, so we synthesize a diff against `/dev/null`.
-    let rawDiff: string;
-    if (mode === "local" && tracked.trim().length === 0) {
+    let reading = readRawDiff(tracked);
+    if (mode === "local" && reading.kind === "empty") {
       // This is the only path that reads `abs` straight off disk, so it's
       // the only one that needs the symlink-resolving authority check — a
       // repo-local `leak -> /etc/passwd` would otherwise be diffed (and its
       // content surfaced) verbatim.
       const guard = await assertRealpathUnder(repoPath, abs, log);
       if (!guard.ok) return guard;
-      rawDiff = await gitOutput(repoPath, [
-        "diff",
-        "--no-index",
-        "--",
-        "/dev/null",
-        abs,
-      ]);
-    } else {
-      rawDiff = tracked;
-    }
-
-    if (!rawDiff.trim().length) {
-      log?.warn(
-        { filePath: rel, mode },
-        "git-review: empty diff for requested file",
+      reading = readRawDiff(
+        await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]),
       );
     }
 
-    const flags = parseRawDiffFlags(rawDiff);
-
-    return ok({
-      oldFileName: flags.oldAbsent ? null : oldRel,
-      newFileName: flags.newAbsent ? null : rel,
-      hunks: rawDiff && flags.hasHunks ? [rawDiff] : [],
-      binary: flags.binary,
-    });
+    switch (reading.kind) {
+      case "empty":
+        log?.warn(
+          { filePath: rel, mode },
+          "git-review: empty diff for requested file",
+        );
+        return ok({
+          oldFileName: oldRel,
+          newFileName: rel,
+          hunks: [],
+          binary: false,
+        });
+      case "not-a-patch":
+        log?.error(
+          { filePath: rel, mode },
+          "git-review: git diff answer is not a patch",
+        );
+        return err({
+          code: "GIT_FAILED",
+          message: `git's answer for ${rel} is not a patch kolu can read; it starts with: ${JSON.stringify(reading.firstLine)}`,
+        });
+      case "patch":
+        return ok({
+          oldFileName: reading.oldAbsent ? null : oldRel,
+          newFileName: reading.newAbsent ? null : rel,
+          hunks: reading.hasHunks ? [reading.patch] : [],
+          binary: reading.binary,
+        });
+    }
   } catch (e) {
     return err({
       code: "GIT_FAILED",
