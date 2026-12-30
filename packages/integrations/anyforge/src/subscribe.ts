@@ -24,8 +24,8 @@ import type {
 } from "./adapter.ts";
 import {
   type PrResult,
-  prResultEqual,
   type PrUnavailableSourceBase,
+  prResultEqual,
 } from "./schemas.ts";
 
 const POLL_INTERVAL_MS = 30_000;
@@ -40,8 +40,8 @@ export interface PrWatcher {
   /** ASK AGAIN, NOW — a re-resolve on the context already fed, for a caller
    *  that has learned the answer may have moved (the repository changed under
    *  it) and does not want to wait out the poll. It emits only if the answer
-   *  is DIFFERENT, like every other resolve here, so calling it often costs a
-   *  `gh` run and never a frame. A no-op before any context is fed. */
+   *  is DIFFERENT, like every other resolve here. Concurrent calls for the
+   *  same context share a resolve. A no-op before any context is fed. */
   refresh: () => void;
   /** Cancel the poll timer and stop accepting updates. */
   stop: () => void;
@@ -78,6 +78,40 @@ function askEqual(a: PrAsk, b: PrAsk): boolean {
   }
 }
 
+/** Share concurrent lookups between watchers using the same adapter. A
+ *  completed (or rejected) lookup is removed so later polls can retry. */
+const inFlightByAdapter = new WeakMap<object, Map<string, Promise<PrResult>>>();
+
+function resolveShared<S extends PrUnavailableSourceBase>(
+  adapter: ForgeAdapter<S>,
+  git: PrGitContext,
+  cause: PrResolveCause,
+  log?: Logger,
+): Promise<PrResult<S>> {
+  let lookups = inFlightByAdapter.get(adapter);
+  if (!lookups) {
+    lookups = new Map();
+    inFlightByAdapter.set(adapter, lookups);
+  }
+  const key = JSON.stringify([
+    git.repoRoot,
+    git.remoteUrl,
+    git.ask.kind,
+    git.ask.kind === "checked-out" ? git.ask.branch : git.ask.number,
+  ]);
+  const existing = lookups.get(key);
+  // The map is partitioned by adapter, whose source type S is fixed.
+  if (existing) return existing as Promise<PrResult<S>>;
+
+  const pending = Promise.resolve()
+    .then(() => adapter.resolve(git, cause, log))
+    .finally(() => {
+      lookups.delete(key);
+    });
+  lookups.set(key, pending);
+  return pending;
+}
+
 /** Subscribe to PR changes for a terminal. `adapter` is the single
  *  injected forge adapter that resolves every PR for this watcher — the
  *  watcher is forge-agnostic because the adapter is injected, mirroring
@@ -111,7 +145,7 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
     cause: PrResolveCause,
   ): Promise<void> {
     try {
-      const pr = await adapter.resolve(git, cause, log);
+      const pr = await resolveShared(adapter, git, cause, log);
       // Drop a result whose git context is no longer current. A resolve is
       // async, so a branch/repo switch (or leaving the repo via
       // `setGit(null)`) can land `lastGit` on a different context — or null —

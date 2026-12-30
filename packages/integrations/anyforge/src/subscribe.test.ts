@@ -434,6 +434,41 @@ describe("subscribePr", () => {
     }
   });
 
+  it("shares concurrent lookups across watchers and retries after completion", async () => {
+    let finish: (result: PrResult) => void = () => {};
+    const resolve = vi.fn(
+      () =>
+        new Promise<PrResult>((done) => {
+          finish = done;
+        }),
+    );
+    const adapter: ForgeAdapter = { kind: "github", resolve };
+    const first = vi.fn();
+    const second = vi.fn();
+    const a = subscribePr(adapter, first);
+    const b = subscribePr(adapter, second);
+    try {
+      a.setGit(ctx());
+      b.setGit(ctx());
+      a.refresh();
+      b.refresh();
+      await settle();
+      expect(resolve).toHaveBeenCalledTimes(1);
+      finish({ kind: "absent" });
+      await settle();
+      expect(first).toHaveBeenCalledWith({ kind: "absent" });
+      expect(second).toHaveBeenCalledWith({ kind: "absent" });
+      a.refresh();
+      await settle();
+      expect(resolve).toHaveBeenCalledTimes(2);
+      finish({ kind: "absent" });
+      await settle();
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  });
+
   it("tells the adapter why each resolve ran: context, poll, refresh", async () => {
     vi.useFakeTimers();
     const causes: PrResolveCause[] = [];
