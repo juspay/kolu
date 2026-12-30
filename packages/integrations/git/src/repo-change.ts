@@ -217,8 +217,9 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
  * than the checkout. Axis 5 is the repository's own `config`: every git read
  * depends on it (file mode, untracked-file settings, the ignore file's path),
  * and a status in branch mode depends on its remotes — `resolveBase` answers
- * "no base" for a repo with no `origin` and a `BASE_BRANCH_NOT_FOUND` error
- * for one whose `origin` was never fetched, and `git remote add` moves a repo
+ * "no base" for a repo with no `origin` and, once the repo has a commit, a
+ * `BASE_BRANCH_NOT_FOUND` error for one whose `origin` was never fetched, and
+ * `git remote add` moves a repo
  * from the first to the second by writing `config` and nothing else. It is the
  * refcounted watcher `subscribeGitInfo` already holds for a terminal in the
  * repo, so a repo a terminal sits in gains no OS handle from it.
