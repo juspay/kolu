@@ -26,6 +26,8 @@ What a local diff compares is asked of git, never guessed from an empty answer:
 - **Untracked file:** on disk and not in the index. Its whole content is the diff.
 - **Path:** always literal (`--literal-pathspecs`), so `app/[slug]/page.tsx` is one file and not a pattern.
 
+Branch mode has no base before the first commit, whatever remote is set or fetched.
+
 ## Logger injection
 
 Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in production; omit in tests.

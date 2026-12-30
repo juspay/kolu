@@ -131,14 +131,18 @@ async function isUntracked(
  * degrade to an empty diff instead of erroring on every repo-change tick
  * (#1244). The actionable
  * `BASE_BRANCH_NOT_FOUND` is reserved for the genuinely-fixable case — an
- * `origin` remote exists but its default branch hasn't been fetched yet.
+ * `origin` remote exists but its default branch hasn't been fetched yet, in a
+ * repository that has a commit.
  */
 async function resolveBase(
   repoPath: string,
 ): Promise<GitResult<GitBaseRef | null>> {
+  const git = backgroundGit(repoPath);
+  // Asked first: with no commit of our own there is nothing to compare,
+  // whatever the remote holds or has not fetched yet.
+  if (!(await hasCommit(git))) return ok(null);
   const defaultBranch = await detectDefaultBranch(repoPath);
   const ref = `origin/${defaultBranch}`;
-  const git = backgroundGit(repoPath);
   try {
     await git.raw(["rev-parse", "--verify", `${ref}^{commit}`]);
   } catch {
@@ -151,7 +155,6 @@ async function resolveBase(
         `Run: git fetch origin && git remote set-head origin --auto`,
     });
   }
-  if (!(await hasCommit(git))) return ok(null);
   const sha = (await git.raw(["merge-base", "HEAD", ref])).trim();
   return ok({ ref, sha });
 }

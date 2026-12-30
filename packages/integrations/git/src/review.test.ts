@@ -676,6 +676,17 @@ describe("what a diff compares", () => {
     });
   });
 
+  it("has no branch base before the first commit when origin was added and never fetched", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.addRemote("origin", "https://example.invalid/repo.git");
+
+    expect(await getStatus(repo, "branch")).toEqual({
+      ok: true,
+      value: { mode: "branch", files: [], base: null },
+    });
+  });
+
   it("does not take a branch git cannot read for a new repository", async () => {
     await init();
     write("a.txt", "one\n");
