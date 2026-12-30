@@ -13,9 +13,11 @@
  *     same answer a PR's "Files changed" tab gives, computed locally and
  *     forge-agnostically. Untracked files are excluded (they can't ship).
  *
- * The diff itself is produced by `git diff` — we just pipe its output
- * through. Untracked files in local mode go through `git diff --no-index`,
- * which exits 1 by design when files differ; we capture stdout regardless.
+ * The diff itself is produced by `git diff` — we pipe its output through
+ * once it is a patch (starts with `diff --git `); any other answer is a
+ * `GIT_FAILED` error, never an empty diff. Untracked files in local mode go
+ * through `git diff --no-index`, which exits 1 by design when files differ;
+ * we capture stdout regardless.
  */
 
 import { execFile } from "node:child_process";
@@ -306,7 +308,9 @@ function parseRawDiffFlags(rawDiff: string): {
 
 /**
  * Run `git diff` and return stdout, surviving the `--no-index` exit-1
- * convention.
+ * convention. Every `git diff` kolu runs goes through here, so the pins
+ * below shape every answer into the plain patch `getDiff` checks for; a new
+ * `git diff` call goes through here too.
  *
  * `git diff --no-index` exits 1 when the two paths differ — that's its
  * successful signal, not an error. `execFile` rejects on any non-zero
@@ -396,6 +400,12 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
  * Branch mode: `git diff <merge-base> -- <file>`. No `--no-index`
  * fallback — branch-mode files come from `git diff --name-status`, so
  * `git diff <merge-base> -- <file>` is guaranteed to produce output.
+ *
+ * A non-empty answer that does not start with `diff --git ` is not a patch
+ * the client can draw: it is a `GIT_FAILED` error quoting its first line,
+ * never a blank pane. An empty answer stays an empty diff (logged), and an
+ * honest patch with no `@@` (rename, mode change, binary, empty file) keeps
+ * empty `hunks`.
  */
 export async function getDiff(
   repoPath: string,
@@ -476,6 +486,16 @@ export async function getDiff(
         { filePath: rel, mode },
         "git-review: empty diff for requested file",
       );
+    } else if (!rawDiff.startsWith("diff --git ")) {
+      log?.error(
+        { filePath: rel, mode },
+        "git-review: git diff answer is not a patch",
+      );
+      const firstLine = rawDiff.split("\n", 1)[0]?.slice(0, 120);
+      return err({
+        code: "GIT_FAILED",
+        message: `git's answer for ${rel} is not a patch kolu can read; it starts with: ${JSON.stringify(firstLine)}`,
+      });
     }
 
     const flags = parseRawDiffFlags(rawDiff);

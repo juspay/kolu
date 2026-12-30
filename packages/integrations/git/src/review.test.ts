@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { simpleGit } from "simple-git";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDiff, getStatus } from "./review.ts";
 
 describe("getDiff path authority", () => {
@@ -539,5 +539,55 @@ describe("getDiff — the user's diff output config", () => {
     expect(raw).toMatch(/^@@ -1 \+1 @@/m);
     expect(raw).toMatch(/^-Subproject commit [0-9a-f]{40}$/m);
     expect(raw).toMatch(/^\+Subproject commit [0-9a-f]{40}$/m);
+  });
+});
+
+describe("getDiff — an answer that is not a patch", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-review-unreadable-"));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is a GIT_FAILED error naming what git printed, not an empty diff", async () => {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      "#!/bin/sh\necho 'Submodule sub 1234..5678:'\necho '  > msg'\nexit 0\n",
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+
+    const result = await getDiff(dir, "f.txt", "local");
+    expect(result).toMatchObject({ ok: false, error: { code: "GIT_FAILED" } });
+    if (result.ok || result.error.code !== "GIT_FAILED") return;
+    expect(result.error.message).toContain("Submodule sub 1234..5678:");
+  });
+
+  it("leaves honest diffs with no hunk a success: an empty untracked file and a mode change", async () => {
+    const git = simpleGit(dir);
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    fs.writeFileSync(path.join(dir, "script.sh"), "echo hi\n");
+    await git.add(".");
+    await git.commit("base");
+    fs.chmodSync(path.join(dir, "script.sh"), 0o755);
+    fs.writeFileSync(path.join(dir, "empty.txt"), "");
+
+    for (const result of [
+      await getDiff(dir, "empty.txt", "local"),
+      await getDiff(dir, "script.sh", "local"),
+    ]) {
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.hunks).toEqual([]);
+    }
   });
 });
