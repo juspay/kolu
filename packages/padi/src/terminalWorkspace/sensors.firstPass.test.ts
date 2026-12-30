@@ -16,6 +16,7 @@ import type {
   TerminalPorts,
 } from "@kolu/terminal-vocab/schema";
 import type { AgentAdapter, AgentInfoShape } from "anyagent";
+import { createPrLookups } from "anyforge";
 import type { ForegroundSample } from "kaval";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
@@ -88,6 +89,10 @@ it("says the terminal has been read once, after the last detector's first pass, 
         submitted: inMemoryChannel<void>(),
       },
       log: pino({ level: "silent" }),
+      prLookups: createPrLookups({
+        kind: "test",
+        resolve: async () => ({ kind: "absent" }),
+      }),
       onAgentsRead: () => seen.push("read"),
     },
     () => {},

@@ -5,12 +5,14 @@
  * ## One implementation, two callers
  *
  * The per-terminal PR sensor (`terminalWorkspace/sensors.ts`'s `startPrSensor`)
- * already resolves a pull request from A DIRECTORY AND A BRANCH: anyforge's
- * `subscribePr` over the host's forge dispatch (`dispatchingForgeAdapter`), on
- * its 30 s poll. This module is the SECOND CALLER of that same watcher, not a
- * second watcher: it feeds it a git context built from the subscription's
- * `{repoPath, ask}` instead of from a terminal's live `GitInfo`, and hands
- * every `PrResult` it emits straight out as a frame.
+ * already resolves a pull request from A DIRECTORY AND A BRANCH: a watcher on
+ * the host's shared lookups (`./prLookups.ts`, anyforge's `createPrLookups`
+ * over the forge dispatch). This module is the SECOND CALLER of those same
+ * lookups, not a second set: it feeds a watcher a git context built from the
+ * subscription's `{repoPath, ask}` instead of from a terminal's live
+ * `GitInfo`, and hands every `PrResult` it emits straight out as a frame. A
+ * work and a terminal on the same branch in the same folder share one line,
+ * so `gh` runs once for both.
  *
  * ## Two questions
  *
@@ -32,7 +34,7 @@
  *
  * ## What a frame is
  *
- * Snapshot-then-changes: `subscribePr` emits a resolved reading and then only
+ * Snapshot-then-changes: a watcher emits a resolved reading and then only
  * READINGS THAT CHANGED (it dedups with `prResultEqual`), so a subscriber's
  * first frame is the pull request as it stands and each later one is news.
  * Every arm of `PrResult` is honest about what the host knows — `unsupported`
@@ -40,7 +42,6 @@
  * and none of them means "there is no pull request" except `absent`.
  */
 
-import { subscribePr } from "anyforge";
 import {
   resolveGitInfo,
   subscribeBranchCheckout,
@@ -53,12 +54,9 @@ import {
 import type { Stream } from "effect";
 import type { PullRequestAsk } from "@kolu/padi-client/surface";
 import type { Logger } from "pino";
-import type {
-  PrResult,
-  PrUnavailableSource,
-} from "@kolu/terminal-vocab/schema";
+import type { PrResult } from "@kolu/terminal-vocab/schema";
 import { askerLabel } from "./diagnostics/askers.ts";
-import { dispatchingForgeAdapter } from "./terminalWorkspace/sensors.ts";
+import { prLookups } from "./prLookups.ts";
 
 /** A pull request in one repository, as a stream of readings: the one of a
  *  branch, or one by number.
@@ -93,11 +91,7 @@ export function branchPrStream(
       said = pr;
       channel.publish(pr);
     };
-    const watcher = subscribePr<PrUnavailableSource>(
-      dispatchingForgeAdapter,
-      say,
-      plog,
-    );
+    const watcher = prLookups.subscribe(say, plog);
     // THE REPOSITORY CHANGED, so ASK AGAIN — the same watcher kolu-git's own
     // pulse streams ride (refcounted, @parcel/watcher-backed). A branch's
     // pull request moves when somebody pushes, opens or merges, and every one

@@ -1,199 +1,291 @@
-/** The generic PR watcher — forge-agnostic poll/dedup/pending/emit-guard
- *  machinery, one instance per terminal for its whole life.
+/** The generic PR watcher — forge-agnostic lookup/dedup/pending/emit-guard
+ *  machinery, shared by every asker of one question.
  *
- *  Mirrors `kolu-git`'s `subscribeGitInfo` shape: the caller wires the
- *  watcher to its own git source (channel subscription, signal, whatever)
- *  via `setGit`, and receives resolved `PrResult` values through `onChange`.
+ *  Mirrors `kolu-git`'s `subscribeGitInfo` shape: the caller wires a watcher
+ *  to its own git source (channel subscription, signal, whatever) via
+ *  `setGit`, and receives resolved `PrResult` values through `onChange`.
  *
- *  Owns: git-context dedup, result dedup (via `prResultEqual`), pending
- *  emission on a context change (so stale PR info doesn't linger while a
- *  resolve is in flight), and a 30s polling loop that re-resolves on the
- *  last-seen context (PRs can be created/updated externally).
+ *  WHEN TO ASK THE FORGE has one owner: a LINE per question (folder, remote,
+ *  ask), held by the `PrLookups` object the host creates once per adapter.
+ *  Every watcher on the same question joins the same line, so ten terminals on
+ *  one branch cost one lookup, not ten. A line runs one lookup at a time, holds
+ *  a late ask to at most one more lookup no sooner than `REFRESH_FLOOR_MS`
+ *  after the last, and rechecks `POLL_INTERVAL_MS` after the last finished
+ *  (PRs are created and updated outside kolu).
+ *
+ *  A watcher owns: git-context dedup (by the line key), result dedup (via
+ *  `prResultEqual`), pending emission on a context change (so stale PR info
+ *  doesn't linger while a lookup is in flight), and the guard around its own
+ *  `onChange`.
  *
  *  Does not own: the git source, metadata publishing, terminal lifecycle,
  *  or *which* forge answers — the single `adapter` is injected, so the
- *  watcher is forge-agnostic without ever naming a forge, mirroring how
+ *  lookups are forge-agnostic without ever naming a forge, mirroring how
  *  `startAgentSensor` takes one `AgentAdapter`. */
 
 import type { Logger } from "@kolu/log";
-import type {
-  ForgeAdapter,
-  PrAsk,
-  PrGitContext,
-  PrResolveCause,
-} from "./adapter.ts";
+import type { ForgeAdapter, PrGitContext, PrResolveCause } from "./adapter.ts";
 import {
   type PrResult,
-  type PrUnavailableSourceBase,
   prResultEqual,
+  type PrUnavailableSourceBase,
 } from "./schemas.ts";
 
+/** How long after a lookup finishes its line is due for a recheck. */
 const POLL_INTERVAL_MS = 30_000;
+/** The least time between one lookup finishing and the next starting on the
+ *  same line — a burst of refreshes costs one lookup. */
+const REFRESH_FLOOR_MS = 5_000;
 
-/** Watcher handle returned by `subscribePr`. */
+/** Watcher handle returned by `PrLookups.subscribe`. */
 export interface PrWatcher {
   /** Feed the latest git state. Context dedup happens internally; a real
-   *  change triggers a synchronous `{ kind: "pending" }` emit followed by
-   *  an async resolve that emits the result. Pass `null` when the
-   *  terminal leaves a repo. */
+   *  change joins the line for that question and emits its answer at once if
+   *  it has one, or a synchronous `{ kind: "pending" }` and the answer when it
+   *  lands. Pass `null` when the terminal leaves a repo. */
   setGit: (git: PrGitContext | null) => void;
-  /** ASK AGAIN, NOW — a re-resolve on the context already fed, for a caller
-   *  that has learned the answer may have moved (the repository changed under
-   *  it) and does not want to wait out the poll. It emits only if the answer
-   *  is DIFFERENT, like every other resolve here. Concurrent calls for the
-   *  same context share a resolve. A no-op before any context is fed. */
+  /** ASK AGAIN — a re-resolve on the context already fed, for a caller that
+   *  has learned the answer may have moved and does not want to wait out the
+   *  recheck. It emits only if the answer is DIFFERENT, like every other
+   *  resolve here. The line runs it at once, or once after the lookup already
+   *  running, and never sooner than `REFRESH_FLOOR_MS` after the last one
+   *  finished. A no-op before any context is fed. */
   refresh: () => void;
-  /** Cancel the poll timer and stop accepting updates. */
+  /** Leave the line and stop accepting updates. */
   stop: () => void;
 }
 
-function gitContextEqual(
-  a: PrGitContext | null,
-  b: PrGitContext | null,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  // `remoteUrl` is part of the resolve context: an upstream dispatcher routes
-  // to a forge by the remote's host, so a remote-only change (`git remote
-  // set-url`) must re-resolve and re-dispatch. Omitting it here would leave a
-  // stale forge selection stuck until a branch/repo switch.
-  return (
-    a.repoRoot === b.repoRoot &&
-    askEqual(a.ask, b.ask) &&
-    a.remoteUrl === b.remoteUrl
-  );
+/** The shared lookups for one adapter: every watcher subscribed here that
+ *  asks the same question shares one line. Created once by the host. */
+export interface PrLookups<S extends PrUnavailableSourceBase> {
+  subscribe(onChange: (pr: PrResult<S>) => void, log?: Logger): PrWatcher;
 }
 
-/** WHICH PULL REQUEST is asked about is the context's own axis: a work that
- *  takes a pull request up stops asking about its branch and asks about that
- *  one by number, and that must re-resolve. */
-function askEqual(a: PrAsk, b: PrAsk): boolean {
-  switch (a.kind) {
+/** THE QUESTION a context asks — folder, remote and which pull request, as
+ *  text. Two contexts share a line exactly when their keys are equal; the
+ *  watcher's "same context" check is this same key. `remoteUrl` is part of it
+ *  because a dispatcher routes to a forge by the remote's host, so a
+ *  remote-only change (`git remote set-url`) must ask again. */
+function lineKey(git: PrGitContext): string {
+  switch (git.ask.kind) {
     case "checked-out":
-      return b.kind === "checked-out" && a.branch === b.branch;
+      return JSON.stringify([
+        git.repoRoot,
+        git.remoteUrl,
+        "checked-out",
+        git.ask.branch,
+      ]);
     case "number":
-      return b.kind === "number" && a.number === b.number;
+      return JSON.stringify([
+        git.repoRoot,
+        git.remoteUrl,
+        "number",
+        git.ask.number,
+      ]);
     default:
-      return a satisfies never;
+      return git.ask satisfies never;
   }
 }
 
-/** Share concurrent lookups between watchers using the same adapter. A
- *  completed (or rejected) lookup is removed so later polls can retry. */
-const inFlightByAdapter = new WeakMap<object, Map<string, Promise<PrResult>>>();
-
-function resolveShared<S extends PrUnavailableSourceBase>(
-  adapter: ForgeAdapter<S>,
-  git: PrGitContext,
-  cause: PrResolveCause,
-  log?: Logger,
-): Promise<PrResult<S>> {
-  let lookups = inFlightByAdapter.get(adapter);
-  if (!lookups) {
-    lookups = new Map();
-    inFlightByAdapter.set(adapter, lookups);
-  }
-  const key = JSON.stringify([
-    git.repoRoot,
-    git.remoteUrl,
-    git.ask.kind,
-    git.ask.kind === "checked-out" ? git.ask.branch : git.ask.number,
-  ]);
-  const existing = lookups.get(key);
-  // The map is partitioned by adapter, whose source type S is fixed.
-  if (existing) return existing as Promise<PrResult<S>>;
-
-  const pending = Promise.resolve()
-    .then(() => adapter.resolve(git, cause, log))
-    .finally(() => {
-      lookups.delete(key);
-    });
-  lookups.set(key, pending);
-  return pending;
+/** `log` with `fields` added to every line. `@kolu/log`'s `Logger` has no
+ *  `child`, and binding lazily keeps a forwarding logger forwarding. */
+function withFields(log: Logger, fields: Record<string, unknown>): Logger {
+  const bind =
+    (level: keyof Logger) =>
+    (obj: Record<string, unknown>, msg: string): void =>
+      log[level]({ ...fields, ...obj }, msg);
+  return {
+    debug: bind("debug"),
+    info: bind("info"),
+    warn: bind("warn"),
+    error: bind("error"),
+  };
 }
 
-/** Subscribe to PR changes for a terminal. `adapter` is the single
- *  injected forge adapter that resolves every PR for this watcher — the
- *  watcher is forge-agnostic because the adapter is injected, mirroring
- *  how `startAgentSensor` takes one `AgentAdapter`. */
-export function subscribePr<S extends PrUnavailableSourceBase>(
-  adapter: ForgeAdapter<S>,
-  onChange: (pr: PrResult<S>) => void,
-  log?: Logger,
-): PrWatcher {
-  let lastGit: PrGitContext | null = null;
-  let lastPr: PrResult<S> = { kind: "pending" };
-  let stopped = false;
+/** One question, asked on behalf of everyone listening to it. */
+interface Line<S extends PrUnavailableSourceBase> {
+  readonly key: string;
+  readonly git: PrGitContext;
+  readonly log: Logger | undefined;
+  readonly listeners: Set<(pr: PrResult<S>) => void>;
+  answer:
+    | { readonly kind: "none" }
+    | { readonly kind: "some"; readonly pr: PrResult<S> };
+  running: boolean;
+  /** A refresh arrived while a lookup was running: one more after it. */
+  again: boolean;
+  /** When the last lookup finished (`-Infinity` before the first). */
+  finishedAt: number;
+  /** The pending recheck. */
+  recheck: NodeJS.Timeout | undefined;
+  /** A refresh held until the floor has passed. */
+  held: NodeJS.Timeout | undefined;
+  closed: boolean;
+}
 
-  function emit(pr: PrResult<S>): void {
-    if (stopped || prResultEqual(pr, lastPr)) return;
-    lastPr = pr;
-    // `onChange` is the caller's callback (a metadata write that can throw).
-    // Guard it here — the single funnel every emission path passes through —
-    // so a throwing consumer degrades this terminal's PR metadata instead of
-    // escaping: synchronously out of `setGit` into the git channel's consume
-    // loop, or as an unhandled rejection out of the floated `fetchAndEmit`.
-    try {
-      onChange(pr);
-    } catch (err) {
-      log?.error({ err }, "pr watcher: emit failed");
+/** Create the shared lookups for `adapter`. `log` is the logger every lookup
+ *  uses (with the line's `repoRoot` and `ask` added) and the one handed to
+ *  `adapter.resolve`. */
+export function createPrLookups<S extends PrUnavailableSourceBase>(
+  adapter: ForgeAdapter<S>,
+  log?: Logger,
+): PrLookups<S> {
+  const lines = new Map<string, Line<S>>();
+
+  function clearTimers(line: Line<S>): void {
+    clearTimeout(line.recheck);
+    clearTimeout(line.held);
+    line.recheck = undefined;
+    line.held = undefined;
+  }
+
+  function lookup(line: Line<S>, cause: PrResolveCause): void {
+    clearTimers(line);
+    line.running = true;
+    void (async () => {
+      let answer: PrResult<S> | null = null;
+      try {
+        answer = await adapter.resolve(line.git, cause, line.log);
+      } catch (err) {
+        // The adapter contract says resolve() classifies failures into
+        // PrResult and never throws. Guard anyway so a misbehaving adapter
+        // keeps the line's last answer instead of escaping as an unhandled
+        // rejection; the next recheck asks again.
+        line.log?.error({ err }, "pr watcher: resolve threw");
+      }
+      // A line whose last listener left is closed: its answer reaches nobody.
+      if (line.closed) return;
+      line.running = false;
+      line.finishedAt = Date.now();
+      if (answer) {
+        line.answer = { kind: "some", pr: answer };
+        // Over a copy: a listener may leave (or stop) during delivery, and
+        // one that has left must not hear this line's answer.
+        for (const listener of [...line.listeners]) {
+          if (line.listeners.has(listener)) listener(answer);
+        }
+        if (line.closed) return;
+      }
+      line.recheck = setTimeout(() => lookup(line, "poll"), POLL_INTERVAL_MS);
+      if (line.again) {
+        line.again = false;
+        refresh(line);
+      }
+    })();
+  }
+
+  function refresh(line: Line<S>): void {
+    if (line.running) {
+      line.again = true;
+      return;
     }
+    if (line.held) return;
+    const wait = line.finishedAt + REFRESH_FLOOR_MS - Date.now();
+    if (wait <= 0) {
+      lookup(line, "refresh");
+      return;
+    }
+    line.held = setTimeout(() => lookup(line, "refresh"), wait);
   }
 
-  async function fetchAndEmit(
+  function join(
     git: PrGitContext,
-    cause: PrResolveCause,
-  ): Promise<void> {
-    try {
-      const pr = await resolveShared(adapter, git, cause, log);
-      // Drop a result whose git context is no longer current. A resolve is
-      // async, so a branch/repo switch (or leaving the repo via
-      // `setGit(null)`) can land `lastGit` on a different context — or null —
-      // while this one is in flight. Emitting here would overwrite the fresh
-      // context's PR with a stale one; worse, after `setGit(null)` the poll
-      // stops, so a late stale emit would never be corrected and would
-      // persist. Re-check against `lastGit` immediately before publishing.
-      if (!gitContextEqual(git, lastGit)) return;
-      emit(pr);
-    } catch (err) {
-      // The adapter contract says resolve() classifies failures into
-      // PrResult and never throws. Guard anyway so a misbehaving adapter
-      // degrades this terminal's PR metadata instead of escaping the
-      // floated call as an unhandled rejection; the next poll retries.
-      log?.error({ err }, "pr watcher: resolve threw");
+    key: string,
+    listener: (pr: PrResult<S>) => void,
+  ): Line<S> {
+    const open = lines.get(key);
+    if (open) {
+      open.listeners.add(listener);
+      return open;
     }
+    const line: Line<S> = {
+      key,
+      git,
+      log: log && withFields(log, { repoRoot: git.repoRoot, ask: git.ask }),
+      listeners: new Set([listener]),
+      answer: { kind: "none" },
+      running: false,
+      again: false,
+      finishedAt: Number.NEGATIVE_INFINITY,
+      recheck: undefined,
+      held: undefined,
+      closed: false,
+    };
+    lines.set(key, line);
+    line.log?.debug({}, "pr lookups: line opened");
+    lookup(line, "context");
+    return line;
   }
 
-  function setGit(git: PrGitContext | null): void {
-    if (gitContextEqual(git, lastGit)) return;
-    log?.debug(
-      { from: lastGit?.ask ?? null, to: git?.ask ?? null },
-      "git context changed, re-resolving",
-    );
-    lastGit = git;
-    // Emit pending so stale PR info doesn't linger while resolve is in
-    // flight. If we already last-emitted pending, dedup inside `emit`
-    // makes this a no-op.
-    emit({ kind: "pending" });
-    if (git) void fetchAndEmit(git, "context");
+  function leave(line: Line<S>, listener: (pr: PrResult<S>) => void): void {
+    line.listeners.delete(listener);
+    if (line.listeners.size > 0) return;
+    line.closed = true;
+    clearTimers(line);
+    lines.delete(line.key);
+    line.log?.debug({}, "pr lookups: line closed");
   }
-
-  const pollTimer = setInterval(() => {
-    if (lastGit) {
-      log?.debug({ ask: lastGit.ask }, "poll tick");
-      void fetchAndEmit(lastGit, "poll");
-    }
-  }, POLL_INTERVAL_MS);
 
   return {
-    setGit,
-    refresh: () => {
-      if (!stopped && lastGit) void fetchAndEmit(lastGit, "refresh");
-    },
-    stop: () => {
-      stopped = true;
-      clearInterval(pollTimer);
-      log?.debug({ ask: lastGit?.ask ?? null }, "stopped");
+    subscribe(onChange, wlog) {
+      let line: Line<S> | null = null;
+      let lastPr: PrResult<S> = { kind: "pending" };
+      let stopped = false;
+
+      function emit(pr: PrResult<S>): void {
+        if (stopped || prResultEqual(pr, lastPr)) return;
+        lastPr = pr;
+        // `onChange` is the caller's callback (a metadata write that can
+        // throw). Guard it here — the single funnel every emission passes
+        // through — so a throwing consumer degrades this watcher's PR
+        // metadata instead of escaping synchronously out of `setGit` into the
+        // git channel's consume loop, or stopping delivery to the line's
+        // other listeners.
+        try {
+          onChange(pr);
+        } catch (err) {
+          wlog?.error({ err }, "pr watcher: emit failed");
+        }
+      }
+
+      function moveOff(): void {
+        if (line) leave(line, emit);
+        line = null;
+      }
+
+      return {
+        setGit(git) {
+          if (stopped) return;
+          const key = git && lineKey(git);
+          if (key === (line?.key ?? null)) return;
+          wlog?.debug(
+            { from: line?.git.ask ?? null, to: git?.ask ?? null },
+            "git context changed, re-resolving",
+          );
+          moveOff();
+          if (!git || !key) {
+            emit({ kind: "pending" });
+            return;
+          }
+          const joined = join(git, key, emit);
+          line = joined;
+          // A line with an answer hands it over at once; otherwise say
+          // pending so stale PR info doesn't linger while the lookup runs.
+          emit(
+            joined.answer.kind === "some"
+              ? joined.answer.pr
+              : { kind: "pending" },
+          );
+        },
+        refresh() {
+          if (line) refresh(line);
+        },
+        stop() {
+          stopped = true;
+          wlog?.debug({ ask: line?.git.ask ?? null }, "stopped");
+          moveOff();
+        },
+      };
     },
   };
 }

@@ -7,7 +7,9 @@
  * The stand-in is the one the e2e harness uses (`packages/tests/support/
  * fake-gh.ts`) in miniature — it answers `pr view --json` from a file in the
  * repo root and refuses anything else, which is what makes "the sensor started
- * asking a different question" a failure rather than a silent `absent`.
+ * asking a different question" a failure rather than a silent `absent`. It
+ * also counts its own runs, in a file beside it, so a test can say how many
+ * times `gh` ran.
  */
 
 import { execFileSync } from "node:child_process";
@@ -26,7 +28,10 @@ import {
   it,
 } from "vitest";
 import { branchPrStream } from "./branchPr.ts";
+import { prLookups } from "./prLookups.ts";
 import type { PullRequestAsk } from "@kolu/padi-client/surface";
+import type { PrResult } from "@kolu/terminal-vocab/schema";
+import { resolveGitInfo } from "kolu-git";
 import { githubForgeAdapter } from "kolu-github";
 
 const log = {
@@ -47,6 +52,7 @@ const FAKE_GH = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const argv = process.argv.slice(2);
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), "runs"), "run\\n");
 const json = argv.indexOf("--json");
 if (argv[0] !== "pr" || argv[1] !== "view" || json < 2 || json > 3) {
   process.stderr.write("fake gh: unexpected call: " + argv.join(" ") + "\\n");
@@ -71,6 +77,14 @@ process.stdout.write(fs.readFileSync(fixture, "utf8"));
 let repo: string;
 let ghDir: string;
 let ghWas: string | undefined;
+
+/** How many times the stand-in `gh` has run since this test began. */
+const ghRuns = (): number => {
+  const file = path.join(ghDir, "runs");
+  return fs.existsSync(file)
+    ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length
+    : 0;
+};
 
 const git = (...args: string[]): void => {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
@@ -137,6 +151,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  fs.rmSync(path.join(ghDir, "runs"), { force: true });
   repo = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-branch-pr-"));
   git("init", "--initial-branch=fix-the-parser");
   git("remote", "add", "origin", "https://github.com/kolu/kolu.git");
@@ -239,6 +254,51 @@ describe("the pull request of a branch", () => {
       ).toMatch(/^pr view --json /);
       expect(fs.existsSync(path.join(repo, ".kolu-gh-argv"))).toBe(false);
     } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("runs gh once for a terminal and a work on the same branch of a linked worktree", async () => {
+    git(
+      "-c",
+      "user.name=kolu",
+      "-c",
+      "user.email=kolu@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    const elsewhere = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kolu-branch-pr-wt-"),
+    );
+    git("worktree", "add", "-b", "topic", elsewhere);
+    statePr({ number: 181, state: "OPEN" }, elsewhere);
+    // THE TERMINAL, the way the PR sensor feeds it: a context built from git's
+    // own reading of the folder the terminal sits in.
+    const info = await resolveGitInfo(elsewhere);
+    if (!info.ok) throw new Error("git could not read the worktree");
+    const heard = Promise.withResolvers<PrResult>();
+    const terminal = prLookups.subscribe((pr) => {
+      if (pr.kind !== "pending") heard.resolve(pr);
+    }, log);
+    terminal.setGit({
+      repoRoot: info.value.repoRoot,
+      ask: { kind: "checked-out", branch: info.value.branch },
+      remoteUrl: info.value.remoteUrl,
+    });
+    try {
+      // THE WORK, asked by the repository it names and the branch.
+      expect(
+        await firstFrame({ kind: "of-branch", branch: "topic" }),
+      ).toMatchObject({ kind: "ok", value: { number: 181 } });
+      expect(await heard.promise).toMatchObject({
+        kind: "ok",
+        value: { number: 181 },
+      });
+      expect(ghRuns()).toBe(1);
+    } finally {
+      terminal.stop();
       fs.rmSync(elsewhere, { recursive: true, force: true });
     }
   });

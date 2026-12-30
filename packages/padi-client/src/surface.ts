@@ -726,7 +726,7 @@ export * from "./transcriptSchema.ts";
  *  7.4 also ADDS the `pullRequest` STREAM — the pull request of a BRANCH in a
  *  REPOSITORY on this host, snapshot-then-changes ({@link PrResultSchema}, the
  *  same reading the per-terminal `pr` field carries, resolved by the same
- *  `subscribePr` watcher on the same 30 s cadence). It exists because a pull
+ *  shared lookups on the same 30 s cadence). It exists because a pull
  *  request belongs to a BRANCH, not to a terminal: kolu's Conductor watches a
  *  piece of work keyed `(host, repo, branch)`, and asking a member terminal's
  *  record for the PR meant the one fact that ENDS a work (the merge) had no
@@ -2956,10 +2956,11 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
      *  Snapshot-then-changes either way: the first frame is the reading as it
      *  stands, every later frame a reading that CHANGED (a check that went
      *  green, a merge, a close). The same value a terminal's record carries in
-     *  its `pr` field, from the same watcher (`anyforge`'s `subscribePr` over
-     *  the host's forge dispatch, 30 s). A reading that is not `ok` is padi
-     *  saying it does not know (`pending` while a resolve is in flight or the
-     *  branch is checked out nowhere, `unsupported` for a remote no adapter
+     *  its `pr` field, from the same shared lookups (`anyforge`'s
+     *  `createPrLookups` over the host's forge dispatch, 30 s). A reading
+     *  that is not `ok` is padi saying it does not know (`pending` while a
+     *  resolve is in flight or the branch is checked out nowhere,
+     *  `unsupported` for a remote no adapter
      *  serves, `unavailable` with the forge's own reason), never "there is no
      *  pull request". VALUE-forwarded: each frame is the whole current reading,
      *  so a rebind replays it. */
