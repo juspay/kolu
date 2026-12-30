@@ -709,4 +709,40 @@ describe("what a diff compares", () => {
     write(file, "mine changed\n");
     expect((await localDiff(file)).lines).toEqual(["-mine", "+mine changed"]);
   });
+
+  it("shows no change, not a new file, for one staged and then undone", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.add(".");
+    await git.commit("base");
+    write("a.txt", "two\n");
+    await git.add(".");
+    write("a.txt", "one\n");
+
+    expect(await localDiff("a.txt")).toEqual({
+      oldFileName: "a.txt",
+      newFileName: "a.txt",
+      lines: [],
+    });
+  });
+
+  it("shows a file removed from the index as untracked while it is on disk, as deleted once it is not", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.add(".");
+    await git.commit("base");
+    await git.raw(["rm", "--cached", "a.txt"]);
+
+    expect(await localDiff("a.txt")).toEqual({
+      oldFileName: null,
+      newFileName: "a.txt",
+      lines: ["+one"],
+    });
+    fs.rmSync(path.join(repo, "a.txt"));
+    expect(await localDiff("a.txt")).toEqual({
+      oldFileName: "a.txt",
+      newFileName: null,
+      lines: ["-one"],
+    });
+  });
 });

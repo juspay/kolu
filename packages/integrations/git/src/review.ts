@@ -21,6 +21,7 @@
  */
 
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { promisify } from "node:util";
 import { Result, Schema } from "effect";
 import type { Logger } from "kolu-shared";
@@ -99,6 +100,25 @@ async function hasCommit(git: SimpleGit): Promise<boolean> {
 async function resolveLocalBase(git: SimpleGit): Promise<string> {
   if (await hasCommit(git)) return "HEAD";
   return (await git.raw(["hash-object", "-t", "tree", "/dev/null"])).trim();
+}
+
+/** Whether local mode lists `rel` as untracked: on disk and not in the index.
+ *  A folder replaced by a file still has its old files in the index, so it is
+ *  not. */
+async function isUntracked(
+  git: SimpleGit,
+  rel: string,
+  abs: string,
+): Promise<boolean> {
+  if (!fs.lstatSync(abs, { throwIfNoEntry: false })) return false;
+  const indexed = await git.raw([
+    "--literal-pathspecs",
+    "ls-files",
+    "-z",
+    "--",
+    rel,
+  ]);
+  return indexed === "";
 }
 
 /**
@@ -444,9 +464,10 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
 /**
  * Compute the unified diff of one file for the given mode.
  *
- * Local mode: `git diff <HEAD or the empty tree> -- <file>` for tracked
- * changes; falls back to `git diff --no-index /dev/null <file>` for untracked
- * files.
+ * Local mode: `git diff <HEAD or the empty tree> -- <file>` for a file git
+ * tracks, `git diff --no-index /dev/null <file>` for an untracked one. git is
+ * asked which it is: an empty diff does not mean untracked, because a change
+ * that is staged and then undone on disk has one too.
  * Branch mode: `git diff <merge-base> -- <file>`. No `--no-index`
  * fallback — branch-mode files come from `git diff --name-status`, so
  * `git diff <merge-base> -- <file>` is guaranteed to produce output.
@@ -509,18 +530,14 @@ export async function getDiff(
       baseRev = baseResult.value.sha;
     }
 
-    const tracked = oldPath
-      ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
-      : await gitDiff(repoPath, [baseRev, "--", rel]);
-
     // Branch mode's file list comes from `git diff --name-status`, which
     // only surfaces files already in the diff — so `git diff <base> -- <f>`
     // is guaranteed to produce output and never needs `--no-index`. Local
     // mode, on the other hand, also surfaces untracked files (via
-    // `git.status().not_added`); those yield empty output from the normal
-    // `git diff <base> --` path, so we synthesize a diff against `/dev/null`.
-    let reading = readRawDiff(tracked);
-    if (mode === "local" && reading.kind === "empty") {
+    // `git.status().not_added`); `git diff <base> --` never shows their
+    // content, so we synthesize a diff against `/dev/null`.
+    let reading: RawDiffReading;
+    if (mode === "local" && (await isUntracked(git, rel, abs))) {
       // This is the only path that reads `abs` straight off disk, so it's
       // the only one that needs the symlink-resolving authority check — a
       // repo-local `leak -> /etc/passwd` would otherwise be diffed (and its
@@ -529,6 +546,12 @@ export async function getDiff(
       if (!guard.ok) return guard;
       reading = readRawDiff(
         await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]),
+      );
+    } else {
+      reading = readRawDiff(
+        oldPath
+          ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
+          : await gitDiff(repoPath, [baseRev, "--", rel]),
       );
     }
 
