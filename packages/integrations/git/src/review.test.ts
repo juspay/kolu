@@ -432,3 +432,58 @@ describe("getDiff — the user's diff prefix config", () => {
     expect(untrackedRaw).toContain(`+++ b${path.join(repo, "new.txt")}\n`);
   });
 });
+
+describe("getDiff — the user's diff output config", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-review-output-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  // `echo` stands in for an external tool: it exits 0 and prints no patch.
+  it.each([
+    ["diff.external", "echo"],
+    ["diff.custom.command", "echo"],
+    ["color.ui", "always"],
+    ["color.diff", "always"],
+  ])("%s=%s still yields a plain patch: edited, renamed, untracked and on the branch", async (key, value) => {
+    const git = simpleGit(repo, { unsafe: { allowUnsafeDiffExternal: true } });
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    await git.checkoutLocalBranch("main");
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.txt diff=custom\n");
+    fs.writeFileSync(path.join(repo, "edited.txt"), "one\n");
+    fs.writeFileSync(path.join(repo, "before.txt"), "a\nb\nc\nd\n");
+    await git.add(".");
+    await git.commit("base");
+    await git.raw(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git.raw([
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+    await git.mv("before.txt", "after.txt");
+    fs.writeFileSync(path.join(repo, "edited.txt"), "two\n");
+    fs.writeFileSync(path.join(repo, "after.txt"), "a\nb\nc\ntwo\n");
+    fs.writeFileSync(path.join(repo, "new.txt"), "two\n");
+    await git.addConfig(key, value);
+
+    for (const result of [
+      await getDiff(repo, "edited.txt", "local"),
+      await getDiff(repo, "after.txt", "local", undefined, "before.txt"),
+      await getDiff(repo, "new.txt", "local"),
+      await getDiff(repo, "edited.txt", "branch"),
+    ]) {
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const raw = result.value.hunks.join("");
+      expect(raw).toMatch(/^@@ .* @@/m);
+      expect(raw).toMatch(/^\+two$/m);
+    }
+  });
+});

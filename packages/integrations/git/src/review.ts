@@ -255,8 +255,7 @@ export async function getStatus(
     // error — branch mode is meaningless here (#1244).
     if (baseResult.value === null)
       return ok({ mode: "branch", files: [], base: null });
-    const raw = await gitOutput(repoPath, [
-      "diff",
+    const raw = await gitDiff(repoPath, [
       "--name-status",
       "-z",
       baseResult.value.sha,
@@ -306,13 +305,14 @@ function parseRawDiffFlags(rawDiff: string): {
 }
 
 /**
- * Run git and return stdout, surviving the `--no-index` exit-1 convention.
+ * Run `git diff` and return stdout, surviving the `--no-index` exit-1
+ * convention.
  *
  * `git diff --no-index` exits 1 when the two paths differ — that's its
  * successful signal, not an error. `execFile` rejects on any non-zero
  * exit, so we catch exit-1 and keep its stdout; anything else propagates.
  */
-async function gitOutput(cwd: string, args: string[]): Promise<string> {
+async function gitDiff(cwd: string, args: string[]): Promise<string> {
   try {
     // `-c core.quotePath=false` keeps unicode paths verbatim in the human-
     // readable diff *headers* (`+++ b/People/Amélie.md`). Without it git
@@ -331,6 +331,12 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
     // breaking multi-file (directory ↔ file) lookups (#2317). The
     // `srcPrefix`/`dstPrefix` keys are ignored by git < 2.45, but there the
     // two `=false` pins already restore the `a/` / `b/` defaults.
+    //
+    // `--no-ext-diff` and `--no-color` keep the output a plain patch. A user's
+    // external diff tool (`diff.external`, or a `diff.<driver>.command` picked
+    // by `.gitattributes`) prints its own format, and `color.ui=always` wraps
+    // each `@@` in escape codes; either way no hunk is found and the diff shows
+    // blank. Flags, not `-c` pins: no config value turns a driver's command off.
     const { stdout } = await execFileP(
       "git",
       [
@@ -344,6 +350,9 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
         "diff.srcPrefix=a/",
         "-c",
         "diff.dstPrefix=b/",
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
         ...args,
       ],
       {
@@ -425,8 +434,8 @@ export async function getDiff(
 
   try {
     const tracked = oldPath
-      ? await gitOutput(repoPath, ["diff", "-M", baseRev, "--", oldRel, rel])
-      : await gitOutput(repoPath, ["diff", baseRev, "--", rel]);
+      ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
+      : await gitDiff(repoPath, [baseRev, "--", rel]);
 
     // Branch mode's file list comes from `git diff --name-status`, which
     // only surfaces files already in the diff — so `git diff <base> -- <f>`
@@ -442,13 +451,7 @@ export async function getDiff(
       // content surfaced) verbatim.
       const guard = await assertRealpathUnder(repoPath, abs, log);
       if (!guard.ok) return guard;
-      rawDiff = await gitOutput(repoPath, [
-        "diff",
-        "--no-index",
-        "--",
-        "/dev/null",
-        abs,
-      ]);
+      rawDiff = await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]);
     } else {
       rawDiff = tracked;
     }
