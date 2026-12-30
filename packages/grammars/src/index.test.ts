@@ -21,6 +21,17 @@ describe("@kolu/grammars", () => {
     );
   });
 
+  it.each(
+    GRAMMARS,
+  )("loads the file named after its id ($id)", async (grammar) => {
+    const file: Record<string, unknown> = JSON.parse(
+      readFileSync(`${grammarsDir()}/${grammar.id}.tmLanguage.json`, "utf8"),
+    );
+    expect((await grammar.load()).default).toEqual([
+      { ...file, name: grammar.id, displayName: grammar.displayName },
+    ]);
+  });
+
   it("has a licence notice for every language", () => {
     const notices = readFileSync(
       fileURLToPath(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url)),

@@ -1,7 +1,6 @@
 import { GRAMMARS } from "@kolu/grammars";
 import { SAMPLES } from "@kolu/grammars/samples";
 import {
-  DEFAULT_THEMES,
   EXTENSION_TO_FILE_FORMAT,
   disposeHighlighter,
   getFiletypeFromFileName,
@@ -9,6 +8,7 @@ import {
 } from "@pierre/diffs";
 import { afterAll, describe, expect, it } from "vitest";
 import { registerGrammars } from "./grammars";
+import { HIGHLIGHTER_CONTRACT } from "./workerPool";
 
 describe("custom syntax highlighting", () => {
   afterAll(async () => {
@@ -33,12 +33,13 @@ describe("custom syntax highlighting", () => {
       expect(getFiletypeFromFileName(`src/example.${ext}`)).toBe(grammar.id);
     }
 
-    for (const theme of [DEFAULT_THEMES.dark, DEFAULT_THEMES.light]) {
-      const highlighter = await getSharedHighlighter({
-        themes: Object.values(DEFAULT_THEMES),
-        langs: [grammar.id],
-        preferredHighlighter: "shiki-js",
-      });
+    const themes = Object.values(HIGHLIGHTER_CONTRACT.theme);
+    const highlighter = await getSharedHighlighter({
+      themes,
+      langs: [grammar.id],
+      preferredHighlighter: HIGHLIGHTER_CONTRACT.preferredHighlighter,
+    });
+    for (const theme of themes) {
       const { tokens } = highlighter.codeToTokens(SAMPLES[grammar.id], {
         lang: grammar.id,
         theme,
