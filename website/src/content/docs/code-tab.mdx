@@ -25,7 +25,8 @@ this tab where it was.
 - Click a `path/to/file.ts:42` reference in terminal output to open that file at
   that line. A folder path such as `packages/client/` is clickable too, and
   reveals the directory in the tree.
-- Rhai scripts (`.rhai`) are syntax-highlighted in both source and diff views.
+- Blood (`.blood`) and Rhai (`.rhai`) files are syntax-highlighted in both
+  source and diff views.
 - Big files and diffs highlight on a background worker, so a 50k-line lockfile
   paints immediately and never freezes scrolling.
 - Right-click a file in the tree to **Copy path** or **Download** it. The save
@@ -152,6 +153,8 @@ tree.
 
 In a rendered Markdown document:
 
+- Code blocks are syntax-highlighted for common languages, and for `blood` and
+  `rhai`.
 - A `---` front-matter block renders as a table.
 - A footnote marker opens its definition in a popover.
 - A ` ```mermaid ` block draws as a diagram, in light or dark to match kolu. It
