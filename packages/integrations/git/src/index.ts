@@ -45,7 +45,11 @@ export {
   watchGitRemoteRefs,
 } from "./remote-refs-watcher.ts";
 // Composed primitives for the live Code-view streaming endpoints.
-export { subscribeFileChange, subscribeRepoChange } from "./repo-change.ts";
+export {
+  subscribeFileChange,
+  subscribeRemoteChange,
+  subscribeRepoChange,
+} from "./repo-change.ts";
 // Repository resolution
 export {
   gitInfoEqual,

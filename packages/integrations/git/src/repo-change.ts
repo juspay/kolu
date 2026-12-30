@@ -3,9 +3,10 @@
  *
  *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4+5+6 collapsed
  *   `subscribeFileChange(repoRoot, filePath)`  → axes 1+4 narrowed
+ *   `subscribeRemoteChange(repoRoot)`  → axes 5+6 narrowed
  *
- * Both refcounted per their key, both fan out to listeners through one
- * shared upstream subscription each, both add a trailing-edge debounce
+ * All refcounted per their key, all fan out to listeners through one
+ * shared upstream subscription each, all add a trailing-edge debounce
  * (150ms) that coalesces events from different watcher primitives into a
  * single tick. Listeners get an undifferentiated "something changed"
  * signal — they re-run their own query (`git status`, `git diff`,
@@ -20,12 +21,15 @@
  * instead, and a subscription taken inside that window reuses the live
  * upstreams.
  *
- * Why two primitives, not one with a config knob: `onFileContentChange`
+ * Why three primitives, not one with a config knob: `onFileContentChange`
  * (BrowseFileView) only cares about HEAD checkouts and saves to the one
- * file the user has selected. Routing it through `subscribeRepoChange`
- * would cause `git commit` and `git add` to fire wasted re-reads. Naming
- * the narrower scope as its own primitive surfaces the axis coverage at
- * the call site (Lowy: encapsulate the volatility being subscribed to).
+ * file the user has selected, and a pull request's lookup only cares about
+ * what moves the remote side — a push, a fetch, the remote settings.
+ * Routing either through `subscribeRepoChange` would cause every save,
+ * `git add` and `git commit` to fire wasted re-reads (for the pull request,
+ * a wasted `gh` run). Naming the narrower scope as its own primitive
+ * surfaces the axis coverage at the call site (Lowy: encapsulate the
+ * volatility being subscribed to).
  *
  * Extraction trigger for a future `subscribeHeadChange` (axes 1+2 only —
  * for an "ahead/behind count" UI, say): bottom-up re-assembly. Add the
@@ -75,6 +79,7 @@ type UpstreamInstall = (
 
 const repoChangeWatchers = new Map<string, SharedComposed>();
 const fileChangeWatchers = new Map<string, SharedComposed>();
+const remoteChangeWatchers = new Map<string, SharedComposed>();
 
 /** Build a composed watcher backed by N upstream `subscribe` functions.
  *  Each upstream callback fires `tick()`, which trailing-edge-debounces
@@ -270,6 +275,48 @@ export function subscribeFileChange(
       log,
     );
     fileChangeWatchers.set(key, entry);
+  }
+  return entry.subscribe(onChange, asker);
+}
+
+/**
+ * Subscribe to "the remote side of this repo changed": its config and its
+ * remote-tracking refs. Refcounted per `repoRoot`. Composes axes 5 and 6 of
+ * {@link subscribeRepoChange} and nothing else:
+ *
+ *   5. `watchGitConfig`        — the repository's config (remotes, push and
+ *                                tracking settings)
+ *   6. `watchGitRemoteRefs`    — the remote-tracking refs (`refs/remotes/`
+ *                                at any depth, and `packed-refs`)
+ *
+ * A push always moves the remote-tracking ref it pushed, a fetch moves those
+ * refs, and `git remote set-url` or a changed upstream writes `config`. A
+ * file save, a `git add` or a commit writes none of them.
+ *
+ * Both are shared per COMMON git dir, so a repo's worktrees hold one of each.
+ *
+ * Drives a Conductor work's `pullRequest` stream (padi's `branchPr.ts`): a
+ * pull request moves when the remote side does, never on a save or commit.
+ */
+export function subscribeRemoteChange(
+  repoRoot: string,
+  asker: WatchAsker,
+  onChange: () => void,
+  log?: Logger,
+): () => void {
+  let entry = remoteChangeWatchers.get(repoRoot);
+  if (!entry) {
+    entry = compose(
+      [
+        (askers, cb) => watchGitConfig(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitRemoteRefs(repoRoot, askers, cb, log),
+      ],
+      () => remoteChangeWatchers.delete(repoRoot),
+      "git: remote-change",
+      { repoRoot },
+      log,
+    );
+    remoteChangeWatchers.set(repoRoot, entry);
   }
   return entry.subscribe(onChange, asker);
 }

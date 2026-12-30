@@ -60,8 +60,8 @@ import type {
   AgentWatcher,
 } from "anyagent";
 import { agentNameHint, matchesAgent, stableFlagTokens } from "anyagent";
-import type { ForgeAdapter, PrResult } from "anyforge";
-import { parseRemoteHost, subscribePr } from "anyforge";
+import type { ForgeAdapter, PrLookups, PrResult } from "anyforge";
+import { parseRemoteHost } from "anyforge";
 import { AGENT_PLUGINS, AGENT_STATUS_APPS } from "kolu-agents";
 import {
   type AgentKind,
@@ -520,8 +520,8 @@ export function detectForge(remoteUrl: string | null): ForgeKind {
 }
 
 /** A `ForgeAdapter` that routes each resolve through `detectForge` (see there
- *  for the routing policy). Keeps `subscribePr`'s one-adapter contract intact
- *  while supporting per-resolve forge selection: the remote can change
+ *  for the routing policy). Keeps `createPrLookups`'s one-adapter contract
+ *  intact while supporting per-resolve forge selection: the remote can change
  *  mid-session (`git remote set-url`), and consulting the registry on every
  *  resolve re-routes without tearing the watcher down — so editing a remote
  *  from `github.com` to a Codeberg URL flips the same terminal to a different
@@ -539,31 +539,28 @@ export const dispatchingForgeAdapter: ForgeAdapter<PrUnavailableSource> = {
 function startPrSensor(
   terminalId: TerminalId,
   gitChannel: Channel<GitInfo | null>,
+  prLookups: PrLookups<PrUnavailableSource>,
   emit: (o: TerminalEvent) => void,
   log: Logger,
 ): () => void {
   const plog = log.child({ provider: "pr", terminal: terminalId });
   plog.debug("started");
-  // The dispatcher routes each resolve to the forge picked from the remote:
-  // `github.com` → the gh adapter, every other remote → the `unsupported` arm.
-  const watcher = subscribePr(
-    dispatchingForgeAdapter,
-    (pr) => {
-      emit({ kind: "pr", pr });
-      plog.debug(
-        pr.kind === "ok"
-          ? {
-              pr: pr.value.number,
-              title: pr.value.title,
-              state: pr.value.state,
-              checks: pr.value.checks,
-            }
-          : { pr: pr.kind },
-        "pr info updated",
-      );
-    },
-    plog,
-  );
+  // The host's shared lookups: a terminal on a branch another asker already
+  // watches joins that line instead of running `gh` of its own.
+  const watcher = prLookups.subscribe((pr) => {
+    emit({ kind: "pr", pr });
+    plog.debug(
+      pr.kind === "ok"
+        ? {
+            pr: pr.value.number,
+            title: pr.value.title,
+            state: pr.value.state,
+            checks: pr.value.checks,
+          }
+        : { pr: pr.kind },
+      "pr info updated",
+    );
+  }, plog);
   const cleanup = gitChannel.consume({
     onEvent: (git) =>
       watcher.setGit(
@@ -1386,6 +1383,11 @@ export interface SensorInputs {
   commandRooted: boolean;
   signals: SensorSignals;
   log: Logger;
+  /** The host's ONE set of pull-request lookups (`createPrLookups` over the
+   *  forge dispatch). Injected rather than made here so every terminal — and
+   *  every other asker on the host — shares the same lines: terminals on one
+   *  branch cost one lookup, not one each. */
+  prLookups: PrLookups<PrUnavailableSource>;
   /** Called ONCE, when EVERY agent detector has made its first pass over a
    *  real foreground sample (`startAgentSensor`'s `onFirstPass`) — the moment
    *  this terminal's agent, or the absence of one, is what padi holds. padi
@@ -1406,7 +1408,8 @@ export function startSensors(
   inputs: SensorInputs,
   emitEvent: (o: TerminalEvent) => void,
 ): () => void {
-  const { pid, cwd, commandRooted, signals, log, onAgentsRead } = inputs;
+  const { pid, cwd, commandRooted, signals, log, prLookups, onAgentsRead } =
+    inputs;
   // Transient working state — re-seeded empty each start (a producer is memoryless).
   const agentState: AgentEngineState = freshAgentEngineState();
   // A program that is not an agent (`./programSensor.ts`). It writes straight
@@ -1468,7 +1471,7 @@ export function startSensors(
     emit,
     log,
   );
-  const stopPr = startPrSensor(terminalId, gitChannel, emit, log);
+  const stopPr = startPrSensor(terminalId, gitChannel, prLookups, emit, log);
   // THE FIRST PASS, over every detector. There is one detector per agent kind,
   // each on its own subscription to the foreground, so the terminal has been
   // read once only when the LAST of them has reported. Counted here, where

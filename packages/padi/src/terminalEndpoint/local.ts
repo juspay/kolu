@@ -79,6 +79,7 @@ import type {
 } from "../endpoint.ts";
 import { log } from "../log.ts";
 import { padiSurfaceCtx } from "../padiSurfaceCtx.ts";
+import { prLookups } from "../prLookups.ts";
 import {
   createPortSampler,
   type PortSampler,
@@ -1486,6 +1487,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
         commandRooted,
         signals,
         log,
+        prLookups,
         onAgentsRead: () => markFirstRead(id),
       },
       emit,

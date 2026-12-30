@@ -1,7 +1,7 @@
 /** Runtime resolver — spawns `gh pr view` and classifies failures.
  *  Node-only (uses `node:child_process`); browser-bound callers import the
  *  wire schemas from `anyforge/schemas` instead. The generic branch-change
- *  + polling loop lives in anyforge's `subscribePr`; this module is just
+ *  + recheck loop lives in anyforge's `createPrLookups`; this module is just
  *  the gh adapter it dispatches to. */
 
 import { execFile } from "node:child_process";
@@ -134,8 +134,8 @@ export async function resolveGitHubPr(
   }
 }
 
-/** The gh adapter — the `ForgeAdapter` the host injects into `subscribePr`.
- *  Typed at its concrete `GhUnavailableSource` so `subscribePr` infers
+/** The gh adapter — the `ForgeAdapter` the host injects into `createPrLookups`.
+ *  Typed at its concrete `GhUnavailableSource` so `createPrLookups` infers
  *  `S = GhUnavailableSource` and its `PrResult<GhUnavailableSource>` lands
  *  in the app's closed `PrResult` without a cast (gh is the union's member).
  *

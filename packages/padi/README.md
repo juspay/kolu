@@ -294,13 +294,23 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   drop, and a subscription taken inside that window reuses the live upstreams —
   so the Code tab's focus-driven re-key is an attach where it used to tear down
   and rebuild four inotify watchers, 120 of each per 5 minutes.
+- **One `gh` per branch, spread out.** Every terminal's PR sensor and every
+  `pullRequest` stream subscribes through ONE set of shared lookups
+  (`src/prLookups.ts`, anyforge's `createPrLookups`), so askers of the same
+  folder, remote and branch (or number) share one line: one lookup at a time,
+  at most one more for a late ask and never within 5 s of the last, and one
+  30 s recheck. Rechecks of lines that come due together are spread across the
+  30 s rather than run at once. A work asks again only when its repository's
+  remote side moves (`subscribeRemoteChange`: a push, a fetch, a remote edit),
+  never on a file save or a commit.
 
 ## A branch, asked of git — `branchPr.ts` and `branchCheckout.ts`
 
 Two stream members answer about a branch with no terminal in the picture,
 because a piece of work is a branch and must be read after its terminals
 close. `pullRequest` (`src/branchPr.ts`) rides the per-terminal PR sensor's
-own watcher; its input is `{ repoPath, ask }`, where `ask` is a branch —
+shared lookups (`src/prLookups.ts`), so a work and a terminal on one branch
+share one `gh` run; its input is `{ repoPath, ask }`, where `ask` is a branch —
 asked from the folder git says it is checked out in, so the forge's own tool
 maps the local branch to its remote counterpart — or one pull request by
 number, for a subscriber that already holds one. A branch checked out nowhere
@@ -395,9 +405,10 @@ flag and no environment switch.
   written. A body that is an Effect program (`lifecycle.recycleKaval`,
   `agentDistro.models`, through `handleEffect`; `preview.read`) is timed, and
   its child time is reported unmeasured with the reason, never zero.
-- **`gh` says why it ran.** anyforge's watcher names each resolve `context`,
-  `poll` or `refresh`, and `dispatchingForgeAdapter` runs it in a scope carrying
-  that cause, so the `gh pr view` row counts its causes.
+- **`gh` says why it ran.** anyforge's shared lookups name each lookup
+  `context` (a line opened), `poll` or `refresh`, and `dispatchingForgeAdapter`
+  runs it in a scope carrying that cause, so the `gh pr view` row counts its
+  causes. A watcher joining a line that is already open runs nothing.
 - **Nothing is zero for unknown.** Every number that cannot be measured is a
   `{kind: "unmeasured", reason}`; the directory count of a working-tree row
   and of a remote-refs row is one, because parcel reports none and counting

@@ -237,7 +237,7 @@ padi's log, naming the request, its time and its child processes.
 | `stream subscribeFileChange (<file>)` | A file open in a browser's **Code** tab. |
 | `stream pullRequest (branch <b>)` or `stream pullRequest (#<n>)` | A [Conductor](/conductor) work following the pull request of branch `<b>`, or the pull request `<n>` it holds. |
 | `grok session detection` | kolu itself, following Grok's list of running sessions. One watch serves every terminal running `grok`. |
-| `git: repo-change (no subscriber; retiring within 30 s)`, or the same for `git: file-change` | Nobody, for now. Whoever followed this repository or file stopped, and the watch waits 30 seconds in case they come back. |
+| `git: repo-change (no subscriber; retiring within 30 s)`, or the same for `git: file-change` or `git: remote-change` | Nobody, for now. Whoever followed this repository or file stopped, and the watch waits 30 seconds in case they come back. |
 
 A row whose state is `no-working-tree` is a bare repository's folder. kolu
 installs nothing there on purpose. A `git: working-tree` or `git: remote-refs`
@@ -255,12 +255,13 @@ Each `gh pr view` row says why each run happened:
 
 | Cause | What asked |
 | --- | --- |
-| `context` | A terminal or a work moved to a new repository, branch, remote or pull request. |
-| `poll` | The 30-second recheck of a pull request kolu already follows. |
-| `refresh` | The repository changed on disk, so kolu asked again at once. |
+| `context` | The first terminal or work to ask about a repository, branch, remote or pull request. Others asking the same thing share its answer. |
+| `poll` | The 30-second recheck of a pull request kolu already follows, once per branch however many terminals and works follow it. |
+| `refresh` | A work's repository was pushed or fetched, or its remote settings changed, so kolu asked again. |
 
-Many `refresh` runs mean a repository that changes all the time, such as one
-with a build writing into it.
+kolu asks about each branch once, not once per terminal, and spreads the
+rechecks across the 30 seconds. Many `refresh` runs mean a repository that
+is pushed or fetched often. A file save or a commit never causes one.
 
 ## kolu is using a lot of memory
 
