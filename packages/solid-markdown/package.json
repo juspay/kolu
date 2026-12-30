@@ -25,6 +25,7 @@
     "vitest": "^5.1.1"
   },
   "dependencies": {
+    "@kolu/grammars": "workspace:*",
     "@kolu/html-escape": "workspace:*",
     "@kolu/url-shape": "workspace:*",
     "@solidjs/web": "^2.0.6",

@@ -62,6 +62,17 @@ const MODELS_TIMEOUT_MS = 120_000;
 /** `--launch` reads one file; anything slower than this is a broken package. */
 const LAUNCH_TIMEOUT_MS = 30_000;
 
+/** How long the ladder takes to end a run that ignored its limit: what
+ *  `askPackage` waits before it answers for a group that never closed. */
+const LADDER_MS = GROUP_GRACE_MS + GROUP_KILL_MS;
+
+/** THE LONGEST ONE ASK TAKES TO ANSWER, its refusal included — the ask's own
+ *  limit, then the ladder. Whoever puts a clock of their own around an ask (a
+ *  test runner) sets it past this, so a slow ask is refused in the ask's own
+ *  words, which name the harness, and never by the outer clock. */
+export const MODELS_ANSWERS_WITHIN_MS = MODELS_TIMEOUT_MS + LADDER_MS;
+export const LAUNCH_ANSWERS_WITHIN_MS = LAUNCH_TIMEOUT_MS + LADDER_MS;
+
 /** How this host is named in its own refusal: padi does not know what the
  *  person calls it, and the asker does. */
 export const HERE = "this host";
@@ -276,7 +287,7 @@ function askPackage<A, E extends Error>(input: {
     group.stop();
     // The call answers even if the group never closes: SIGKILL has been asked
     // for by then, and a caller waiting on a kernel is owed the words.
-    later(GROUP_GRACE_MS + GROUP_KILL_MS, () => finish(tookTooLong));
+    later(LADDER_MS, () => finish(tookTooLong));
   });
   if (input.signal?.aborted) stop();
   else input.signal?.addEventListener("abort", stop, { once: true });

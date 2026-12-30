@@ -12,13 +12,15 @@
  *  is *trusted* markup the sanitize pass injects directly (the only untrusted
  *  input — the code text — never reaches the DOM unescaped). */
 
+import { GRAMMARS } from "@kolu/grammars";
 import type { Highlighter } from "shiki";
 
 export const SHIKI_LIGHT = "github-light";
 export const SHIKI_DARK = "github-dark";
 
 // A curated language set, kept reasonable so the one-time grammar load stays
-// cheap. An unlisted language falls back to plain `text` — still themed +
+// cheap. Languages Shiki does not bundle come from `@kolu/grammars` and join
+// this set. An unlisted language falls back to plain `text` — still themed +
 // boxed + copyable, just not colorized.
 export const LANGS = [
   "javascript",
@@ -83,7 +85,7 @@ export const ALIAS: Record<string, string> = {
   ex: "elixir",
 };
 
-const SUPPORTED = new Set<string>(LANGS);
+const SUPPORTED = new Set<string>([...LANGS, ...GRAMMARS.map((g) => g.id)]);
 
 let highlighter: Highlighter | null = null;
 let loadPromise: Promise<Highlighter> | null = null;
@@ -97,7 +99,7 @@ export function loadHighlighter(): Promise<Highlighter> {
       const { createHighlighter } = await import("shiki");
       highlighter = await createHighlighter({
         themes: [SHIKI_LIGHT, SHIKI_DARK],
-        langs: [...LANGS],
+        langs: [...LANGS, ...GRAMMARS.map((g) => g.load)],
       });
       return highlighter;
     })();

@@ -28,7 +28,7 @@ import {
   getOrCreateWorkerPoolSingleton,
   type WorkerPoolManager,
 } from "@pierre/diffs/worker";
-import { registerRhaiLanguage } from "./languages/rhai";
+import { registerGrammars } from "./grammars";
 
 /** The single highlighter contract every Kolu `CodeView` shares with the worker
  *  pool that tokenizes for it. Both facts here must hold for the off-thread
@@ -68,7 +68,7 @@ const POOL_SIZE = 2;
 export const getCodeViewWorkerPool = (): WorkerPoolManager => {
   // Custom languages must be registered on the main thread before Pierre
   // resolves and transfers their grammars to its workers.
-  registerRhaiLanguage();
+  registerGrammars();
 
   return getOrCreateWorkerPoolSingleton({
     poolOptions: {

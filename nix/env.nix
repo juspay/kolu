@@ -8,9 +8,16 @@
 { pkgs }:
 let
   sources = import ../npins;
+  blood = sources.blood { inherit pkgs; };
   rhaiLsp = sources.rhai-lsp { inherit pkgs; };
-  rhaiGrammar = pkgs.runCommand "rhai.tmLanguage.json" { } ''
-    cp ${rhaiLsp}/editors/vscode/syntax/rhai.tmLanguage.json $out
+  # Every TextMate grammar kolu adds to the set Shiki bundles, as one directory
+  # of `<id>.tmLanguage.json` files. Each comes from its upstream repository at
+  # an npins pin, so no copy lives in this tree. `@kolu/grammars` is the only
+  # reader; a new language is one `cp` line here.
+  grammars = pkgs.runCommand "kolu-grammars" { } ''
+    mkdir $out
+    cp ${blood}/editors/textmate/blood.tmLanguage.json $out/blood.tmLanguage.json
+    cp ${rhaiLsp}/editors/vscode/syntax/rhai.tmLanguage.json $out/rhai.tmLanguage.json
   '';
   # ONE definition — same store path as `nix build .#osfacts`. The tool lives
   # in its own repo now (juspay/osfacts, OSF5); npins pins it, and its
@@ -27,9 +34,9 @@ in
   # fallback in the reader — a screenshot drawn in a substitute face would look
   # plausible and be wrong.
   KOLU_SNAPSHOT_FONTS_DIR = pkgs.kolu-snapshot-fonts;
-  # Official Rhai TextMate grammar, pinned through npins and exposed as a file
-  # so Vite can lazy-load it without vendoring an upstream snapshot.
-  KOLU_RHAI_GRAMMAR = rhaiGrammar;
+  # The grammar directory above. Vite and Vitest alias `kolu-grammars` to it
+  # (`@kolu/grammars/vite`), so each grammar stays a lazy chunk.
+  KOLU_GRAMMARS_DIR = grammars;
   # Pinned gh binary — padi's PR sensor consumes this directly. Required, not
   # optional: the GitHub provider throws if unset. Set here so both the
   # packaged wrappers (default.nix) and the dev shell (shell.nix) pick it up

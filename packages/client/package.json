@@ -74,6 +74,7 @@
     "yaml": "^2.8.3"
   },
   "devDependencies": {
+    "@kolu/grammars": "workspace:*",
     "@kolu/solid-test-setup": "workspace:*",
     "@kolu/surface-daemon-supervisor": "workspace:*",
     "@solidjs/vite-plugin": "^3.0.1",

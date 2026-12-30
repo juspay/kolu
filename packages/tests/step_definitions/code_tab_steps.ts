@@ -59,6 +59,9 @@ const TREE =
 const DIFF_VIEW = '[data-testid="pierre-diff-view"]';
 const FILE_VIEW = '[data-testid="pierre-file-view"]';
 const DIFF_CONTENT = '[data-testid="diff-content"]';
+const TOKEN_SPAN = 'span[style*="--diffs-token-"]';
+const FILE_TOKEN_SPANS = `${FILE_VIEW} [data-code] ${TOKEN_SPAN}`;
+const DIFF_TOKEN_SPANS = `${DIFF_VIEW} ${TOKEN_SPAN}`;
 
 /** Bounded DOM facts for a Code-tab timeout. A bare Playwright timeout says
  *  only what never appeared; these facts distinguish an unopened panel, a
@@ -984,7 +987,7 @@ Then(
     // Await the renderer's token output explicitly for source-code scenarios;
     // plain-text files have no highlighting to await.
     await this.page
-      .locator(`${FILE_VIEW} [data-code] span[style*="--diffs-token-"]`)
+      .locator(FILE_TOKEN_SPANS)
       .first()
       .waitFor({ state: "visible", timeout: HYDRATION_TIMEOUT });
   },
@@ -1410,6 +1413,55 @@ Then(
       .locator('[data-testid="browse-preview-markdown"] pre.shiki')
       .first()
       .waitFor({ state: "visible", timeout: HYDRATION_TIMEOUT });
+  },
+);
+
+/** Wait until `spans` carry more than one distinct inline token style, which
+ *  is what a grammar produces and plain text never does. Counted through a
+ *  locator because Pierre renders inside shadow roots. */
+async function waitForManyColours(
+  world: KoluWorld,
+  spans: string,
+  what: string,
+): Promise<void> {
+  await pollFor({
+    observe: () =>
+      world.page
+        .locator(spans)
+        .evaluateAll(
+          (els) => new Set(els.map((el) => el.getAttribute("style"))).size,
+        ),
+    isDone: (distinct) => distinct > 1,
+    onTimeout: (last, ms) =>
+      new Error(
+        `${what} shows ${last ?? 0} distinct token colour(s) after ${ms}ms; a highlighted language shows more than one`,
+      ),
+    timeoutMs: HYDRATION_TIMEOUT,
+  });
+}
+
+Then(
+  "the file content should be highlighted in more than one colour",
+  async function (this: KoluWorld) {
+    await waitForManyColours(this, FILE_TOKEN_SPANS, "the file view");
+  },
+);
+
+Then(
+  "the diff content should be highlighted in more than one colour",
+  async function (this: KoluWorld) {
+    await waitForManyColours(this, DIFF_TOKEN_SPANS, "the diff view");
+  },
+);
+
+Then(
+  "the markdown preview code should be highlighted in more than one colour",
+  async function (this: KoluWorld) {
+    await waitForManyColours(
+      this,
+      '[data-testid="browse-preview-markdown"] pre span[style*="--shiki-dark"]',
+      "the Markdown preview's code block",
+    );
   },
 );
 

@@ -24,7 +24,8 @@
  * them rather than skipping, because it is left out of padi's default lanes
  * (it sits in the `on-request` vitest project, which `package.json`'s
  * `test:daemon` does not run) and a silent skip would be the same
- * invisible green the bug shipped behind.
+ * invisible green the bug shipped behind. No test here states a time of its
+ * own; each limit is read from `models.ts`.
  */
 
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -40,7 +41,12 @@ import { agentsTooOldWords } from "@kolu/agent-distro/status";
 import { AgentModelsUnavailable } from "@kolu/padi-client/surface";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runAgentLaunch, runAgentModels } from "./models.ts";
+import {
+  LAUNCH_ANSWERS_WITHIN_MS,
+  MODELS_ANSWERS_WITHIN_MS,
+  runAgentLaunch,
+  runAgentModels,
+} from "./models.ts";
 import { packageAnswers } from "./onHost.ts";
 
 /** The floor's bundle (`nix build .#agent-distro-bundle`), whose manifest
@@ -49,8 +55,12 @@ import { packageAnswers } from "./onHost.ts";
 const FLOOR_BUNDLE_ENV = "KOLU_AGENT_FLOOR_BUNDLE";
 const PRE_MODELS_PACKAGE_ENV = "KOLU_AGENT_PRE_MODELS_PACKAGE";
 
-/** A real launcher takes as long as a first terminal launch does. */
-const LAUNCH_TIMEOUT_MS = 240_000;
+/** THE RUNNER'S CLOCK IS A BACKSTOP, NEVER THE LIMIT. Every ask has kolu's own
+ *  limit and always answers within `…_ANSWERS_WITHIN_MS` (`models.ts`), in
+ *  words that name the harness. A test's time limit here is twice that: it is
+ *  reached only if kolu's own limit failed to fire, and that is a defect a
+ *  bare timeout should report. No number of seconds is written in this file. */
+const backstop = (answersWithinMs: number): number => 2 * answersWithinMs;
 
 function required(name: string): string {
   const value = process.env[name];
@@ -99,25 +109,36 @@ describe("the floor package this tree builds", () => {
     expect(missingPackageCalls(packageAnswers(floor))).toEqual([]);
   });
 
-  it("says how a launch takes a model for every harness it carries — running none", async () => {
-    const bundle = required(FLOOR_BUNDLE_ENV);
+  describe("says how a launch takes a model for every harness it carries — running none", () => {
+    // Read when the file is collected, so each harness is a test of its own:
+    // one ask at a time, as kolu asks; its name in the title of any failure;
+    // its time on its own line in the lane's log; and one harness that fails
+    // does not hide the next.
     const manifest = parseAgentDistroManifest(
-      readFileSync(manifestFile(bundle), "utf8"),
+      readFileSync(manifestFile(required(FLOOR_BUNDLE_ENV)), "utf8"),
     );
     const listing = floorListing(manifest, (path) =>
       readFileSync(path, "utf8"),
     );
-    const names =
+    const harnesses =
       listing.kind === "available"
         ? listing.harnesses.map((one) => one.name)
         : [];
-    expect(names.length).toBeGreaterThan(0);
-    for (const harness of names) {
-      // Read by kolu's own parser; a harness the adapter has no word for
-      // would throw here, never answer an empty launch.
-      const answer = await runAgentLaunch({ bundle: manifest.dir, harness });
-      expect(["flag", "config"]).toContain(answer.model.kind);
-    }
+
+    it("carries at least one harness", () => {
+      expect(harnesses.length).toBeGreaterThan(0);
+    });
+
+    it.each(harnesses)(
+      "%s",
+      async (harness) => {
+        // Read by kolu's own parser; a harness the adapter has no word for
+        // would throw here, never answer an empty launch.
+        const answer = await runAgentLaunch({ bundle: manifest.dir, harness });
+        expect(["flag", "config"]).toContain(answer.model.kind);
+      },
+      backstop(LAUNCH_ANSWERS_WITHIN_MS),
+    );
   });
 
   it(
@@ -132,7 +153,7 @@ describe("the floor package this tree builds", () => {
         models: { kind: "unlisted" },
       });
     },
-    LAUNCH_TIMEOUT_MS,
+    backstop(MODELS_ANSWERS_WITHIN_MS),
   );
 
   it(
@@ -153,7 +174,7 @@ describe("the floor package this tree builds", () => {
       const ids = answer.models.kind === "listed" ? answer.models.ids : [];
       expect(ids.filter((id) => !isAgentModelId(id))).toEqual([]);
     },
-    LAUNCH_TIMEOUT_MS,
+    backstop(MODELS_ANSWERS_WITHIN_MS),
   );
 });
 
@@ -180,6 +201,6 @@ describe("the package from before upstream's `--models`", () => {
       // never what a person is shown.
       expect(why).not.toContain("agent-distro picker:");
     },
-    LAUNCH_TIMEOUT_MS,
+    backstop(MODELS_ANSWERS_WITHIN_MS),
   );
 });
