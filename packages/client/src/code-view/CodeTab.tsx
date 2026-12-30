@@ -163,7 +163,8 @@ const isLoading = (listing: TreeListing): boolean =>
 type TreePosture = "hidden" | "dimmed" | "live";
 
 /** What the diff pane draws: nothing yet, the failure, the binary
- *  placeholder, the rename hint, or the diff itself. */
+ *  placeholder, the rename hint, the no-changed-lines placeholder, or the diff
+ *  itself. */
 type DiffPane =
   | { readonly kind: "loading" }
   | { readonly kind: "error"; readonly error: Error }
@@ -173,6 +174,7 @@ type DiffPane =
       readonly oldFileName: string;
       readonly newFileName: string;
     }
+  | { readonly kind: "no-lines"; readonly fileName: string | null }
   | { readonly kind: "diff"; readonly diff: GitDiffOutput };
 
 /** `pane` when it is of `kind`, for a `<Match>` to narrow on: one read of the
@@ -221,13 +223,18 @@ const FileSelectHint: Component<{ label: string }> = (props) => (
   </div>
 );
 
-const BinaryFileHint: Component<{ fileName: string | null }> = (props) => (
+/** The pane for a file whose diff has nothing to draw, and why. */
+const NoDiffHint: Component<{
+  testId: string;
+  label: string;
+  fileName: string | null;
+}> = (props) => (
   <div
     class="flex flex-col items-center justify-center h-full text-fg-3/40 gap-2"
-    data-testid="diff-binary"
+    data-testid={props.testId}
   >
     <FileDiffIcon class="w-8 h-8 opacity-40" />
-    <span class="text-[11px]">Binary file — not displayable</span>
+    <span class="text-[11px]">{props.label}</span>
     <span class="text-[10px] text-fg-3/30">{props.fileName}</span>
   </div>
 );
@@ -1477,13 +1484,15 @@ const CodeTab: Component<{
   );
 
   /** WHAT THE DIFF PANE DRAWS, as one value — the failure, the binary
-   *  placeholder, the rename hint, the diff itself, or nothing yet — so the
-   *  `<Switch>` below asks the diff read once, through this, rather than once
-   *  per arm with other reads in between.
+   *  placeholder, the rename hint, the no-changed-lines placeholder, the diff
+   *  itself, or nothing yet — so the `<Switch>` below asks the diff read once,
+   *  through this, rather than once per arm with other reads in between.
    *
    *  The arms are mutually exclusive IN THE DATA, in the order the pane has
    *  always tried them: a failure first; then binary; then a pure rename (no
-   *  hunks, both old and new file names present and different). Binary is
+   *  hunks, both old and new file names present and different); then any other
+   *  diff with no hunks (an empty new file, a mode change, a staged change
+   *  undone on disk), which would otherwise draw a blank pane. Binary is
    *  excluded from the rename arm by coming first: a binary rename satisfies
    *  `hunks.length === 0` with distinct names *and* `binary === true`, and
    *  must draw the binary placeholder. A `<Switch>` refactor cannot flip
@@ -1504,6 +1513,11 @@ const CodeTab: Component<{
         oldFileName !== newFileName
       )
         return { kind: "renamed", oldFileName, newFileName };
+      if (d.hunks.length === 0)
+        return {
+          kind: "no-lines",
+          fileName: newFileName ?? oldFileName ?? null,
+        };
       return { kind: "diff", diff: d };
     },
     // A fresh record per run around the same leaves is the same pane.
@@ -1916,7 +1930,20 @@ const CodeTab: Component<{
                         </Match>
                         <Match when={paneOf(diffPane(), "binary")}>
                           {(binary) => (
-                            <BinaryFileHint fileName={binary().fileName} />
+                            <NoDiffHint
+                              testId="diff-binary"
+                              label="Binary file — not displayable"
+                              fileName={binary().fileName}
+                            />
+                          )}
+                        </Match>
+                        <Match when={paneOf(diffPane(), "no-lines")}>
+                          {(unchanged) => (
+                            <NoDiffHint
+                              testId="diff-no-lines"
+                              label="No changed lines to show"
+                              fileName={unchanged().fileName}
+                            />
                           )}
                         </Match>
                         <Match when={paneOf(diffPane(), "renamed")}>
