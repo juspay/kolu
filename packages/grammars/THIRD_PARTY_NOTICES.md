@@ -1,10 +1,13 @@
 # Third-party notices
 
+The grammars `@kolu/grammars` loads are fetched by Nix from their upstream
+repositories, at the revisions pinned in `npins/sources.json`. None is copied
+into this tree.
+
 ## Rhai TextMate grammar
 
-The Rhai grammar loaded by `@kolu/solid-pierre` comes from the
-[Rhai language server](https://github.com/rhaiscript/lsp/blob/2f1fcd73f43b909d1d5e96123516e599b9aaaa88/editors/vscode/syntax/rhai.tmLanguage.json)
-and is fetched from that pinned revision by Nix.
+From the [Rhai language server](https://github.com/rhaiscript/lsp),
+`editors/vscode/syntax/rhai.tmLanguage.json`, npins pin `rhai-lsp`.
 
 MIT License
 

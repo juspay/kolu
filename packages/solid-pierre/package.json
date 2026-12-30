@@ -20,11 +20,11 @@
     "@solidjs/vite-plugin": "^3.0.1",
     "@types/node": "^22.0.0",
     "happy-dom": "^21.0.4",
-    "shiki": "^4.2.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   },
   "dependencies": {
+    "@kolu/grammars": "workspace:*",
     "@pierre/diffs": "^1.6.4",
     "@pierre/trees": "^1.0.0",
     "@solid-primitives/event-listener": "^3.0.0",

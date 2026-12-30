@@ -177,6 +177,7 @@ let
     "@kolu/surface-daemon-supervisor" = ../packages/surface-daemon-supervisor;
     "@kolu/solid-pierre" = ../packages/solid-pierre;
     "@kolu/solid-markdown" = ../packages/solid-markdown;
+    "@kolu/grammars" = ../packages/grammars;
     "@kolu/solid-pwa-install" = ../packages/solid-pwa-install;
     "@kolu/solid-retained" = ../packages/solid-retained;
     "@kolu/solid-fileview" = ../packages/solid-fileview;

@@ -34,8 +34,9 @@ React wrappers. Kolu consumes the vanilla core from SolidJS — no React.
   `CodeViewFileItem` and `CodeViewDiffItem` as the kolu spellings. Import those,
   never the raw generic.
 - `@pierre/diffs@1.6` dropped the `LanguageRegistration` re-export; the grammar
-  type now comes from `shiki` (a type-only devDependency of
-  `@kolu/solid-pierre`, pinned to the version Pierre resolves).
+  type now comes from `shiki` (custom languages live in `@kolu/grammars`, which
+  owns that type-only `shiki` devDependency, pinned to the version Pierre
+  resolves).
 - `@pierre/trees@1.0.0` adds `labels` / `setLabels()` (translatable UI strings)
   and still keeps its lazy child-load drivers (`beginChildLoad`,
   `applyChildPatch`, `completeChildLoad`, `markDirectoryUnloaded`) OFF the

@@ -264,6 +264,11 @@
       "workspace": [],
       "external": {}
     },
+    "@kolu/grammars": {
+      "dir": "packages/grammars",
+      "workspace": [],
+      "external": {}
+    },
     "@kolu/heap-diag": {
       "dir": "packages/heap-diag",
       "workspace": [
@@ -443,7 +448,9 @@
     },
     "@kolu/solid-pierre": {
       "dir": "packages/solid-pierre",
-      "workspace": [],
+      "workspace": [
+        "@kolu/grammars"
+      ],
       "external": {
         "@pierre/diffs": "^1.6.4",
         "@pierre/trees": "^1.0.0",

@@ -34,3 +34,8 @@ collapses, which is what lets a host abort a superseded read.
 The `CodeView` adapter updates file content without replacing its mounted
 renderer. Consumers should pass reactive file props rather than reconstructing
 the view after a save.
+
+Languages Shiki does not bundle come from `@kolu/grammars`; `CodeView`
+registers them with Pierre before it builds the worker pool. A host that bundles
+this package takes `grammarsAlias()` from `@kolu/grammars/vite` in its Vite
+config.

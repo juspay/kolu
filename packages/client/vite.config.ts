@@ -1,4 +1,5 @@
 import { constants as zlibConstants } from "node:zlib";
+import { grammarsAlias } from "@kolu/grammars/vite";
 import { ASSET_DIR, NOTIFICATION_SW_SOURCE } from "@kolu/surface-app";
 import { surfaceApp } from "@kolu/surface-app/vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -39,12 +40,6 @@ const fontsDir = process.env.KOLU_FONTS_DIR;
 if (!fontsDir) {
   throw new Error(
     "KOLU_FONTS_DIR env var is not set. Run inside the Nix devShell (just dev).",
-  );
-}
-const rhaiGrammarPath = process.env.KOLU_RHAI_GRAMMAR;
-if (!rhaiGrammarPath) {
-  throw new Error(
-    "KOLU_RHAI_GRAMMAR env var is not set. Run inside the Nix devShell.",
   );
 }
 
@@ -120,7 +115,7 @@ export default defineConfig(({ mode }) => ({
   ],
   resolve: {
     alias: {
-      "kolu-rhai-grammar": rhaiGrammarPath,
+      ...grammarsAlias(),
       "kolu-fonts": `${fontsDir}/fonts.css`,
     },
   },
