@@ -35,7 +35,8 @@ import {
 /** How long after a lookup finishes its line is due for a recheck. */
 const POLL_INTERVAL_MS = 30_000;
 /** The least time between one lookup finishing and the next starting on the
- *  same line — a burst of refreshes costs one lookup. */
+ *  same line. A burst of refreshes costs at most two lookups on a quiet line
+ *  (one at once, one after it), and one on a line that has just asked. */
 const REFRESH_FLOOR_MS = 5_000;
 
 /** Watcher handle returned by `PrLookups.subscribe`. */
@@ -68,24 +69,18 @@ export interface PrLookups<S extends PrUnavailableSourceBase> {
  *  because a dispatcher routes to a forge by the remote's host, so a
  *  remote-only change (`git remote set-url`) must ask again. */
 function lineKey(git: PrGitContext): string {
+  let which: string | number;
   switch (git.ask.kind) {
     case "checked-out":
-      return JSON.stringify([
-        git.repoRoot,
-        git.remoteUrl,
-        "checked-out",
-        git.ask.branch,
-      ]);
+      which = git.ask.branch;
+      break;
     case "number":
-      return JSON.stringify([
-        git.repoRoot,
-        git.remoteUrl,
-        "number",
-        git.ask.number,
-      ]);
+      which = git.ask.number;
+      break;
     default:
       return git.ask satisfies never;
   }
+  return JSON.stringify([git.repoRoot, git.remoteUrl, git.ask.kind, which]);
 }
 
 /** `log` with `fields` added to every line. `@kolu/log`'s `Logger` has no
@@ -117,7 +112,7 @@ interface Line<S extends PrUnavailableSourceBase> {
   again: boolean;
   /** When the last lookup finished (`-Infinity` before the first). */
   finishedAt: number;
-  /** The pending recheck. */
+  /** The 30 s wait after a lookup, before the line comes due. */
   recheck: NodeJS.Timeout | undefined;
   /** A refresh held until the floor has passed. */
   held: NodeJS.Timeout | undefined;
@@ -132,20 +127,38 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
   log?: Logger,
 ): PrLookups<S> {
   const lines = new Map<string, Line<S>>();
-  /** The earliest clock time the next recheck may start. Lines opened
-   *  together come due together; each due line takes the next slot, and the
-   *  slot after it is one interval's share of the lines open now — so the
-   *  rechecks of N lines are spread over one interval instead of landing at
-   *  one instant. A line that comes due past every slot starts at once. */
-  let nextPollSlot = 0;
+  /** THE LINES DUE FOR A RECHECK, in the order they came due. Lines opened
+   *  together come due together; one pacer lets them start one at a time,
+   *  each no sooner than one interval's share of the lines open THEN after
+   *  the previous recheck started — so N lines are spread over one interval
+   *  instead of landing at one instant. Nothing is reserved ahead of time: a
+   *  line leaves this set when any lookup starts on it or it closes. */
+  const due = new Set<Line<S>>();
+  /** When the previous recheck started. */
+  let lastRecheckAt = Number.NEGATIVE_INFINITY;
+  let pacer: NodeJS.Timeout | undefined;
 
-  function due(line: Line<S>): void {
-    const now = Date.now();
-    const slot = Math.max(now, nextPollSlot);
-    nextPollSlot = slot + POLL_INTERVAL_MS / lines.size;
-    if (slot > now)
-      line.recheck = setTimeout(() => lookup(line, "poll"), slot - now);
-    else lookup(line, "poll");
+  function comeDue(line: Line<S>): void {
+    line.recheck = undefined;
+    due.add(line);
+    if (pacer === undefined) pace();
+  }
+
+  /** Start the first due line if its turn has come, and wait for the next
+   *  turn otherwise. The gap is worked out now, from the lines open now. */
+  function pace(): void {
+    pacer = undefined;
+    const [first] = due;
+    if (!first) return;
+    const gap = POLL_INTERVAL_MS / lines.size;
+    const wait = lastRecheckAt + gap - Date.now();
+    if (wait > 0) {
+      pacer = setTimeout(pace, wait);
+      return;
+    }
+    lastRecheckAt = Date.now();
+    lookup(first, "poll");
+    if (due.size > 0) pacer = setTimeout(pace, gap);
   }
 
   function clearTimers(line: Line<S>): void {
@@ -157,6 +170,7 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
 
   function lookup(line: Line<S>, cause: PrResolveCause): void {
     clearTimers(line);
+    due.delete(line);
     line.running = true;
     void (async () => {
       let answer: PrResult<S> | null = null;
@@ -182,7 +196,7 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
         }
         if (line.closed) return;
       }
-      line.recheck = setTimeout(() => due(line), POLL_INTERVAL_MS);
+      line.recheck = setTimeout(() => comeDue(line), POLL_INTERVAL_MS);
       if (line.again) {
         line.again = false;
         refresh(line);
@@ -238,6 +252,7 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
     if (line.listeners.size > 0) return;
     line.closed = true;
     clearTimers(line);
+    due.delete(line);
     lines.delete(line.key);
     line.log?.debug({}, "pr lookups: line closed");
   }
@@ -276,7 +291,7 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
           if (key === (line?.key ?? null)) return;
           wlog?.debug(
             { from: line?.git.ask ?? null, to: git?.ask ?? null },
-            "git context changed, re-resolving",
+            "git context changed",
           );
           moveOff();
           if (!git || !key) {

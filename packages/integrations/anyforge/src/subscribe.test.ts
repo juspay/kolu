@@ -12,7 +12,11 @@ import {
 } from "vitest";
 import type { ForgeAdapter, PrGitContext, PrResolveCause } from "./adapter.ts";
 import type { PrResult, PrUnavailableSourceBase } from "./schemas.ts";
-import { createPrLookups, type PrLookups } from "./subscribe.ts";
+import {
+  createPrLookups,
+  type PrLookups,
+  type PrWatcher,
+} from "./subscribe.ts";
 
 /** A `Logger` whose methods are spies, so we can assert what was logged and
  *  that a throwing consumer was contained rather than escaping. */
@@ -593,7 +597,7 @@ describe("createPrLookups", () => {
       function openLines(
         lookups: PrLookups<PrUnavailableSourceBase>,
         count: number,
-      ): Array<{ stop: () => void }> {
+      ): PrWatcher[] {
         return Array.from({ length: count }, (_, i) => {
           const w = watch(lookups.subscribe(() => {}));
           w.setGit(ctx({ ask: { kind: "checked-out", branch: `b${i}` } }));
@@ -664,6 +668,44 @@ describe("createPrLookups", () => {
           ["b6", 48_000],
           ["b8", 54_000],
         ]);
+      });
+
+      it("spaces the lines left by those open when their turn comes, so lines closing while due leave no gap behind", async () => {
+        const { adapter, asked } = recordingAdapter();
+        const start = Date.now();
+        const watchers = openLines(createPrLookups(adapter), 10);
+        await settle();
+
+        // All ten come due at 30 s; b0 is rechecked at once. Then eight close.
+        await vi.advanceTimersByTimeAsync(31_000);
+        for (const [i, w] of watchers.entries()) if (i > 0 && i < 9) w.stop();
+        await vi.advanceTimersByTimeAsync(28_000); // 59 s in
+
+        // Two lines are open: the second is rechecked 30 s ÷ 2 after the first.
+        expect(polls(asked, start)).toEqual([
+          ["b0", 30_000],
+          ["b9", 45_000],
+        ]);
+      });
+
+      it("takes a line waiting its turn out when a refresh starts its lookup, and the line behind it is not delayed", async () => {
+        const { adapter, asked } = recordingAdapter();
+        const start = Date.now();
+        const watchers = openLines(createPrLookups(adapter), 3);
+        await settle();
+
+        // Due together at 30 s, 10 s apart: b0 at 30, b1 at 40, b2 at 50.
+        await vi.advanceTimersByTimeAsync(35_000);
+        watchers[1]?.refresh(); // b1 is asked now, out of turn
+        await vi.advanceTimersByTimeAsync(24_000); // 59 s in
+
+        expect(polls(asked, start)).toEqual([
+          ["b0", 30_000],
+          ["b2", 40_000],
+        ]);
+        expect(
+          asked.filter((a) => a.cause === "refresh").map((a) => a.at - start),
+        ).toEqual([35_000]);
       });
     });
 
