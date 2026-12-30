@@ -477,9 +477,9 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
  *
  * A non-empty answer that does not start with `diff --git ` is not a patch
  * the client can draw: it is a `GIT_FAILED` error quoting its first line,
- * never a blank pane. An empty answer stays an empty diff (logged), and an
- * honest patch with no `@@` (rename, mode change, binary, empty file) keeps
- * empty `hunks`.
+ * never a blank pane. An empty answer is an empty diff (the file is the same
+ * as what it is compared with), and an honest patch with no `@@` (rename,
+ * mode change, binary, empty file) keeps empty `hunks`.
  */
 export async function getDiff(
   repoPath: string,
@@ -562,10 +562,6 @@ export async function getDiff(
 
     switch (reading.kind) {
       case "empty":
-        log?.warn(
-          { filePath: rel, mode },
-          "git-review: empty diff for requested file",
-        );
         return ok({
           oldFileName: oldRel,
           newFileName: rel,
