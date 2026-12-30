@@ -1413,6 +1413,63 @@ Then(
   },
 );
 
+/** Wait until `spans` carry more than one distinct inline token style, which
+ *  is what a grammar produces and plain text never does. Counted through a
+ *  locator because Pierre renders inside shadow roots. */
+async function waitForManyColours(
+  world: KoluWorld,
+  spans: string,
+  what: string,
+): Promise<void> {
+  await pollFor({
+    observe: () =>
+      world.page
+        .locator(spans)
+        .evaluateAll(
+          (els) => new Set(els.map((el) => el.getAttribute("style"))).size,
+        ),
+    isDone: (distinct) => distinct > 1,
+    onTimeout: (last, ms) =>
+      new Error(
+        `${what} shows ${last ?? 0} distinct token colour(s) after ${ms}ms; a highlighted language shows more than one`,
+      ),
+    timeoutMs: HYDRATION_TIMEOUT,
+  });
+}
+
+Then(
+  "the file content should be highlighted in more than one colour",
+  async function (this: KoluWorld) {
+    await waitForManyColours(
+      this,
+      `${FILE_VIEW} [data-code] span[style*="--diffs-token-"]`,
+      "the file view",
+    );
+  },
+);
+
+Then(
+  "the diff content should be highlighted in more than one colour",
+  async function (this: KoluWorld) {
+    await waitForManyColours(
+      this,
+      `${DIFF_VIEW} span[style*="--diffs-token-"]`,
+      "the diff view",
+    );
+  },
+);
+
+Then(
+  "the markdown preview code should be highlighted in more than one colour",
+  async function (this: KoluWorld) {
+    await waitForManyColours(
+      this,
+      '[data-testid="browse-preview-markdown"] pre span[style*="--shiki-dark"]',
+      "the Markdown preview's code block",
+    );
+  },
+);
+
 // A drawn ` ```mermaid ` block is an <img> whose source is the SVG the
 // sandboxed renderer produced. Its DOM says nothing about whether that SVG is
 // a valid picture — only the browser decoding it does, so this waits for the
