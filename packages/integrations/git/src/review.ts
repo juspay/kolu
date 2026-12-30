@@ -13,12 +13,10 @@
  *     same answer a PR's "Files changed" tab gives, computed locally and
  *     forge-agnostically. Untracked files are excluded (they can't ship).
  *
- * The diff itself is produced by `git diff` — we pipe its output through
- * once it is a patch (starts with `diff --git `); any other non-empty answer
- * is a `GIT_FAILED` error, never an empty diff, and an empty answer stays an
- * empty diff. Untracked files in local mode go through
- * `git diff --no-index`, which exits 1 by design when files differ; we
- * capture stdout regardless.
+ * The diff itself is produced by `git diff`; `getDiff` passes it through
+ * when it is a patch and says what happens otherwise. Untracked files in
+ * local mode go through `git diff --no-index`, which exits 1 by design when
+ * files differ; we capture stdout regardless.
  */
 
 import { execFile } from "node:child_process";
@@ -280,9 +278,6 @@ export async function getStatus(
   }
 }
 
-/** What git's raw diff answer is: nothing, something that is not a patch
- *  (with its first line, cut at 120 characters, for the error), or a patch
- *  with every classification flag the wire schema gates rendering on. */
 type RawDiffReading =
   | { kind: "empty" }
   | { kind: "not-a-patch"; firstLine: string }
@@ -295,9 +290,10 @@ type RawDiffReading =
       binary: boolean;
     };
 
-/** Single home for raw-diff parsing — whether the answer is empty, a patch
- *  at all, and every flag of a patch are read here once; `getDiff` only acts
- *  on the verdict. */
+/** Single home for raw-diff parsing. git's answer is empty, not a patch
+ *  (with its first line, cut at 120 characters, for the error), or a patch
+ *  with every classification flag the wire schema gates rendering on;
+ *  `getDiff` only acts on the verdict. */
 function readRawDiff(rawDiff: string): RawDiffReading {
   if (!rawDiff.trim().length) return { kind: "empty" };
   if (!rawDiff.startsWith("diff --git ")) {
