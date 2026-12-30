@@ -2223,6 +2223,9 @@ importers:
 
   packages/solid-markdown:
     dependencies:
+      '@kolu/grammars':
+        specifier: workspace:*
+        version: link:../grammars
       '@kolu/html-escape':
         specifier: workspace:*
         version: link:../html-escape

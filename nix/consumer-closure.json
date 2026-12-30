@@ -430,6 +430,7 @@
     "@kolu/solid-markdown": {
       "dir": "packages/solid-markdown",
       "workspace": [
+        "@kolu/grammars",
         "@kolu/html-escape",
         "@kolu/url-shape"
       ],

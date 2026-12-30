@@ -27,7 +27,8 @@ for a `<figure>` holding a light and a dark `<img>`.
 | `./markdown.css` | The stylesheet, scoped to `.kolu-md`. |
 
 Depended on by `kolu-client` and `@kolu/solid-fileview`. It depends on
-`@kolu/html-escape` and `@kolu/url-shape` inside the workspace, plus `marked`
+`@kolu/grammars`, `@kolu/html-escape` and `@kolu/url-shape` inside the
+workspace, plus `marked`
 and three of its plugins, `dompurify`, `shiki`, `yaml`, `solid-js` 2 and `@solidjs/web` 2, and
 `mermaid`. Only mermaid's prebuilt single file is used, as an asset URL loaded
 into the frame.
@@ -41,9 +42,10 @@ into the frame.
 - `compact` — block parse at chat and dock scale. Draws GFM tables and
   finished mermaid blocks.
 - `document` — full-pane preview: GitHub-faithful soft breaks, Shiki
-  highlighting, copy buttons, front-matter table, read-only task-list
-  checkboxes, and finished mermaid blocks drawn as diagrams. The preview never
-  writes back to the file.
+  highlighting (languages Shiki does not bundle come from `@kolu/grammars`),
+  copy buttons, front-matter table, read-only task-list checkboxes, and
+  finished mermaid blocks drawn as diagrams. The preview never writes back to
+  the file.
 
 `inline` never draws a diagram: a one-line parse cannot hold a code block.
 
