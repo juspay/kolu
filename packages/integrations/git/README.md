@@ -16,6 +16,10 @@ type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitError };
 
 Callers unwrap results at the RPC boundary via `unwrapGit()` — the boundary helper lives in `@kolu/padi`'s `terminalWorkspace/endpoint.ts`, which maps each `GitError` code onto one of padi's declared tagged errors (`FileGone`, `GitFailed`, `WorktreeNameCollision`, …), so a failure crosses the wire as a member of the surface's own error union rather than as an HTTP-shaped status. This package has **zero dependency on the RPC layer**.
 
+## Diff output
+
+Every `git diff` kolu runs goes through one function, `gitDiff` in `review.ts`, which pins the settings that change the shape of git's answer: path quoting, prefixes, blank context lines, external diff tools, colour, text conversion and submodule format. A new `git diff` call goes through it too, never around it. `getDiff` treats an answer that does not start with `diff --git ` as a `GIT_FAILED` error, never as an empty diff, so a setting that slips past the pins shows as an error in the Code tab instead of a blank pane.
+
 ## Logger injection
 
 Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in production; omit in tests.
