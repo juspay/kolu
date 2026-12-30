@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { simpleGit } from "simple-git";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDiff, getStatus } from "./review.ts";
 
 describe("getDiff path authority", () => {
@@ -430,5 +430,164 @@ describe("getDiff — the user's diff prefix config", () => {
     const untrackedRaw = untracked.value.hunks.join("");
     expect(untrackedRaw).toContain("--- /dev/null");
     expect(untrackedRaw).toContain(`+++ b${path.join(repo, "new.txt")}\n`);
+  });
+});
+
+describe("getDiff — the user's diff output config", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-review-output-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  // `echo` stands in for an external tool: it exits 0 and prints no patch.
+  it.each([
+    ["diff.external", "echo"],
+    ["diff.custom.command", "echo"],
+    ["color.ui", "always"],
+    ["color.diff", "always"],
+    ["diff.custom.textconv", "tr a-z A-Z <"],
+  ])("%s=%s still yields a plain patch: edited, renamed, untracked and on the branch", async (key, value) => {
+    const git = simpleGit(repo, {
+      unsafe: { allowUnsafeDiffExternal: true, allowUnsafeDiffTextConv: true },
+    });
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    await git.checkoutLocalBranch("main");
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.txt diff=custom\n");
+    fs.writeFileSync(path.join(repo, "edited.txt"), "one\n");
+    fs.writeFileSync(path.join(repo, "before.txt"), "a\nb\nc\nd\n");
+    await git.add(".");
+    await git.commit("base");
+    await git.raw(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git.raw([
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+    await git.mv("before.txt", "after.txt");
+    fs.writeFileSync(path.join(repo, "edited.txt"), "two\n");
+    fs.writeFileSync(path.join(repo, "after.txt"), "a\nb\nc\ntwo\n");
+    fs.writeFileSync(path.join(repo, "new.txt"), "two\n");
+    await git.addConfig(key, value);
+
+    for (const result of [
+      await getDiff(repo, "edited.txt", "local"),
+      await getDiff(repo, "after.txt", "local", undefined, "before.txt"),
+      await getDiff(repo, "new.txt", "local"),
+      await getDiff(repo, "edited.txt", "branch"),
+    ]) {
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const raw = result.value.hunks.join("");
+      expect(raw).toMatch(/^@@ .* @@/m);
+      expect(raw).toMatch(/^\+two$/m);
+    }
+  });
+
+  it("diff.suppressBlankEmpty=true still yields a blank context line as a single space", async () => {
+    const git = simpleGit(repo);
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    fs.writeFileSync(path.join(repo, "blank.txt"), "a\n\nb\nc\n");
+    await git.add(".");
+    await git.commit("base");
+    fs.writeFileSync(path.join(repo, "blank.txt"), "a\n\nb\nd\n");
+    await git.addConfig("diff.suppressBlankEmpty", "true");
+
+    const result = await getDiff(repo, "blank.txt", "local");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.hunks.join("")).toMatch(/^ $/m);
+  });
+
+  it.each([
+    ["log"],
+    ["diff"],
+  ])("diff.submodule=%s still yields a changed submodule as a Subproject commit patch", async (value) => {
+    const git = simpleGit(repo);
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    const subDir = path.join(repo, "sub");
+    fs.mkdirSync(subDir);
+    const sub = simpleGit(subDir);
+    await sub.init();
+    await sub.addConfig("user.email", "test@example.com");
+    await sub.addConfig("user.name", "Test");
+    fs.writeFileSync(path.join(subDir, "x"), "one\n");
+    await sub.add(".");
+    await sub.commit("s1");
+    await git.raw(["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    await git.commit("base");
+    fs.writeFileSync(path.join(subDir, "x"), "two\n");
+    await sub.add(".");
+    await sub.commit("s2");
+    await git.addConfig("diff.submodule", value);
+
+    const result = await getDiff(repo, "sub", "local");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const raw = result.value.hunks.join("");
+    expect(raw.startsWith("diff --git a/sub b/sub\n")).toBe(true);
+    expect(raw).toMatch(/^@@ -1 \+1 @@/m);
+    expect(raw).toMatch(/^-Subproject commit [0-9a-f]{40}$/m);
+    expect(raw).toMatch(/^\+Subproject commit [0-9a-f]{40}$/m);
+  });
+});
+
+describe("getDiff — an answer that is not a patch", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-review-unreadable-"));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is a GIT_FAILED error naming what git printed, not an empty diff", async () => {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      "#!/bin/sh\necho 'Submodule sub 1234..5678:'\necho '  > msg'\nexit 0\n",
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+
+    const result = await getDiff(dir, "f.txt", "local");
+    expect(result).toMatchObject({ ok: false, error: { code: "GIT_FAILED" } });
+    if (result.ok || result.error.code !== "GIT_FAILED") return;
+    expect(result.error.message).toContain("Submodule sub 1234..5678:");
+  });
+
+  it("leaves honest diffs with no hunk a success: an empty untracked file and a mode change", async () => {
+    const git = simpleGit(dir);
+    await git.init();
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+    fs.writeFileSync(path.join(dir, "script.sh"), "echo hi\n");
+    await git.add(".");
+    await git.commit("base");
+    fs.chmodSync(path.join(dir, "script.sh"), 0o755);
+    fs.writeFileSync(path.join(dir, "empty.txt"), "");
+
+    for (const result of [
+      await getDiff(dir, "empty.txt", "local"),
+      await getDiff(dir, "script.sh", "local"),
+    ]) {
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.hunks).toEqual([]);
+    }
   });
 });

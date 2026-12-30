@@ -348,7 +348,7 @@ export const GitDiffInputSchema = Schema.Struct({
  *  (no hunks but both names set and different).
  *
  *  Classification flags (`binary`, …) gate the client to a placeholder
- *  instead of the renderer. Detection lives in `parseRawDiffFlags`
+ *  instead of the renderer. Detection lives in `readRawDiff`
  *  (`review.ts`) — not in the client. */
 export const GitDiffOutputSchema = Schema.Struct({
   oldFileName: Schema.NullOr(Schema.String),
