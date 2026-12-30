@@ -280,23 +280,23 @@ export function subscribeFileChange(
 }
 
 /**
- * Subscribe to "something that can move a pull request changed in this repo":
- * the remote side, as this repository sees it. Refcounted per `repoRoot`.
- * Composes axes 5 and 6 of {@link subscribeRepoChange} and nothing else:
+ * Subscribe to "the remote side of this repo changed": its config and its
+ * remote-tracking refs. Refcounted per `repoRoot`. Composes axes 5 and 6 of
+ * {@link subscribeRepoChange} and nothing else:
  *
  *   5. `watchGitConfig`        — the repository's config (remotes, push and
  *                                tracking settings)
  *   6. `watchGitRemoteRefs`    — the remote-tracking refs (`refs/remotes/`
  *                                at any depth, and `packed-refs`)
  *
- * A push updates the remote-tracking ref it pushed, a fetch moves those
+ * A push always moves the remote-tracking ref it pushed, a fetch moves those
  * refs, and `git remote set-url` or a changed upstream writes `config`. A
- * file save, a `git add` or a commit writes none of them — and cannot move a
- * pull request either.
+ * file save, a `git add` or a commit writes none of them.
  *
  * Both are shared per COMMON git dir, so a repo's worktrees hold one of each.
  *
- * Drives a Conductor work's `pullRequest` stream (padi's `branchPr.ts`).
+ * Drives a Conductor work's `pullRequest` stream (padi's `branchPr.ts`): a
+ * pull request moves when the remote side does, never on a save or commit.
  */
 export function subscribeRemoteChange(
   repoRoot: string,

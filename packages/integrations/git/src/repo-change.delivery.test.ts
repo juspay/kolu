@@ -388,6 +388,23 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("repo-change delivery", () => {
     );
   }, 30_000);
 
+  // A PUSH moves the remote-tracking ref of the branch it pushed, here and
+  // nowhere else in this repository. The commit is made first, so the pulse
+  // is the push's alone.
+  it("the remote-change pulse hears a git push", async () => {
+    const { origin } = initOrigin();
+    const repo = cloneRepo(origin, "repo");
+    fs.writeFileSync(path.join(repo, "kept.md"), "pushed\n");
+    git(repo, "commit", "-qam", "pushed");
+    const pulses = await subscribedRemote(repo, path.join(repo, ".git"));
+
+    expect(
+      await pulsesAfter(pulses, () =>
+        git(repo, "push", "-q", "origin", "main"),
+      ),
+    ).toBe(true);
+  }, 30_000);
+
   it("the remote-change pulse hears a config write", async () => {
     const { origin } = initOrigin();
     const repo = cloneRepo(origin, "repo");
