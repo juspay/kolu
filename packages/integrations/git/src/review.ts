@@ -8,7 +8,8 @@
  *     `@pierre/diffs`'s `parsePatchFiles` on the client.
  *
  * Modes:
- *   - `local`: working tree vs `HEAD`. Includes untracked files.
+ *   - `local`: working tree vs `HEAD`, or vs nothing before the first
+ *     commit. Includes untracked files.
  *   - `branch`: working tree vs `merge-base(HEAD, origin/<default>)` —
  *     same answer a PR's "Files changed" tab gives, computed locally and
  *     forge-agnostically. Untracked files are excluded (they can't ship).
@@ -74,14 +75,41 @@ async function hasOriginRemote(git: SimpleGit): Promise<boolean> {
   return remotes.includes("origin");
 }
 
+/** Whether HEAD names a commit; a new repository has none until its first.
+ *  git gives the same empty answer when it cannot read the branch HEAD points
+ *  at, so that case is told apart and throws: a damaged repository is not a
+ *  new one. */
+async function hasCommit(git: SimpleGit): Promise<boolean> {
+  const head = await git.raw(["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (head.trim() !== "") return true;
+  const header = await git.raw([
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "--untracked-files=no",
+  ]);
+  if (/^# branch\.head \(unknown\)$/m.test(header))
+    throw new Error("git cannot read the branch HEAD points at");
+  return false;
+}
+
+/** What local mode compares with: HEAD, or git's empty tree before the first
+ *  commit, so every file reads as added. git names the tree itself, because
+ *  its hash depends on the repository's object format. */
+async function resolveLocalBase(git: SimpleGit): Promise<string> {
+  if (await hasCommit(git)) return "HEAD";
+  return (await git.raw(["hash-object", "-t", "tree", "/dev/null"])).trim();
+}
+
 /**
  * Resolve the base ref for branch mode: `origin/<defaultBranch>` and the
  * merge-base SHA between it and HEAD.
  *
  * Returns `ok(null)` when the repo has no base to compare against at all
- * (a freshly-`git init`'d repo with no `origin` remote): branch mode is
- * meaningless there, not broken, so callers degrade to an empty diff
- * instead of erroring on every repo-change tick (#1244). The actionable
+ * (a freshly-`git init`'d repo with no `origin` remote, or with no commit of
+ * its own yet): branch mode is meaningless there, not broken, so callers
+ * degrade to an empty diff instead of erroring on every repo-change tick
+ * (#1244). The actionable
  * `BASE_BRANCH_NOT_FOUND` is reserved for the genuinely-fixable case — an
  * `origin` remote exists but its default branch hasn't been fetched yet.
  */
@@ -103,6 +131,7 @@ async function resolveBase(
         `Run: git fetch origin && git remote set-head origin --auto`,
     });
   }
+  if (!(await hasCommit(git))) return ok(null);
   const sha = (await git.raw(["merge-base", "HEAD", ref])).trim();
   return ok({ ref, sha });
 }
@@ -410,8 +439,9 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
 /**
  * Compute the unified diff of one file for the given mode.
  *
- * Local mode: `git diff HEAD -- <file>` for tracked changes; falls back
- * to `git diff --no-index /dev/null <file>` for untracked files.
+ * Local mode: `git diff <HEAD or the empty tree> -- <file>` for tracked
+ * changes; falls back to `git diff --no-index /dev/null <file>` for untracked
+ * files.
  * Branch mode: `git diff <merge-base> -- <file>`. No `--no-index`
  * fallback — branch-mode files come from `git diff --name-status`, so
  * `git diff <merge-base> -- <file>` is guaranteed to produce output.
@@ -453,26 +483,27 @@ export async function getDiff(
     oldRel = oldPathResult.value.rel;
   }
 
-  let baseRev: string;
-  if (mode === "local") {
-    baseRev = "HEAD";
-  } else {
-    const baseResult = await resolveBase(repoPath);
-    if (!baseResult.ok) return baseResult;
-    // No base to diff against — branch mode's empty file list means this is
-    // unreachable in practice, but stay total: emit an empty diff (#1244).
-    if (baseResult.value === null) {
-      return ok({
-        oldFileName: null,
-        newFileName: null,
-        hunks: [],
-        binary: false,
-      });
-    }
-    baseRev = baseResult.value.sha;
-  }
-
   try {
+    const git = backgroundGit(repoPath);
+    let baseRev: string;
+    if (mode === "local") {
+      baseRev = await resolveLocalBase(git);
+    } else {
+      const baseResult = await resolveBase(repoPath);
+      if (!baseResult.ok) return baseResult;
+      // No base to diff against — branch mode's empty file list means this is
+      // unreachable in practice, but stay total: emit an empty diff (#1244).
+      if (baseResult.value === null) {
+        return ok({
+          oldFileName: null,
+          newFileName: null,
+          hunks: [],
+          binary: false,
+        });
+      }
+      baseRev = baseResult.value.sha;
+    }
+
     const tracked = oldPath
       ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
       : await gitDiff(repoPath, [baseRev, "--", rel]);
@@ -482,7 +513,7 @@ export async function getDiff(
     // is guaranteed to produce output and never needs `--no-index`. Local
     // mode, on the other hand, also surfaces untracked files (via
     // `git.status().not_added`); those yield empty output from the normal
-    // `git diff HEAD --` path, so we synthesize a diff against `/dev/null`.
+    // `git diff <base> --` path, so we synthesize a diff against `/dev/null`.
     let reading = readRawDiff(tracked);
     if (mode === "local" && reading.kind === "empty") {
       // This is the only path that reads `abs` straight off disk, so it's
