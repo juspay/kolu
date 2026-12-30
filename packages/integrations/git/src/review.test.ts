@@ -689,4 +689,24 @@ describe("what a diff compares", () => {
       error: { code: "GIT_FAILED" },
     });
   });
+
+  it.each([
+    ["app/[slug]/page.tsx", "app/u/page.tsx"],
+    ["src/*.ts", "src/other.ts"],
+    [":notes.txt", "notes.txt"],
+  ])("reads %s as a name, not a pattern that also matches %s", async (file, other) => {
+    await init();
+    write(other, "other\n");
+    await git.raw(["--literal-pathspecs", "add", "--", other]);
+    await git.commit("base");
+    write(other, "other changed\n");
+    write(file, "mine\n");
+    expect((await localDiff(file)).lines).toEqual(["+mine"]);
+
+    await git.raw(["--literal-pathspecs", "add", "--", file]);
+    expect((await localDiff(file)).lines).toEqual(["+mine"]);
+    await git.commit("mine");
+    write(file, "mine changed\n");
+    expect((await localDiff(file)).lines).toEqual(["-mine", "+mine changed"]);
+  });
 });

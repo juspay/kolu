@@ -396,6 +396,10 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
     // `diff.<driver>.textconv` filter picked by `.gitattributes`: the Code
     // tab comments on and jumps to real line numbers of the file on disk, and
     // converted text has other ones.
+    //
+    // `--literal-pathspecs` makes a path name one file. Without it git reads
+    // `app/[slug]/page.tsx` as a pattern that also matches `app/u/page.tsx`,
+    // and the diff is of the wrong file.
     const { stdout } = await execFileP(
       "git",
       [
@@ -411,6 +415,7 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
         "diff.dstPrefix=b/",
         "-c",
         "diff.suppressBlankEmpty=false",
+        "--literal-pathspecs",
         "diff",
         "--no-ext-diff",
         "--no-color",
