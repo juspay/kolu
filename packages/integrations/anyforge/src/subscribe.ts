@@ -11,7 +11,8 @@
  *  one branch cost one lookup, not ten. A line runs one lookup at a time, holds
  *  a late ask to at most one more lookup no sooner than `REFRESH_FLOOR_MS`
  *  after the last, and rechecks `POLL_INTERVAL_MS` after the last finished
- *  (PRs are created and updated outside kolu).
+ *  (PRs are created and updated outside kolu). Rechecks of lines that come
+ *  due together are spread across one interval rather than run at once.
  *
  *  A watcher owns: git-context dedup (by the line key), result dedup (via
  *  `prResultEqual`), pending emission on a context change (so stale PR info
@@ -131,6 +132,21 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
   log?: Logger,
 ): PrLookups<S> {
   const lines = new Map<string, Line<S>>();
+  /** The earliest clock time the next recheck may start. Lines opened
+   *  together come due together; each due line takes the next slot, and the
+   *  slot after it is one interval's share of the lines open now — so the
+   *  rechecks of N lines are spread over one interval instead of landing at
+   *  one instant. A line that comes due past every slot starts at once. */
+  let nextPollSlot = 0;
+
+  function due(line: Line<S>): void {
+    const now = Date.now();
+    const slot = Math.max(now, nextPollSlot);
+    nextPollSlot = slot + POLL_INTERVAL_MS / lines.size;
+    if (slot > now)
+      line.recheck = setTimeout(() => lookup(line, "poll"), slot - now);
+    else lookup(line, "poll");
+  }
 
   function clearTimers(line: Line<S>): void {
     clearTimeout(line.recheck);
@@ -166,7 +182,7 @@ export function createPrLookups<S extends PrUnavailableSourceBase>(
         }
         if (line.closed) return;
       }
-      line.recheck = setTimeout(() => lookup(line, "poll"), POLL_INTERVAL_MS);
+      line.recheck = setTimeout(() => due(line), POLL_INTERVAL_MS);
       if (line.again) {
         line.again = false;
         refresh(line);

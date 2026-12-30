@@ -11,8 +11,8 @@ import {
   vi,
 } from "vitest";
 import type { ForgeAdapter, PrGitContext, PrResolveCause } from "./adapter.ts";
-import type { PrResult } from "./schemas.ts";
-import { createPrLookups } from "./subscribe.ts";
+import type { PrResult, PrUnavailableSourceBase } from "./schemas.ts";
+import { createPrLookups, type PrLookups } from "./subscribe.ts";
 
 /** A `Logger` whose methods are spies, so we can assert what was logged and
  *  that a throwing consumer was contained rather than escaping. */
@@ -586,6 +586,85 @@ describe("createPrLookups", () => {
         "pr watcher: emit failed",
       );
       expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    describe("rechecks are spread", () => {
+      /** Open one line per branch, all in the same instant. */
+      function openLines(
+        lookups: PrLookups<PrUnavailableSourceBase>,
+        count: number,
+      ): Array<{ stop: () => void }> {
+        return Array.from({ length: count }, (_, i) => {
+          const w = watch(lookups.subscribe(() => {}));
+          w.setGit(ctx({ ask: { kind: "checked-out", branch: `b${i}` } }));
+          return w;
+        });
+      }
+
+      /** When each branch was rechecked, in clock order, from `start`. */
+      function polls(asked: Asked[], start: number): Array<[string, number]> {
+        return asked
+          .filter((a) => a.cause === "poll")
+          .map((a) => [
+            a.git.ask.kind === "checked-out" ? a.git.ask.branch : "",
+            a.at - start,
+          ]);
+      }
+
+      it("starts the first rechecks of ten lines 3 s apart, all within 60 s, and keeps them apart with no added wait", async () => {
+        const { adapter, asked } = recordingAdapter();
+        const start = Date.now();
+        openLines(createPrLookups(adapter), 10);
+        await settle();
+
+        await vi.advanceTimersByTimeAsync(59_000);
+        const first = polls(asked, start);
+        expect(first.map(([, at]) => at)).toEqual(
+          Array.from({ length: 10 }, (_, i) => 30_000 + 3_000 * i),
+        );
+        expect(new Set(first.map(([branch]) => branch)).size).toBe(10);
+
+        await vi.advanceTimersByTimeAsync(30_000); // 89 s in
+        const second = polls(asked, start).slice(10);
+        // Each line's next recheck is exactly 30 s after its last.
+        expect(second).toEqual(
+          first.map(([branch, at]) => [branch, at + 30_000]),
+        );
+      });
+
+      it("rechecks one line alone every 30 s with no added wait", async () => {
+        const { adapter, asked } = recordingAdapter();
+        const start = Date.now();
+        openLines(createPrLookups(adapter), 1);
+        await settle();
+
+        await vi.advanceTimersByTimeAsync(90_000);
+
+        expect(polls(asked, start)).toEqual([
+          ["b0", 30_000],
+          ["b0", 60_000],
+          ["b0", 90_000],
+        ]);
+      });
+
+      it("spaces rechecks by the lines open now, so every remaining line is still rechecked within 60 s", async () => {
+        const { adapter, asked } = recordingAdapter();
+        const start = Date.now();
+        const watchers = openLines(createPrLookups(adapter), 10);
+        await settle();
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        for (const [i, w] of watchers.entries()) if (i % 2 === 1) w.stop();
+        await vi.advanceTimersByTimeAsync(58_000); // 59 s in
+
+        expect(polls(asked, start)).toEqual([
+          ["b0", 30_000],
+          ["b2", 36_000],
+          ["b4", 42_000],
+          ["b6", 48_000],
+          ["b8", 54_000],
+        ]);
+      });
     });
 
     it("tells the adapter why each lookup ran: opened, recheck, refresh — and a join asks nothing", async () => {
