@@ -72,7 +72,7 @@ let
         libc: ["glibc", "musl"]
       }' package.json | sponge package.json
     '';
-    hash = "sha256-AfHgyitsHSmOTJr2OQgvj9knRyojJHMuLZIifCHSzME=";
+    hash = "sha256-BNpUi1iX491TQYtFfRBnnZnxdiXwb/3Bni/heX/piqs=";
     fetcherVersion = 3;
   };
 
