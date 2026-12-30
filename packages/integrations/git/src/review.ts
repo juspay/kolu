@@ -14,10 +14,11 @@
  *     forge-agnostically. Untracked files are excluded (they can't ship).
  *
  * The diff itself is produced by `git diff` — we pipe its output through
- * once it is a patch (starts with `diff --git `); any other answer is a
- * `GIT_FAILED` error, never an empty diff. Untracked files in local mode go
- * through `git diff --no-index`, which exits 1 by design when files differ;
- * we capture stdout regardless.
+ * once it is a patch (starts with `diff --git `); any other non-empty answer
+ * is a `GIT_FAILED` error, never an empty diff, and an empty answer stays an
+ * empty diff. Untracked files in local mode go through
+ * `git diff --no-index`, which exits 1 by design when files differ; we
+ * capture stdout regardless.
  */
 
 import { execFile } from "node:child_process";
@@ -279,16 +280,34 @@ export async function getStatus(
   }
 }
 
-/** Single home for raw-diff parsing — every classification flag the wire
- *  schema gates rendering on lives here, not split across the result
- *  builder. */
-function parseRawDiffFlags(rawDiff: string): {
-  hasHunks: boolean;
-  oldAbsent: boolean;
-  newAbsent: boolean;
-  binary: boolean;
-} {
+/** What git's raw diff answer is: nothing, something that is not a patch
+ *  (with its first line, cut at 120 characters, for the error), or a patch
+ *  with every classification flag the wire schema gates rendering on. */
+type RawDiffReading =
+  | { kind: "empty" }
+  | { kind: "not-a-patch"; firstLine: string }
+  | {
+      kind: "patch";
+      patch: string;
+      hasHunks: boolean;
+      oldAbsent: boolean;
+      newAbsent: boolean;
+      binary: boolean;
+    };
+
+/** Single home for raw-diff parsing — whether the answer is empty, a patch
+ *  at all, and every flag of a patch are read here once; `getDiff` only acts
+ *  on the verdict. */
+function readRawDiff(rawDiff: string): RawDiffReading {
+  if (!rawDiff.trim().length) return { kind: "empty" };
+  if (!rawDiff.startsWith("diff --git ")) {
+    const lineEnd = rawDiff.indexOf("\n");
+    const firstLine = lineEnd === -1 ? rawDiff : rawDiff.slice(0, lineEnd);
+    return { kind: "not-a-patch", firstLine: firstLine.slice(0, 120) };
+  }
   return {
+    kind: "patch",
+    patch: rawDiff,
     // A pure rename produces a header (similarity index, rename from/to)
     // but no @@ hunks. The client renders renames via the
     // oldFileName/newFileName pair, so only emit hunks when the diff
@@ -309,7 +328,7 @@ function parseRawDiffFlags(rawDiff: string): {
 /**
  * Run `git diff` and return stdout, surviving the `--no-index` exit-1
  * convention. Every `git diff` kolu runs goes through here, so the pins
- * below shape every answer into the plain patch `getDiff` checks for; a new
+ * below shape every answer into the plain patch `readRawDiff` reads; a new
  * `git diff` call goes through here too.
  *
  * `git diff --no-index` exits 1 when the two paths differ — that's its
@@ -468,44 +487,48 @@ export async function getDiff(
     // mode, on the other hand, also surfaces untracked files (via
     // `git.status().not_added`); those yield empty output from the normal
     // `git diff HEAD --` path, so we synthesize a diff against `/dev/null`.
-    let rawDiff: string;
-    if (mode === "local" && tracked.trim().length === 0) {
+    let reading = readRawDiff(tracked);
+    if (mode === "local" && reading.kind === "empty") {
       // This is the only path that reads `abs` straight off disk, so it's
       // the only one that needs the symlink-resolving authority check — a
       // repo-local `leak -> /etc/passwd` would otherwise be diffed (and its
       // content surfaced) verbatim.
       const guard = await assertRealpathUnder(repoPath, abs, log);
       if (!guard.ok) return guard;
-      rawDiff = await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]);
-    } else {
-      rawDiff = tracked;
+      reading = readRawDiff(
+        await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]),
+      );
     }
 
-    if (!rawDiff.trim().length) {
-      log?.warn(
-        { filePath: rel, mode },
-        "git-review: empty diff for requested file",
-      );
-    } else if (!rawDiff.startsWith("diff --git ")) {
-      log?.error(
-        { filePath: rel, mode },
-        "git-review: git diff answer is not a patch",
-      );
-      const firstLine = rawDiff.split("\n", 1)[0]?.slice(0, 120);
-      return err({
-        code: "GIT_FAILED",
-        message: `git's answer for ${rel} is not a patch kolu can read; it starts with: ${JSON.stringify(firstLine)}`,
-      });
+    switch (reading.kind) {
+      case "empty":
+        log?.warn(
+          { filePath: rel, mode },
+          "git-review: empty diff for requested file",
+        );
+        return ok({
+          oldFileName: oldRel,
+          newFileName: rel,
+          hunks: [],
+          binary: false,
+        });
+      case "not-a-patch":
+        log?.error(
+          { filePath: rel, mode },
+          "git-review: git diff answer is not a patch",
+        );
+        return err({
+          code: "GIT_FAILED",
+          message: `git's answer for ${rel} is not a patch kolu can read; it starts with: ${JSON.stringify(reading.firstLine)}`,
+        });
+      case "patch":
+        return ok({
+          oldFileName: reading.oldAbsent ? null : oldRel,
+          newFileName: reading.newAbsent ? null : rel,
+          hunks: reading.hasHunks ? [reading.patch] : [],
+          binary: reading.binary,
+        });
     }
-
-    const flags = parseRawDiffFlags(rawDiff);
-
-    return ok({
-      oldFileName: flags.oldAbsent ? null : oldRel,
-      newFileName: flags.newAbsent ? null : rel,
-      hunks: rawDiff && flags.hasHunks ? [rawDiff] : [],
-      binary: flags.binary,
-    });
   } catch (e) {
     return err({
       code: "GIT_FAILED",
