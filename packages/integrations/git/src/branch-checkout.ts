@@ -122,13 +122,20 @@ async function read(repoPath: string, branch: string): Promise<Reading> {
   }
   if (!folder.folder) return NOT_A_REPOSITORY;
   try {
-    const { root } = await repositoryRootOf(backgroundGit(repoPath), repoPath);
+    const { root, commonDir } = await repositoryRootOf(
+      backgroundGit(repoPath),
+      repoPath,
+    );
     const { stdout } = await execFileAsync(
       "git",
       ["worktree", "list", "--porcelain"],
       { cwd: repoPath, encoding: "utf-8", timeout: GIT_QUERY_TIMEOUT_MS },
     );
-    const listed = parseWorktreeList(stdout);
+    // git lists a submodule's main checkout by its git dir, inside the parent
+    // project's `.git`. That is no folder to work in: the root is.
+    const listed = parseWorktreeList(stdout).map((one) =>
+      one.path === commonDir ? { ...one, path: root } : one,
+    );
     const on = listed.find((one) => one.branch === branch);
     return {
       answer: {

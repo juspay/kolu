@@ -11,6 +11,9 @@
  *    — the palette must never offer both `claude` and `claude --model sonnet`.
  */
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { ActivityFeed } from "@kolu/padi-client/surface";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -18,7 +21,11 @@ import {
   noopPadiSurfaceCtxForTest,
   setPadiSurfaceCtx,
 } from "../padiSurfaceCtx.ts";
-import { trackRecentAgent } from "./activity.ts";
+import {
+  getActivityFeed,
+  trackRecentAgent,
+  trackRecentRepo,
+} from "./activity.ts";
 
 let feed: ActivityFeed;
 
@@ -45,6 +52,27 @@ function recordingFeed(): void {
 beforeEach(() => {
   __resetPadiSurfaceCtxForTest();
   recordingFeed();
+});
+
+describe("recent repos", () => {
+  it("keeps a repository's top and drops a row saved from inside a .git", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-recent-repos-"));
+    try {
+      const top = path.join(home, "super");
+      const insideGit = path.join(top, ".git", "modules", "vendor");
+      fs.mkdirSync(insideGit, { recursive: true });
+      trackRecentRepo(top, "super");
+      trackRecentRepo(insideGit, "vendor");
+
+      expect(getActivityFeed().recentRepos.map((r) => r.repoRoot)).toEqual([
+        top,
+      ]);
+      // Written back, so the dropped row stays gone.
+      expect(feed.recentRepos.map((r) => r.repoRoot)).toEqual([top]);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("trackRecentAgent", () => {

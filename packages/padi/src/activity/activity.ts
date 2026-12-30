@@ -17,28 +17,18 @@
  * a single-file change.
  */
 
-import fs from "node:fs";
 import type {
   ActivityFeed,
   RecentAgent,
   RecentRepo,
 } from "@kolu/padi-client/surface";
 import { AGENT_CLI, stableFlagTokens } from "kolu-agents/vocab";
+import { isRepositoryTop } from "kolu-git";
 import { log } from "../log.ts";
 import { padiSurfaceCtx } from "../padiSurfaceCtx.ts";
 
 const MAX_RECENT_REPOS = 20;
 const MAX_RECENT_AGENTS = 10;
-
-/** Check if a path exists on disk. */
-function existsOnDisk(path: string): boolean {
-  try {
-    fs.accessSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Upsert `item` into a bounded MRU list, sort most-recently-seen first,
  *  and trim to `max` entries. Returns the new list. Pure — callers
@@ -64,12 +54,14 @@ function upsertMru<T>(
   return next.slice(0, max);
 }
 
-/** Get recent repos, most-recently-seen first. Filters out repos that no
- *  longer exist on disk and back-writes the trimmed list so subsequent
- *  reads don't re-stat. */
+/** Get recent repos, most-recently-seen first. Keeps only rows whose folder
+ *  is still the top of a repository on disk (`isRepositoryTop`): a folder
+ *  that is gone, or one that never was a repository's top (a row saved from
+ *  inside a `.git`), is dropped, and the trimmed list is written back so
+ *  subsequent reads don't re-stat. */
 function getRecentRepos(): readonly RecentRepo[] {
   const feed = padiSurfaceCtx.cells.activityFeed.get();
-  const live = feed.recentRepos.filter((r) => existsOnDisk(r.repoRoot));
+  const live = feed.recentRepos.filter((r) => isRepositoryTop(r.repoRoot));
   if (live.length < feed.recentRepos.length) {
     padiSurfaceCtx.cells.activityFeed.set({ ...feed, recentRepos: live });
   }

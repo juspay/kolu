@@ -84,6 +84,7 @@ Git reads its ignore rules from three places:
 - `.gitignore` files in the repo.
 - The repo's `.git/info/exclude`. Every worktree of a repo shares this one
   file, so an edit made for one worktree changes what all of them ignore.
+  kolu adds `/.worktrees/` here when it makes a worktree inside a checkout.
 - Your global ignore file: the one `core.excludesFile` names, else
   `$XDG_CONFIG_HOME/git/ignore` (normally `~/.config/git/ignore`).
 

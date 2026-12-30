@@ -5,17 +5,22 @@
  * provider calls these functions and bridges results into its event system.
  */
 
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { WatchAsker } from "kolu-io";
 import type { Logger } from "kolu-shared";
 import type { SimpleGit } from "simple-git";
-import { backgroundGit } from "./background.ts";
+import { backgroundGit, backgroundGitEnv } from "./background.ts";
 import { watchGitConfig } from "./config-watcher.ts";
 import { watchCwdForGitDir } from "./cwd-git-watcher.ts";
 import { err, type GitResult, ok } from "./errors.ts";
+import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
 import { watchGitHead } from "./head-watcher.ts";
 import type { GitInfo } from "./schemas.ts";
+
+const execFileAsync = promisify(execFile);
 
 /** Strip embedded credentials (`https://user:token@host/…` → `https://host/…`)
  *  before a remote URL is persisted or published. scp-style `git@host:path`
@@ -65,13 +70,132 @@ export function hasGitDir(cwd: string): boolean {
   }
 }
 
-/** THE REPOSITORY'S ROOT, by kolu's one rule — the folder the shared git
- *  dir (`--git-common-dir`) belongs to, symlinks resolved. For a checkout or
- *  any of its linked worktrees that is the main checkout's folder; for a bare
- *  repository it is the repository itself (`/foo.git`), or the folder holding
- *  a bare `.git`. What `resolveGitInfo` calls `mainRepoRoot`, and what a
- *  branch's checkout is answered against ({@link branchCheckout}), so two
- *  spellings of one repository name one root. Throws what git throws. */
+/** Fast check: is this folder the top of a repository on disk — a checkout
+ *  with a `.git` entry, or a bare repository holding `HEAD` and `objects`?
+ *  Stats only, like {@link hasGitDir}. The folder above a submodule's git
+ *  dir (`super/.git/modules/vendor` for `vendor/lib`) is neither. */
+export function isRepositoryTop(dir: string): boolean {
+  if (hasGitDir(dir)) return true;
+  try {
+    fs.accessSync(path.join(dir, "HEAD"));
+    fs.accessSync(path.join(dir, "objects"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The shared git dir git names when asked in `dir`, the step that confirms
+ *  every root not taken by identity. Three outcomes:
+ *
+ *  - git answers: its shared git dir, symlinks resolved;
+ *  - git ran and named no repository (it exited non-zero, "not a git
+ *    repository" included), or `dir` is no folder: null;
+ *  - git could not answer (killed, timed out, never started): throws, with
+ *    git's own words. A non-answer is never read as "no", or a root would be
+ *    taken on trust again.
+ *
+ *  Its own child, not the caller's `simple-git` client: only an exit code
+ *  tells a refusal from a git that never answered. */
+async function sharedGitDirIn(dir: string): Promise<string | null> {
+  const folder = await fs.promises.stat(dir).then(
+    (stat) => stat.isDirectory(),
+    (e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT" || e.code === "ENOTDIR") return false;
+      throw e;
+    },
+  );
+  if (!folder) return null;
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(
+      "git",
+      ["rev-parse", "--git-common-dir"],
+      {
+        cwd: dir,
+        encoding: "utf-8",
+        env: backgroundGitEnv(),
+        timeout: GIT_QUERY_TIMEOUT_MS,
+      },
+    ));
+  } catch (e) {
+    // An exit code is git's answer; a signal or a spawn error is none.
+    if (e instanceof Error && "code" in e && typeof e.code === "number")
+      return null;
+    throw new Error(
+      `git could not say which repository ${dir} belongs to: ${
+        e instanceof Error ? e.message : String(e)
+      }`,
+    );
+  }
+  return fs.promises.realpath(path.resolve(dir, stdout.trim()));
+}
+
+/** The folder above the shared git dir `commonDir`, when that folder's own
+ *  `.git` entry leads to `commonDir`; otherwise null. A `.git` is its
+ *  folder's by identity, so the common case asks git nothing. Any other name
+ *  (`project/.bare` behind a `project/.git` pointer file, a git dir kept in
+ *  its checkout as `c/.gitdata`) counts only when git, asked in the folder
+ *  above, names `commonDir` back: `outer/foo.git` inside an unrelated
+ *  repository `outer`, or a submodule's `super/.git/modules/lib`, does not. */
+async function folderAboveOwning(commonDir: string): Promise<string | null> {
+  const above = path.dirname(commonDir);
+  if (path.basename(commonDir) === ".git") return above;
+  if (!hasGitDir(above)) return null;
+  return (await sharedGitDirIn(above)) === commonDir ? above : null;
+}
+
+/** The checkout `commonDir` records in its own `core.worktree` — what a
+ *  submodule's git dir always carries — or null when it records none (a bare
+ *  repository, a `--separate-git-dir`). Read AT the git dir: with
+ *  `extensions.worktreeConfig` the setting lives in the main checkout's own
+ *  config, which a linked worktree does not read. The recorded folder counts
+ *  only when git, asked there, names `commonDir` ({@link sharedGitDirIn}).
+ *  Throws, naming both paths, when it names anything else: a moved or stale
+ *  record, where any root kolu picked would be another repository's. */
+async function recordedCheckoutOf(commonDir: string): Promise<string | null> {
+  const recorded = (
+    await backgroundGit(commonDir).raw([
+      "config",
+      "--default",
+      "",
+      "--get",
+      "core.worktree",
+    ])
+  ).trim();
+  if (recorded === "") return null;
+  // Relative to the git dir, as git reads it.
+  const checkout = path.resolve(commonDir, recorded);
+  const named = await sharedGitDirIn(checkout);
+  if (named !== commonDir)
+    throw new Error(
+      `git dir ${commonDir} records checkout ${checkout} where git ${
+        named === null ? "finds no repository" : `uses ${named}`
+      }`,
+    );
+  return fs.promises.realpath(checkout);
+}
+
+/** THE REPOSITORY'S ROOT, by kolu's one rule, confirmed by git. `commonDir`
+ *  is the shared git dir (`--git-common-dir`, symlinks resolved); the first
+ *  of these that applies is the root:
+ *
+ *  1. the folder above `commonDir`, when its own `.git` leads there
+ *     ({@link folderAboveOwning}): a plain checkout, `project/.git` or
+ *     `project/.bare` with worktrees;
+ *  2. asked from the main checkout itself (`--git-dir` is `commonDir`):
+ *     git's `--show-toplevel`, which is how a submodule's checkout is found;
+ *  3. the checkout `commonDir` records ({@link recordedCheckoutOf}), which
+ *     finds a submodule's checkout from one of its linked worktrees;
+ *  4. `commonDir` itself: a bare `foo.git`, or a git dir kept outside its
+ *     checkout asked from a linked worktree (git keeps no pointer back, so
+ *     that one repository has two roots).
+ *
+ *  Every answer holds one invariant: git, asked at the root, names
+ *  `commonDir`. What `resolveGitInfo` calls `mainRepoRoot`, and what a
+ *  branch's checkout is answered against ({@link branchCheckout}). `bare` is
+ *  git's `--is-bare-repository` at `cwd`: true when asked from a place with
+ *  no working tree. Throws what git throws, and on a stale `core.worktree`. */
 export async function repositoryRootOf(
   git: SimpleGit,
   cwd: string,
@@ -84,23 +208,45 @@ export async function repositoryRootOf(
     (await git.raw(["rev-parse", "--is-bare-repository"])).trim() === "true";
   // Relative to cwd (where simple-git runs), not to any root; realpath so
   // `/tmp` and `/private/tmp` are one folder.
-  const commonDir = await fs.promises.realpath(
-    path.resolve(
-      cwd,
-      (await git.raw(["rev-parse", "--git-common-dir"])).trim(),
-    ),
-  );
-  if (!bare) return { root: path.dirname(commonDir), bare, commonDir };
-  // Three shapes of a bare repository:
-  //   /proj/.git        → root /proj
-  //   /foo.git          → root /foo.git
-  //   /foo (bare dir)   → root /foo
+  const commonDir = await realGitPath(git, cwd, "--git-common-dir");
+  const above = await folderAboveOwning(commonDir);
+  if (above !== null) return { root: above, bare, commonDir };
+  if (!bare && (await realGitPath(git, cwd, "--git-dir")) === commonDir)
+    return {
+      root: (await git.revparse(["--show-toplevel"])).trim(),
+      bare,
+      commonDir,
+    };
   return {
-    root:
-      path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir,
+    root: (await recordedCheckoutOf(commonDir)) ?? commonDir,
     bare,
     commonDir,
   };
+}
+
+/** A `git rev-parse` git-dir flag where the caller stands, as a real
+ *  absolute path, through the caller's own client. Here every failure is
+ *  fatal and throws git's words (`not a git repository` is how
+ *  `resolveGitInfo` tells NOT_A_REPO), so it needs none of
+ *  {@link sharedGitDirIn}'s three outcomes, which exist only for asking
+ *  about some other folder. */
+async function realGitPath(
+  git: SimpleGit,
+  cwd: string,
+  flag: "--git-common-dir" | "--git-dir",
+): Promise<string> {
+  return fs.promises.realpath(
+    path.resolve(cwd, (await git.raw(["rev-parse", flag])).trim()),
+  );
+}
+
+/** The repository's name, read off its root: a root that is the git dir
+ *  itself (`foo.git`, a bare `foo`) is named without a trailing `.git`;
+ *  any other root by its folder's name (`project` for `project/.bare`). */
+function repositoryNameOf(root: string, commonDir: string): string {
+  return root === commonDir
+    ? path.basename(commonDir).replace(/\.git$/, "")
+    : path.basename(root);
 }
 
 /** Resolve git context for a directory. Returns an error result if not in a
@@ -116,18 +262,12 @@ export async function resolveGitInfo(
     // bare repo's own location — the palette consumer treats the result as
     // "a repo you can spawn a worktree from," which is exactly right.
     const { root, bare, commonDir } = await repositoryRootOf(git, cwd);
+    // Named off the root, never off cwd: in a project layout (`proj/.git`
+    // bare, with sibling `proj/.worktrees/`) cwd can be anywhere around the
+    // git dir, and `basename(cwd)` would report e.g. `.worktrees`.
+    const repoName = repositoryNameOf(root, commonDir);
     if (bare) {
-      // The location comes from the git dir, not cwd: for project layouts
-      // where a bare `.git` sits inside a working dir (`/home/user/proj/.git`
-      // with sibling `proj/.worktrees/`), cwd can be anywhere around `.git` —
-      // falling back to `basename(cwd)` would report the wrong name (e.g.
-      // `.worktrees`).
       const repoRoot = root;
-      const gitDirBase = path.basename(commonDir);
-      const repoName =
-        gitDirBase === ".git"
-          ? path.basename(repoRoot)
-          : gitDirBase.replace(/\.git$/, "");
       let branch: string;
       try {
         branch = (await git.raw(["symbolic-ref", "--short", "HEAD"])).trim();
@@ -153,12 +293,12 @@ export async function resolveGitInfo(
       branch = (await git.revparse(["--abbrev-ref", "HEAD"])).trim();
     }
     // The repository's root by the one rule: for a linked worktree it is the
-    // main checkout, which is also where the real repo name is read from.
+    // main checkout (or the bare repository the worktree belongs to).
     const mainRepoRoot = root;
     const isWorktree = mainRepoRoot !== repoRoot;
     return ok({
       repoRoot,
-      repoName: path.basename(mainRepoRoot),
+      repoName,
       branch,
       isWorktree,
       mainRepoRoot,
