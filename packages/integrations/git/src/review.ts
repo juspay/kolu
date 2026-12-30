@@ -493,7 +493,7 @@ export async function getDiff(
   // never dereferencing the working-tree symlink), so a tracked/branch symlink
   // to an outside target must still render. The symlink-resolving authority
   // check is applied below, scoped to the one path that actually reads `abs`
-  // off disk: the local-untracked `git diff --no-index /dev/null <abs>`
+  // off disk: the local-untracked `git diff --no-index /dev/null <file>`
   // fallback. Hoisting it here would make Code-tab diffs host-dependent —
   // rejecting a legitimate `link -> /usr/bin/node` whenever that target happens
   // to exist on the reviewer's machine.
@@ -544,11 +544,13 @@ export async function getDiff(
       // This is the only path that reads `abs` straight off disk, so it's
       // the only one that needs the symlink-resolving authority check — a
       // repo-local `leak -> /etc/passwd` would otherwise be diffed (and its
-      // content surfaced) verbatim.
+      // content surfaced) verbatim. git gets `rel` and runs in `repoPath`,
+      // so the patch names the file by its path in the repository; `abs` is
+      // that same file, and is what the guard checks.
       const guard = await assertRealpathUnder(repoPath, abs, log);
       if (!guard.ok) return guard;
       reading = readRawDiff(
-        await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]),
+        await gitDiff(repoPath, ["--no-index", "--", "/dev/null", rel]),
       );
     } else {
       reading = readRawDiff(

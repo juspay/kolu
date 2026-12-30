@@ -23,7 +23,7 @@ Every `git diff` kolu runs goes through one function, `gitDiff` in `review.ts`, 
 What a local diff compares is asked of git, never guessed from an empty answer:
 
 - **Base:** HEAD, or git's empty tree in a repository with no commit yet, so every file reads as added. A HEAD git cannot read is an error, not a new repository.
-- **Untracked file:** on disk and not in the index. Its whole content is the diff.
+- **Untracked file:** on disk and not in the index. Its whole content is the diff, and the patch names it by its path in the repository, never by its path on the machine.
 - **Path:** always literal (`--literal-pathspecs`), so `app/[slug]/page.tsx` is one file and not a pattern.
 
 Branch mode has no base before the first commit, whatever remote is set or fetched.

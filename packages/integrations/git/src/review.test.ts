@@ -430,7 +430,8 @@ describe("getDiff — the user's diff prefix config", () => {
     if (!untracked.ok) return;
     const untrackedRaw = untracked.value.hunks.join("");
     expect(untrackedRaw).toContain("--- /dev/null");
-    expect(untrackedRaw).toContain(`+++ b${path.join(repo, "new.txt")}\n`);
+    expect(untrackedRaw).toContain("diff --git a/new.txt b/new.txt\n");
+    expect(untrackedRaw).toContain("+++ b/new.txt\n");
   });
 });
 
@@ -755,5 +756,19 @@ describe("what a diff compares", () => {
       newFileName: null,
       lines: ["-one"],
     });
+  });
+
+  it("names an untracked file's diff by its path in the repository, not on the machine", async () => {
+    await init();
+    write("app/[slug]/page.tsx", "mine\n");
+
+    const result = await getDiff(repo, "app/[slug]/page.tsx", "local");
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const patch = result.value.hunks.join("");
+    expect(patch.split("\n")[0]).toBe(
+      "diff --git a/app/[slug]/page.tsx b/app/[slug]/page.tsx",
+    );
+    expect(patch).toContain("+++ b/app/[slug]/page.tsx\n");
+    expect(patch).not.toContain(path.basename(repo));
   });
 });
