@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { simpleGit } from "simple-git";
+import { type SimpleGit, simpleGit } from "simple-git";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDiff, getStatus } from "./review.ts";
 
@@ -26,6 +26,7 @@ describe("getDiff path authority", () => {
     const secret = path.join(outside, "secret.txt");
     fs.writeFileSync(secret, "TOP SECRET\n");
     fs.symlinkSync(secret, path.join(repo, "leak.txt"));
+    await simpleGit(repo).init();
 
     const result = await getDiff(repo, "leak.txt", "local");
     expect(result.ok).toBe(false);
@@ -429,7 +430,8 @@ describe("getDiff — the user's diff prefix config", () => {
     if (!untracked.ok) return;
     const untrackedRaw = untracked.value.hunks.join("");
     expect(untrackedRaw).toContain("--- /dev/null");
-    expect(untrackedRaw).toContain(`+++ b${path.join(repo, "new.txt")}\n`);
+    expect(untrackedRaw).toContain("diff --git a/new.txt b/new.txt\n");
+    expect(untrackedRaw).toContain("+++ b/new.txt\n");
   });
 });
 
@@ -589,5 +591,214 @@ describe("getDiff — an answer that is not a patch", () => {
       if (!result.ok) return;
       expect(result.value.hunks).toEqual([]);
     }
+  });
+});
+
+describe("what a diff compares", () => {
+  let repo: string;
+  let git: SimpleGit;
+
+  const write = (file: string, content: string) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), content);
+  };
+
+  const init = async (args: string[] = []) => {
+    await git.raw(["init", ...args]);
+    await git.raw(["symbolic-ref", "HEAD", "refs/heads/main"]);
+    await git.addConfig("user.email", "test@example.com");
+    await git.addConfig("user.name", "Test");
+  };
+
+  /** The changed lines of `file`'s local diff, and which sides it has. */
+  const localDiff = async (file: string) => {
+    const result = await getDiff(repo, file, "local");
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const { oldFileName, newFileName, hunks } = result.value;
+    const lines = hunks.join("").match(/^[+-](?![+-]).*$/gm) ?? [];
+    return { oldFileName, newFileName, lines };
+  };
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-review-compares-"));
+    git = simpleGit(repo);
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["sha1"],
+    ["sha256"],
+  ])("shows every file as added before the first commit (%s)", async (format) => {
+    await init([`--object-format=${format}`]);
+    write("staged.txt", "one\n");
+    write("edited.txt", "one\n");
+    await git.add(".");
+    write("edited.txt", "two\n");
+    write("untracked.txt", "three\n");
+
+    for (const [file, line] of [
+      ["staged.txt", "+one"],
+      ["edited.txt", "+two"],
+      ["untracked.txt", "+three"],
+    ] as const)
+      expect(await localDiff(file)).toEqual({
+        oldFileName: null,
+        newFileName: file,
+        lines: [line],
+      });
+  });
+
+  it("has no branch base before the first commit, even with a fetched origin", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.add(".");
+    const tree = (await git.raw(["write-tree"])).trim();
+    const commit = (
+      await git.raw(["commit-tree", tree, "-m", "theirs"])
+    ).trim();
+    await git.addRemote("origin", "https://example.invalid/repo.git");
+    await git.raw(["update-ref", "refs/remotes/origin/main", commit]);
+    await git.raw([
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+
+    expect(await getStatus(repo, "branch")).toEqual({
+      ok: true,
+      value: { mode: "branch", files: [], base: null },
+    });
+    expect(await getDiff(repo, "a.txt", "branch")).toMatchObject({
+      ok: true,
+      value: { hunks: [] },
+    });
+  });
+
+  it("has no branch base before the first commit when origin was added and never fetched", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.addRemote("origin", "https://example.invalid/repo.git");
+
+    expect(await getStatus(repo, "branch")).toEqual({
+      ok: true,
+      value: { mode: "branch", files: [], base: null },
+    });
+  });
+
+  it("does not take a branch git cannot read for a new repository", async () => {
+    await init();
+    write("a.txt", "one\n");
+    fs.writeFileSync(
+      path.join(repo, ".git", "refs", "heads", "main"),
+      "junk\n",
+    );
+
+    expect(await getDiff(repo, "a.txt", "local")).toMatchObject({
+      ok: false,
+      error: { code: "GIT_FAILED" },
+    });
+  });
+
+  it.each([
+    ["app/[slug]/page.tsx", "app/u/page.tsx"],
+    ["src/*.ts", "src/other.ts"],
+    [":notes.txt", "notes.txt"],
+  ])("reads %s as a name, not a pattern that also matches %s", async (file, other) => {
+    await init();
+    write(other, "other\n");
+    await git.raw(["--literal-pathspecs", "add", "--", other]);
+    await git.commit("base");
+    write(other, "other changed\n");
+    write(file, "mine\n");
+    expect((await localDiff(file)).lines).toEqual(["+mine"]);
+
+    await git.raw(["--literal-pathspecs", "add", "--", file]);
+    expect((await localDiff(file)).lines).toEqual(["+mine"]);
+    await git.commit("mine");
+    write(file, "mine changed\n");
+    expect((await localDiff(file)).lines).toEqual(["-mine", "+mine changed"]);
+  });
+
+  it("shows no change, not a new file, for one staged and then undone", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.add(".");
+    await git.commit("base");
+    write("a.txt", "two\n");
+    await git.add(".");
+    write("a.txt", "one\n");
+
+    expect(await localDiff("a.txt")).toEqual({
+      oldFileName: "a.txt",
+      newFileName: "a.txt",
+      lines: [],
+    });
+  });
+
+  it("shows a file removed from the index as untracked while it is on disk, as deleted once it is not", async () => {
+    await init();
+    write("a.txt", "one\n");
+    await git.add(".");
+    await git.commit("base");
+    await git.raw(["rm", "--cached", "a.txt"]);
+
+    expect(await localDiff("a.txt")).toEqual({
+      oldFileName: null,
+      newFileName: "a.txt",
+      lines: ["+one"],
+    });
+    fs.rmSync(path.join(repo, "a.txt"));
+    expect(await localDiff("a.txt")).toEqual({
+      oldFileName: "a.txt",
+      newFileName: null,
+      lines: ["-one"],
+    });
+  });
+
+  it("names an untracked file's diff by its path in the repository, not on the machine", async () => {
+    await init();
+    write("app/[slug]/page.tsx", "mine\n");
+
+    const result = await getDiff(repo, "app/[slug]/page.tsx", "local");
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const patch = result.value.hunks.join("");
+    expect(patch.split("\n")[0]).toBe(
+      "diff --git a/app/[slug]/page.tsx b/app/[slug]/page.tsx",
+    );
+    expect(patch).toContain("+++ b/app/[slug]/page.tsx\n");
+    expect(patch).not.toContain(path.basename(repo));
+  });
+
+  it("reads a file with no lines to draw as added or deleted, from git's own header", async () => {
+    await init();
+    write("kept.txt", "one\n");
+    write("gone.txt", "");
+    await git.add(".");
+    await git.commit("base");
+    write("empty.txt", "");
+    fs.writeFileSync(
+      path.join(repo, "blob.bin"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]),
+    );
+    fs.rmSync(path.join(repo, "gone.txt"));
+
+    expect(await localDiff("empty.txt")).toEqual({
+      oldFileName: null,
+      newFileName: "empty.txt",
+      lines: [],
+    });
+    expect(await localDiff("blob.bin")).toEqual({
+      oldFileName: null,
+      newFileName: "blob.bin",
+      lines: [],
+    });
+    expect(await localDiff("gone.txt")).toEqual({
+      oldFileName: "gone.txt",
+      newFileName: null,
+      lines: [],
+    });
   });
 });

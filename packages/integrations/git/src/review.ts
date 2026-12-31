@@ -8,7 +8,8 @@
  *     `@pierre/diffs`'s `parsePatchFiles` on the client.
  *
  * Modes:
- *   - `local`: working tree vs `HEAD`. Includes untracked files.
+ *   - `local`: working tree vs `HEAD`, or vs nothing before the first
+ *     commit. Includes untracked files.
  *   - `branch`: working tree vs `merge-base(HEAD, origin/<default>)` —
  *     same answer a PR's "Files changed" tab gives, computed locally and
  *     forge-agnostically. Untracked files are excluded (they can't ship).
@@ -20,6 +21,7 @@
  */
 
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { promisify } from "node:util";
 import { Result, Schema } from "effect";
 import type { Logger } from "kolu-shared";
@@ -74,23 +76,77 @@ async function hasOriginRemote(git: SimpleGit): Promise<boolean> {
   return remotes.includes("origin");
 }
 
+/** Whether HEAD names a commit; a new repository has none until its first.
+ *  `--quiet` is load-bearing: with it git answers "no" by exiting 1 with
+ *  nothing on stderr, which simple-git hands back as an empty answer, not an
+ *  error. git gives that same empty answer when it cannot read the branch
+ *  HEAD points at, so that case is told apart and throws: a damaged
+ *  repository is not a new one. */
+async function hasCommit(git: SimpleGit): Promise<boolean> {
+  const head = await git.raw(["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (head.trim() !== "") return true;
+  const header = await git.raw([
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "--untracked-files=no",
+  ]);
+  if (/^# branch\.head \(unknown\)$/m.test(header))
+    throw new Error("git cannot read the branch HEAD points at");
+  return false;
+}
+
+/** What local mode compares with: HEAD, or git's empty tree before the first
+ *  commit, so every file reads as added. git names the tree itself, because
+ *  its hash depends on the repository's object format. */
+async function resolveLocalBase(git: SimpleGit): Promise<string> {
+  if (await hasCommit(git)) return "HEAD";
+  return (await git.raw(["hash-object", "-t", "tree", "/dev/null"])).trim();
+}
+
+/** Whether `rel` is a file git has never been told about: something is on
+ *  disk there, and the index holds nothing at or under that path. Only then
+ *  is its whole content the diff. A folder replaced by a file still has its
+ *  old files in the index, so it is not, and its diff is the tree diff.
+ *  `lstat` reads nothing and follows no link: it says only that an entry
+ *  exists. The path is a name, never a pattern, as in `gitDiff`. */
+async function isUntracked(
+  git: SimpleGit,
+  rel: string,
+  abs: string,
+): Promise<boolean> {
+  if (!fs.lstatSync(abs, { throwIfNoEntry: false })) return false;
+  const indexed = await git.raw([
+    "--literal-pathspecs",
+    "ls-files",
+    "-z",
+    "--",
+    rel,
+  ]);
+  return indexed === "";
+}
+
 /**
  * Resolve the base ref for branch mode: `origin/<defaultBranch>` and the
  * merge-base SHA between it and HEAD.
  *
  * Returns `ok(null)` when the repo has no base to compare against at all
- * (a freshly-`git init`'d repo with no `origin` remote): branch mode is
- * meaningless there, not broken, so callers degrade to an empty diff
- * instead of erroring on every repo-change tick (#1244). The actionable
- * `BASE_BRANCH_NOT_FOUND` is reserved for the genuinely-fixable case — an
- * `origin` remote exists but its default branch hasn't been fetched yet.
+ * (a freshly-`git init`'d repo with no `origin` remote, or with no commit of
+ * its own yet): branch mode is meaningless there, not broken, so callers
+ * degrade to an empty diff instead of erroring on every repo-change tick
+ * (#1244). The actionable `BASE_BRANCH_NOT_FOUND` is reserved for the
+ * genuinely-fixable case — an `origin` remote exists but its default branch
+ * hasn't been fetched yet, in a repository that has a commit.
  */
 async function resolveBase(
   repoPath: string,
 ): Promise<GitResult<GitBaseRef | null>> {
+  const git = backgroundGit(repoPath);
+  // Asked first: with no commit of our own there is nothing to compare,
+  // whatever the remote holds or has not fetched yet.
+  if (!(await hasCommit(git))) return ok(null);
   const defaultBranch = await detectDefaultBranch(repoPath);
   const ref = `origin/${defaultBranch}`;
-  const git = backgroundGit(repoPath);
   try {
     await git.raw(["rev-parse", "--verify", `${ref}^{commit}`]);
   } catch {
@@ -309,11 +365,13 @@ function readRawDiff(rawDiff: string): RawDiffReading {
     // oldFileName/newFileName pair, so only emit hunks when the diff
     // actually contains hunk markers.
     hasHunks: rawDiff.includes("\n@@"),
-    // Existence on each side from the unified-diff headers: added emits
-    // `--- /dev/null`, deleted emits `+++ /dev/null`. Cheaper than a
-    // separate `git cat-file -e` round-trip per side.
-    oldAbsent: /^--- \/dev\/null/m.test(rawDiff),
-    newAbsent: /^\+\+\+ \/dev\/null/m.test(rawDiff),
+    // Existence on each side from git's own extended header: an added file
+    // has a `new file mode` line and a deleted one `deleted file mode`,
+    // with or without hunks. (`--- /dev/null` / `+++ /dev/null` exist only
+    // beside a hunk, so an empty or binary file never has them.) Cheaper
+    // than a separate `git cat-file -e` round-trip per side.
+    oldAbsent: /^new file mode /m.test(rawDiff),
+    newAbsent: /^deleted file mode /m.test(rawDiff),
     // Binary files: git emits `Binary files a/foo and b/foo differ` with
     // no @@ hunks. Same marker for added (`Binary files /dev/null and
     // b/foo differ`) and deleted, so one regex covers all cases.
@@ -367,6 +425,10 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
     // `diff.<driver>.textconv` filter picked by `.gitattributes`: the Code
     // tab comments on and jumps to real line numbers of the file on disk, and
     // converted text has other ones.
+    //
+    // `--literal-pathspecs` makes a path name one file. Without it git reads
+    // `app/[slug]/page.tsx` as a pattern that also matches `app/u/page.tsx`,
+    // and the diff is of the wrong file.
     const { stdout } = await execFileP(
       "git",
       [
@@ -382,6 +444,7 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
         "diff.dstPrefix=b/",
         "-c",
         "diff.suppressBlankEmpty=false",
+        "--literal-pathspecs",
         "diff",
         "--no-ext-diff",
         "--no-color",
@@ -410,17 +473,19 @@ async function gitDiff(cwd: string, args: string[]): Promise<string> {
 /**
  * Compute the unified diff of one file for the given mode.
  *
- * Local mode: `git diff HEAD -- <file>` for tracked changes; falls back
- * to `git diff --no-index /dev/null <file>` for untracked files.
+ * Local mode: `git diff <HEAD or the empty tree> -- <file>` for a file git
+ * tracks, `git diff --no-index /dev/null <file>` for an untracked one. git is
+ * asked which it is: an empty diff does not mean untracked, because a change
+ * that is staged and then undone on disk has one too.
  * Branch mode: `git diff <merge-base> -- <file>`. No `--no-index`
  * fallback — branch-mode files come from `git diff --name-status`, so
  * `git diff <merge-base> -- <file>` is guaranteed to produce output.
  *
  * A non-empty answer that does not start with `diff --git ` is not a patch
  * the client can draw: it is a `GIT_FAILED` error quoting its first line,
- * never a blank pane. An empty answer stays an empty diff (logged), and an
- * honest patch with no `@@` (rename, mode change, binary, empty file) keeps
- * empty `hunks`.
+ * never a blank pane. An empty answer is an empty diff (the file is the same
+ * as what it is compared with), and an honest patch with no `@@` (rename,
+ * mode change, binary, empty file) keeps empty `hunks`.
  */
 export async function getDiff(
   repoPath: string,
@@ -434,7 +499,7 @@ export async function getDiff(
   // never dereferencing the working-tree symlink), so a tracked/branch symlink
   // to an outside target must still render. The symlink-resolving authority
   // check is applied below, scoped to the one path that actually reads `abs`
-  // off disk: the local-untracked `git diff --no-index /dev/null <abs>`
+  // off disk: the local-untracked `git diff --no-index /dev/null <file>`
   // fallback. Hoisting it here would make Code-tab diffs host-dependent —
   // rejecting a legitimate `link -> /usr/bin/node` whenever that target happens
   // to exist on the reviewer's machine.
@@ -453,55 +518,56 @@ export async function getDiff(
     oldRel = oldPathResult.value.rel;
   }
 
-  let baseRev: string;
-  if (mode === "local") {
-    baseRev = "HEAD";
-  } else {
-    const baseResult = await resolveBase(repoPath);
-    if (!baseResult.ok) return baseResult;
-    // No base to diff against — branch mode's empty file list means this is
-    // unreachable in practice, but stay total: emit an empty diff (#1244).
-    if (baseResult.value === null) {
-      return ok({
-        oldFileName: null,
-        newFileName: null,
-        hunks: [],
-        binary: false,
-      });
-    }
-    baseRev = baseResult.value.sha;
-  }
-
   try {
-    const tracked = oldPath
-      ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
-      : await gitDiff(repoPath, [baseRev, "--", rel]);
+    const git = backgroundGit(repoPath);
+    let baseRev: string;
+    if (mode === "local") {
+      baseRev = await resolveLocalBase(git);
+    } else {
+      const baseResult = await resolveBase(repoPath);
+      if (!baseResult.ok) return baseResult;
+      // No base to diff against — branch mode's empty file list means this is
+      // unreachable in practice, but stay total: emit an empty diff (#1244).
+      if (baseResult.value === null) {
+        return ok({
+          oldFileName: null,
+          newFileName: null,
+          hunks: [],
+          binary: false,
+        });
+      }
+      baseRev = baseResult.value.sha;
+    }
 
     // Branch mode's file list comes from `git diff --name-status`, which
     // only surfaces files already in the diff — so `git diff <base> -- <f>`
     // is guaranteed to produce output and never needs `--no-index`. Local
     // mode, on the other hand, also surfaces untracked files (via
-    // `git.status().not_added`); those yield empty output from the normal
-    // `git diff HEAD --` path, so we synthesize a diff against `/dev/null`.
-    let reading = readRawDiff(tracked);
-    if (mode === "local" && reading.kind === "empty") {
+    // `git.status().not_added`); `git diff <base> --` never shows their
+    // content, so we synthesize a diff against `/dev/null`.
+    let reading: RawDiffReading;
+    if (mode === "local" && (await isUntracked(git, rel, abs))) {
       // This is the only path that reads `abs` straight off disk, so it's
       // the only one that needs the symlink-resolving authority check — a
       // repo-local `leak -> /etc/passwd` would otherwise be diffed (and its
-      // content surfaced) verbatim.
+      // content surfaced) verbatim. git gets `rel` and runs in `repoPath`,
+      // so the patch names the file by its path in the repository; `abs` is
+      // that same file, and is what the guard checks.
       const guard = await assertRealpathUnder(repoPath, abs, log);
       if (!guard.ok) return guard;
       reading = readRawDiff(
-        await gitDiff(repoPath, ["--no-index", "--", "/dev/null", abs]),
+        await gitDiff(repoPath, ["--no-index", "--", "/dev/null", rel]),
+      );
+    } else {
+      reading = readRawDiff(
+        oldPath
+          ? await gitDiff(repoPath, ["-M", baseRev, "--", oldRel, rel])
+          : await gitDiff(repoPath, [baseRev, "--", rel]),
       );
     }
 
     switch (reading.kind) {
       case "empty":
-        log?.warn(
-          { filePath: rel, mode },
-          "git-review: empty diff for requested file",
-        );
         return ok({
           oldFileName: oldRel,
           newFileName: rel,

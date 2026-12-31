@@ -6,6 +6,7 @@
  *  need one too, and each says so in a line rather than drawing nothing. */
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
+import type { GitDiffOutput } from "kolu-git/schemas";
 import { type Accessor, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -103,7 +104,17 @@ const TEXT: BrowseFileContent = {
   truncated: false,
 };
 
-const queries = (file: BrowseFileContent): CodeQueries => ({
+const DIFF: GitDiffOutput = {
+  oldFileName: "src/ledger.rs",
+  newFileName: "src/ledger.rs",
+  hunks: ["@@ -1 +1 @@\n-old\n+new\n"],
+  binary: false,
+};
+
+const queries = (
+  file: BrowseFileContent,
+  diff: GitDiffOutput,
+): CodeQueries => ({
   localStatus: settled(status),
   branchStatus: settled<never>(undefined),
   activeStatus: settled(status),
@@ -113,12 +124,7 @@ const queries = (file: BrowseFileContent): CodeQueries => ({
   }),
   diskRootLevel: settled<never>(undefined),
   ignoredPaths: settled<never>(undefined),
-  diff: settled({
-    oldFileName: "src/ledger.rs",
-    newFileName: "src/ledger.rs",
-    hunks: ["@@ -1 +1 @@\n-old\n+new\n"],
-    binary: false,
-  }),
+  diff: settled(diff),
   fileContent: settled(file),
   lease: () => {},
   // Nothing in this file drives a listing landing; the seat is taken and
@@ -175,6 +181,7 @@ const show = (
   opts: {
     browsing?: string;
     file?: BrowseFileContent;
+    diff?: GitDiffOutput;
     arrangement?: () => CodeArrangement;
   } = {},
 ): HTMLElement => {
@@ -185,7 +192,7 @@ const show = (
   // `props.state` would build a fresh place (new signals, and a primitive
   // created wherever the view happens to read it).
   const place = state(mode, opts.browsing ?? "notes.txt");
-  const reads = queries(opts.file ?? TEXT);
+  const reads = queries(opts.file ?? TEXT, opts.diff ?? DIFF);
   dispose = render(
     () => (
       <Shown value={() => true}>
@@ -234,6 +241,25 @@ describe("a Code view with a root and no terminal", () => {
     ).toBe("src/ledger.rs");
     expect(host.querySelector("[data-testid=pierre-diff-view]")).not.toBeNull();
     noCommenting(host);
+  });
+
+  it("says a changed file has no changed lines, instead of a blank pane", () => {
+    const host = show("local", { diff: { ...DIFF, hunks: [] } });
+    expect(host.querySelector("[data-testid=diff-no-lines]")?.textContent).toBe(
+      "No changed lines to showsrc/ledger.rs",
+    );
+    expect(host.querySelector("[data-testid=pierre-diff-view]")).toBeNull();
+  });
+
+  it.each([
+    [{ binary: true }, "Binary file — not displayable"],
+    [{ oldFileName: "src/book.rs" }, "File renamed: src/book.rs"],
+  ])("keeps its own words for a diff with no hunks: %o", (change, words) => {
+    const host = show("local", { diff: { ...DIFF, hunks: [], ...change } });
+    expect(
+      host.querySelector("[data-testid=diff-content]")?.textContent,
+    ).toContain(words);
+    expect(host.querySelector("[data-testid=diff-no-lines]")).toBeNull();
   });
 
   it("says in a line why a picture cannot be shown", () => {

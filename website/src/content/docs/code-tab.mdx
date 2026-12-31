@@ -56,7 +56,9 @@ reopening Code refreshes it. The same loop works over the ssh hop to
 
 Diffs always show git's standard patch of the file as it is on disk. An
 external diff tool, forced colour or a text-conversion filter in your git config
-shapes `git diff` in your terminal, not the diff here.
+shapes `git diff` in your terminal, not the diff here. A changed file with
+nothing to draw, such as an empty new file or a permission change, shows
+**No changed lines to show**.
 
 Saving the open file updates it in place, keeping the viewer and its scroll
 position.
@@ -100,6 +102,12 @@ update live from then on.
 Nothing about an ignored file updates live, because kolu does not watch inside
 ignored directories. Collapse a directory and open it again to re-read what is
 inside it, and reselect a file to re-read its contents.
+
+### Before your first commit
+
+A new repository has no commit to compare with. **Local** lists every file and
+shows each one as new. **Branch** has nothing to compare with either, and shows
+**No branch base to compare**.
 
 ### A folder replaced by a file
 
