@@ -1,43 +1,35 @@
 # Contributing to kolu
 
-In 2026, anyone can ask a coding agent for a 500-line PR in an afternoon. The bottleneck isn't *who writes the code* — it's *who agrees to maintain the feature*. So we keep the conversation about **what to build** separate from the conversation about **how to build it**.
+The way to contribute to kolu is to file an [issue](https://github.com/juspay/kolu/issues). We are not accepting pull requests at the moment, however small the change.
 
-## TL;DR
+A clear issue can be handed to a coding agent, which implements it. So the work that counts is in the issue. Turning a vague idea or a strange bug into something concrete is a real contribution, and you do not have to write any code to make it.
 
-- **Trivial fix?** Open a PR directly.
-- **New user-facing feature, behavior change, or anything reasonable people might disagree about?** Open a *proposal* first.
+## Report a bug
 
-## 1. Trivial PRs — open directly
+Show the bug well enough that someone who has never seen it can make it happen again:
 
-No proposal needed for: bug fixes that restore obvious behavior, build/packaging/CI fixes, doc typos, behavior-preserving refactors, or tests for existing behavior.
+- The steps that lead to it, from the start.
+- What you expected, and what happened instead.
+- A video or screenshots of it happening.
+- Anything else that helps, such as the exact error text or logs.
 
-## 2. Proposals — what and why, not how
+## Ask for a feature or a change
 
-Anything user-facing — new shortcuts, settings, UI, defaults, persisted data, or new runtime dependencies — needs an accepted proposal before any implementation PR.
+Describe what you want and why, not how to build it:
 
-A proposal is a **GitHub issue** — open it with a fixed body: *Motivation · User-facing behavior · Prototype (optional) · Implementation notes (optional)*. There is no separate proposal pool; the issue tracker is the record, and agreeing on a proposal is handled in the discussion that follows.
+- **Motivation**: why you want it.
+- **User-facing behaviour**: what someone using kolu would see and do.
+- **Prototype** (optional).
+- **Implementation notes** (optional): hints, if you have an opinion.
 
-Discuss on the issue. Once **accepted**, a maintainer labels it `accepted` — that's the whole graduation. The issue stays a *living* document afterward (git is its record — there is no frozen copy).
+A coding agent is good at fleshing these out with you: alternatives, edge cases, open questions.
 
-Your PR **may optionally bundle an implementation** alongside the proposal — but acceptance is **only the proposal**. The implementation is reviewed and merged separately (by you or anyone else), so the decision to *ship the idea* never rides on the state of the code.
+Discussion happens on the issue, and the maintainers decide there whether kolu takes it on.
 
-Implementation details are optional — the "Implementation notes" section is for hints; skip it if you don't have an opinion. The implementer figures out the *how*.
+## Write it for an agent
 
-### Drafts welcome
+Assume the reader is an agent with nothing but your issue to go on. Make the issue as clear and unambiguous as you can: use the exact words kolu shows on screen, say what the result should be, and leave nothing to guess.
 
-Open a draft PR early if you're still brainstorming or have open questions you want directional feedback on. Mark it ready for review when the questions narrow.
+## For whoever implements an issue
 
-### Why proposals matter
-
-An accepted proposal under your authorship is a substantial contribution in its own right — clarifying a vague idea into a concrete, debatable document is half the work, and the implementation usually follows mechanically. **Proposals from people who never write the code are welcome and valued.**
-
-**Feature PRs that skip the proposal step will be closed with a pointer back here.** It's the only way to keep the project's surface area honest.
-
-## Using AI
-
-Coding agents are great at fleshing out a proposal — motivation, alternatives, edge cases, open questions. **Use them.** What we don't want is an AI-drafted *implementation* of a feature nobody has agreed to ship.
-
-## Implementer notes
-
-For the check / format / test / CI commands and the doc + PR-evidence discipline, see
-[`AGENTS.md`](./AGENTS.md#implementer-playbook).
+The check, format, test and CI commands, and the rules for docs and PR evidence, are in [`AGENTS.md`](./AGENTS.md#implementer-playbook).
