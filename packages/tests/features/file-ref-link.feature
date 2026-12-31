@@ -239,3 +239,34 @@ Feature: File-ref autolinking in terminal
     When I trigger the terminal file-ref link "recheck.txt:3"
     Then the right panel should be visible
     And line 3 should be selected in the file content
+
+  Scenario: Clicking a path with brackets, parentheses or a dollar sign opens the file at its line
+    # Framework route files put `[ ]`, `( )` and `$` in folder and file names
+    # (#2534), and the whole path must be ONE link. Each click lands on the
+    # bracket, parenthesis or dollar sign itself — a character no link covered
+    # when the path char class stopped there. Three `page.tsx` files keep the
+    # unique-basename fallback from opening a file off a partial link. Line
+    # content is one token (camelCase): syntax highlighting splits a spaced
+    # phrase into sibling spans that the text assertion's shadow walk reads
+    # out of order.
+    When I run "rm -rf /tmp/kolu-file-ref-brackets && git init /tmp/kolu-file-ref-brackets && cd /tmp/kolu-file-ref-brackets"
+    And I run "git commit --allow-empty -m init"
+    And I run "mkdir -p app/about 'app/[slug]' 'app/(shop)/cart' src/routes"
+    And I run "printf 'a1\na2\na3\nabout four\n' > app/about/page.tsx"
+    And I run "printf 's1\ns2\ns3\nslugFour\n' > 'app/[slug]/page.tsx'"
+    And I run "printf 'c1\nc2\nc3\ncartFour\n' > 'app/(shop)/cart/page.tsx'"
+    And I run "printf 'p1\np2\np3\npostFour\n' > 'src/routes/$postId.tsx'"
+    And I run "echo './app/[slug]/page.tsx:4:19'"
+    And I trigger the terminal file-ref link "[slug]/page.tsx:4:19"
+    Then the right panel should be visible
+    And the Code tab should be active
+    And the selected file should show content "slugFour"
+    And line 4 should be selected in the file content
+    When I run "echo './app/(shop)/cart/page.tsx:4:19'"
+    And I trigger the terminal file-ref link "(shop)/cart/page.tsx:4:19"
+    Then the selected file should show content "cartFour"
+    And line 4 should be selected in the file content
+    When I run "echo 'src/routes/$postId.tsx:4'"
+    And I trigger the terminal file-ref link "$postId.tsx:4"
+    Then the selected file should show content "postFour"
+    And line 4 should be selected in the file content
