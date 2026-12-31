@@ -361,11 +361,13 @@ function readRawDiff(rawDiff: string): RawDiffReading {
     // oldFileName/newFileName pair, so only emit hunks when the diff
     // actually contains hunk markers.
     hasHunks: rawDiff.includes("\n@@"),
-    // Existence on each side from the unified-diff headers: added emits
-    // `--- /dev/null`, deleted emits `+++ /dev/null`. Cheaper than a
-    // separate `git cat-file -e` round-trip per side.
-    oldAbsent: /^--- \/dev\/null/m.test(rawDiff),
-    newAbsent: /^\+\+\+ \/dev\/null/m.test(rawDiff),
+    // Existence on each side from git's own extended header: an added file
+    // has a `new file mode` line and a deleted one `deleted file mode`,
+    // with or without hunks. (`--- /dev/null` / `+++ /dev/null` exist only
+    // beside a hunk, so an empty or binary file never has them.) Cheaper
+    // than a separate `git cat-file -e` round-trip per side.
+    oldAbsent: /^new file mode /m.test(rawDiff),
+    newAbsent: /^deleted file mode /m.test(rawDiff),
     // Binary files: git emits `Binary files a/foo and b/foo differ` with
     // no @@ hunks. Same marker for added (`Binary files /dev/null and
     // b/foo differ`) and deleted, so one regex covers all cases.

@@ -771,4 +771,34 @@ describe("what a diff compares", () => {
     expect(patch).toContain("+++ b/app/[slug]/page.tsx\n");
     expect(patch).not.toContain(path.basename(repo));
   });
+
+  it("reads a file with no lines to draw as added or deleted, from git's own header", async () => {
+    await init();
+    write("kept.txt", "one\n");
+    write("gone.txt", "");
+    await git.add(".");
+    await git.commit("base");
+    write("empty.txt", "");
+    fs.writeFileSync(
+      path.join(repo, "blob.bin"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]),
+    );
+    fs.rmSync(path.join(repo, "gone.txt"));
+
+    expect(await localDiff("empty.txt")).toEqual({
+      oldFileName: null,
+      newFileName: "empty.txt",
+      lines: [],
+    });
+    expect(await localDiff("blob.bin")).toEqual({
+      oldFileName: null,
+      newFileName: "blob.bin",
+      lines: [],
+    });
+    expect(await localDiff("gone.txt")).toEqual({
+      oldFileName: "gone.txt",
+      newFileName: null,
+      lines: [],
+    });
+  });
 });
