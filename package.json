@@ -48,7 +48,7 @@
       "vite": "^8.1.6",
       "fast-copy": "^4.1.0",
       "proxy-addr": "^2.0.8",
-      "ws": "^8.23.0",
+      "ws": "^8.23.2",
       "osfacts-client>vitest": "^5.1.1",
       "@modelcontextprotocol/sdk": "^1.32.2",
       "@modelcontextprotocol/sdk>@hono/node-server": "^2.1.3",
