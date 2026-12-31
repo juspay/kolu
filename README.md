@@ -104,9 +104,8 @@ just test
 See [Developing kolu](docs/development.md) for local instances, cleanup, and
 checks; [kolu CI](ci/README.md) documents the multi-platform pipeline.
 
-Bug fixes, build/CI fixes, documentation changes, and behavior-preserving
-refactors are welcome as direct PRs. New user-facing features need a merged
-proposal first. See [CONTRIBUTING.md](CONTRIBUTING.md).
+To contribute, file an issue: kolu is not accepting pull requests at the
+moment. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The marketing site, product docs, blog, and changelog live in
 [`website/`](website/); its [README](website/README.md) covers authoring and
