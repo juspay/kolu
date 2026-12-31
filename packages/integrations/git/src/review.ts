@@ -77,9 +77,11 @@ async function hasOriginRemote(git: SimpleGit): Promise<boolean> {
 }
 
 /** Whether HEAD names a commit; a new repository has none until its first.
- *  git gives the same empty answer when it cannot read the branch HEAD points
- *  at, so that case is told apart and throws: a damaged repository is not a
- *  new one. */
+ *  `--quiet` is load-bearing: with it git answers "no" by exiting 1 with
+ *  nothing on stderr, which simple-git hands back as an empty answer, not an
+ *  error. git gives that same empty answer when it cannot read the branch
+ *  HEAD points at, so that case is told apart and throws: a damaged
+ *  repository is not a new one. */
 async function hasCommit(git: SimpleGit): Promise<boolean> {
   const head = await git.raw(["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (head.trim() !== "") return true;
@@ -102,9 +104,12 @@ async function resolveLocalBase(git: SimpleGit): Promise<string> {
   return (await git.raw(["hash-object", "-t", "tree", "/dev/null"])).trim();
 }
 
-/** Whether local mode lists `rel` as untracked: on disk and not in the index.
- *  A folder replaced by a file still has its old files in the index, so it is
- *  not. */
+/** Whether `rel` is a file git has never been told about: something is on
+ *  disk there, and the index holds nothing at or under that path. Only then
+ *  is its whole content the diff. A folder replaced by a file still has its
+ *  old files in the index, so it is not, and its diff is the tree diff.
+ *  `lstat` reads nothing and follows no link: it says only that an entry
+ *  exists. The path is a name, never a pattern, as in `gitDiff`. */
 async function isUntracked(
   git: SimpleGit,
   rel: string,
@@ -129,10 +134,9 @@ async function isUntracked(
  * (a freshly-`git init`'d repo with no `origin` remote, or with no commit of
  * its own yet): branch mode is meaningless there, not broken, so callers
  * degrade to an empty diff instead of erroring on every repo-change tick
- * (#1244). The actionable
- * `BASE_BRANCH_NOT_FOUND` is reserved for the genuinely-fixable case — an
- * `origin` remote exists but its default branch hasn't been fetched yet, in a
- * repository that has a commit.
+ * (#1244). The actionable `BASE_BRANCH_NOT_FOUND` is reserved for the
+ * genuinely-fixable case — an `origin` remote exists but its default branch
+ * hasn't been fetched yet, in a repository that has a commit.
  */
 async function resolveBase(
   repoPath: string,

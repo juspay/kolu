@@ -300,8 +300,9 @@ export const GitStatusInputSchema = Schema.Struct({
  *  - `branch` (working tree vs `merge-base(origin/<default>)`): carries the
  *    resolved base ref, or `null` when the repo has no base to compare against (a
  *    remote-less repo with no `origin`, #1244, or one with no commit yet — branch
- *    mode degrades to an empty diff there rather than erroring). The HEAD-vs-upstream tracking and the
- *    working-tree counts don't apply here, so they're absent, not nulled. */
+ *    mode degrades to an empty diff there rather than erroring). The
+ *    HEAD-vs-upstream tracking and the working-tree counts don't apply here, so
+ *    they're absent, not nulled. */
 export const GitStatusOutputSchema = Schema.Union([
   Schema.Struct({
     mode: Schema.Literal("local"),
@@ -345,7 +346,9 @@ export const GitDiffInputSchema = Schema.Struct({
  *  `oldFileName` / `newFileName` are null when the file doesn't exist on
  *  that side of the diff (added file → oldFileName null; deleted file →
  *  newFileName null). The renderer uses the pair to spot pure renames
- *  (no hunks but both names set and different).
+ *  (no hunks but both names set and different). Any other diff with no
+ *  hunks and `binary` false has no changed lines to draw (an empty file, a
+ *  mode change, a file the same as its base), and the renderer says so.
  *
  *  Classification flags (`binary`, …) gate the client to a placeholder
  *  instead of the renderer. Detection lives in `readRawDiff`
