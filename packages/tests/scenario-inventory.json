@@ -15112,6 +15112,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "20141796cd0b48066e4ecd2be666d5ec269c2596"
+    },
+    {
+      "revisionId": "revision-4a38eba9022d61ae9695",
+      "scenarioKey": "scenario-a47b9b20d0bce703534b",
+      "feature": "features/file-ref-link.feature",
+      "scenario": "Clicking a path with brackets, parentheses or a dollar sign opens the file at its line",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "ba96ba633e30f14663bfd32bfe92ab5a6a7adb5420c1581601f2b95837ec61ec",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "c760173f44ab8de96995c2b38c89fe7343028281"
     }
   ]
 }

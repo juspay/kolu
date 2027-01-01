@@ -24,7 +24,9 @@ this tab where it was.
 
 - Click a `path/to/file.ts:42` reference in terminal output to open that file at
   that line. A folder path such as `packages/client/` is clickable too, and
-  reveals the directory in the tree.
+  reveals the directory in the tree. A name with brackets, parentheses, braces
+  or `$` links whole, such as `app/[slug]/page.tsx:4` and
+  `src/routes/$postId.tsx:4`.
 - Blood (`.blood`) and Rhai (`.rhai`) files are syntax-highlighted in both
   source and diff views.
 - Big files and diffs highlight on a background worker, so a 50k-line lockfile

@@ -201,7 +201,7 @@ describe("parseLineRefs", () => {
   });
 
   it("keeps a trailing `+` so C++-style extensions still link", () => {
-    // Only `.` is stripped from the end — `+`/`@`/`-` are legitimate path
+    // This lookbehind strips only `.` from the end — `+`/`@`/`-` are legitimate path
     // tails (`foo.c++`, `bin/g++`), so the dot-only rule must leave them.
     expect(parseLineRefs("see src/foo.c++ now")[0]?.path).toBe("src/foo.c++");
   });
@@ -265,6 +265,176 @@ describe("parseLineRefs", () => {
       startLine: 42,
       endLine: 42,
       text: "a/b.c:42",
+    });
+  });
+
+  it("keeps a path with brackets, parentheses or $ in one piece (#2534)", () => {
+    const rows: [string, string, number][] = [
+      ["./app/[slug]/page.tsx:4:19", "./app/[slug]/page.tsx", 4],
+      ["./app/(shop)/cart/page.tsx:4:19", "./app/(shop)/cart/page.tsx", 4],
+      ["pages/[...all].tsx:2", "pages/[...all].tsx", 2],
+      ["src/routes/$postId.tsx:4", "src/routes/$postId.tsx", 4],
+    ];
+    for (const [input, path, line] of rows) {
+      const refs = parseLineRefs(input);
+      expect(refs).toHaveLength(1);
+      expect(refs[0]).toMatchObject({
+        path,
+        startLine: line,
+        endLine: line,
+        text: input,
+      });
+    }
+  });
+
+  it("leaves brackets that wrap a path outside the link", () => {
+    const wrapped: [string, string, number][] = [
+      ["(see app/page.tsx:3)", "app/page.tsx:3", 5],
+      ["[app/page.tsx:3]", "app/page.tsx:3", 1],
+      ["{app/page.tsx:3}", "app/page.tsx:3", 1],
+    ];
+    for (const [input, text, index] of wrapped) {
+      const refs = parseLineRefs(input);
+      expect(refs).toHaveLength(1);
+      expect(refs[0]).toMatchObject({
+        path: "app/page.tsx",
+        startLine: 3,
+        endLine: 3,
+        text,
+        index,
+      });
+    }
+    for (const [input, path] of [
+      ["(app/page.tsx)", "app/page.tsx"],
+      ["[README.md]", "README.md"],
+    ] as const) {
+      const refs = parseLineRefs(input);
+      expect(refs).toHaveLength(1);
+      expect(refs[0]).toMatchObject({
+        path,
+        startLine: null,
+        endLine: null,
+      });
+    }
+    const refs = parseLineRefs(
+      "  at render (/home/u/proj/app/[slug]/page.tsx:4:19)",
+    );
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({
+      path: "/home/u/proj/app/[slug]/page.tsx",
+      startLine: 4,
+      endLine: 4,
+    });
+  });
+
+  it("links the target of a Markdown link, not its brackets", () => {
+    expect(parseLineRefs("[guide](docs/guide.md)").map((r) => r.path)).toEqual([
+      "docs/guide.md",
+    ]);
+    expect(
+      parseLineRefs("[page.tsx](app/[slug]/page.tsx)").map((r) => r.path),
+    ).toEqual(["page.tsx", "app/[slug]/page.tsx"]);
+  });
+
+  it("keeps nested pairs, braces, and = or , inside a pair", () => {
+    const inputs = [
+      "app/[[...slug]]/page.tsx:1",
+      "app/@modal/(.)photo/[id]/page.tsx:2",
+      "src/routes/[page=integer]/+page.svelte:7",
+      "app/(home,search)/_layout.tsx:3",
+      "routes/{-$locale}/about.tsx:9",
+      "app/routes/($lang).about.tsx:2",
+      "app/routes/sitemap[.]xml.tsx:5",
+    ];
+    for (const input of inputs) {
+      const refs = parseLineRefs(input);
+      expect(refs).toHaveLength(1);
+      expect(refs[0]?.text).toBe(input);
+    }
+  });
+
+  it("matches a bare filename or a leading segment that carries a pair or $", () => {
+    const inputs = [
+      "[slug].tsx:3",
+      "$postId.tsx:4",
+      "posts.$postId.tsx:8",
+      "Outer$Inner.class",
+      "notes(1).txt",
+      "(shop)/cart/page.tsx:4",
+    ];
+    for (const input of inputs) {
+      const refs = parseLineRefs(input);
+      expect(refs).toHaveLength(1);
+      expect(refs[0]?.text).toBe(input);
+    }
+  });
+
+  it("ends the path before a trailing number group (compiler position)", () => {
+    const rows: [string, string][] = [
+      ["app/[slug]/page.tsx(4,19): error TS2322", "app/[slug]/page.tsx"],
+      ["src/Foo.php(12): bar()", "src/Foo.php"],
+      ["/usr/sbin/cron[1234]: started", "/usr/sbin/cron"],
+    ];
+    for (const [input, path] of rows) {
+      const refs = parseLineRefs(input);
+      expect(refs).toHaveLength(1);
+      expect(refs[0]).toMatchObject({
+        path,
+        startLine: null,
+        endLine: null,
+      });
+    }
+  });
+
+  it("does not end a path on $ (shell prompt)", () => {
+    const refs = parseLineRefs("/home/u/proj$ ls");
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({
+      path: "/home/u/proj",
+      startLine: null,
+      endLine: null,
+    });
+  });
+
+  it("keeps = and , as separators outside a pair", () => {
+    expect(parseLineRefs("--config=src/a.json").map((r) => r.path)).toEqual([
+      "src/a.json",
+    ]);
+    expect(parseLineRefs("--remap=/a/b=/c/d").map((r) => r.path)).toEqual([
+      "/a/b",
+      "/c/d",
+    ]);
+    expect(parseLineRefs("fn(src/a.ts,src/b.ts)").map((r) => r.path)).toEqual([
+      "src/a.ts",
+      "src/b.ts",
+    ]);
+  });
+
+  it("does not take an unpaired, mismatched or empty bracket into a path", () => {
+    expect(parseLineRefs("app/[slug/page.tsx:3").map((r) => r.path)).toEqual([
+      "app/",
+      "slug/page.tsx",
+    ]);
+    expect(parseLineRefs("app/(shop]/x.ts").map((r) => r.path)).toEqual([
+      "app/",
+    ]);
+    expect(parseLineRefs("x/()/y.ts").map((r) => r.path)).toEqual(["x/"]);
+  });
+
+  it("still drops a sentence period after a path that ends in a pair", () => {
+    const first = parseLineRefs("see app/(shop)/cart/page.tsx.");
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      path: "app/(shop)/cart/page.tsx",
+      startLine: null,
+      endLine: null,
+    });
+    const second = parseLineRefs("see app/[slug]. Next");
+    expect(second).toHaveLength(1);
+    expect(second[0]).toMatchObject({
+      path: "app/[slug]",
+      startLine: null,
+      endLine: null,
     });
   });
 });

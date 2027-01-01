@@ -37,18 +37,62 @@ export function formatLineRef(
   return start === end ? `${path}:${start}` : `${path}:${start}-${end}`;
 }
 
-// Path char class: unicode letters/marks/digits + `_`, `.`, `+`, `@`, `-`.
-// `\p{L}`/`\p{N}` (paired with the `u` flag on the regexes below) keep
-// accented, CJK, and other non-ASCII names like `Amélie.md` in one piece;
-// a bare `\w` is ASCII-only, so it would split the ref at the first
-// non-ASCII byte and linkify `Am` and `lie.md` as two stubs. `\p{M}`
-// (combining marks) is load-bearing for *decomposed* (NFD) names: a
-// git/macOS path can arrive as `Ame` + U+0301 (combining acute) + `lie.md`,
-// and without `\p{M}` the class would stop at the bare combining mark and
-// split the ref exactly like the original ASCII bug. `~` is deliberately
-// excluded — home-relative refs can't be resolved against the terminal's
-// worktree without a resolver contract this module doesn't own.
-const PATH_CHARS = "[\\p{L}\\p{M}\\p{N}_.+@-]";
+// Path grammar (the one tokenizer for terminal file refs, #2534):
+//   - A *name character* is a unicode letter, mark, or digit plus `_`, `.`,
+//     `+`, `@`, `$`, `-`. `\p{L}`/`\p{N}` (paired with the `u` flag on the
+//     regexes below) keep accented, CJK, and other non-ASCII names like
+//     `Amélie.md` in one piece; a bare `\w` is ASCII-only, so it would split
+//     the ref at the first non-ASCII byte and linkify `Am` and `lie.md` as
+//     two stubs. `\p{M}` (combining marks) is load-bearing for *decomposed*
+//     (NFD) names: a git/macOS path can arrive as `Ame` + U+0301 (combining
+//     acute) + `lie.md`, and without `\p{M}` the class would stop at the bare
+//     combining mark and split the ref exactly like the original ASCII bug.
+//     `~` is deliberately excluded — home-relative refs can't be resolved
+//     against the terminal's worktree without a resolver contract this module
+//     doesn't own.
+//   - A *bracket group* is a non-empty `( … )`, `[ … ]`, or `{ … }` (same
+//     kind opening and closing) whose content is name characters, `=`, `,`,
+//     or a nested group, at most MAX_GROUP_DEPTH levels deep. Framework
+//     routes put `[slug]`, `(shop)`, `[[...slug]]` and `[page=integer]` in
+//     folder and file names, so a pair belongs to a path only when it sits
+//     inside one segment — no `/`, no whitespace, nothing else. Adding the
+//     bracket characters to the name class instead would swallow a wrapper
+//     whole (`(app/page.tsx)`, `[guide](docs/guide.md)`), so a group is an
+//     atom within one segment, never a segment separator. `=` and `,` are
+//     allowed only inside a group: outside one they separate arguments or
+//     paths.
+//   - A *path atom* is one name character or one whole bracket group, and a
+//     segment is one or more path atoms. Each atom is one character or one
+//     whole group, so no quantifier nests over the same characters and there
+//     is no catastrophic backtracking.
+//   - Two path-end guards sit right after the path capture and before any
+//     `:line` suffix. A path must not end on `$` (a shell prompt like
+//     `/home/u/proj$`), and must not end on a bracket group whose content is
+//     only digits, `,` and `-` (a compiler position such as `(4,19)`,
+//     `(12)`, `[1234]`). Backtracking then gives the shorter path.
+const NAME = "\\p{L}\\p{M}\\p{N}_.+@$";
+// `-` MUST stay the last character of every class built from NAME: `$-=`
+// or `$-~` would silently become a character range.
+const PATH_CHAR = `[${NAME}-]`;
+const GROUP_CHAR = `[${NAME}=,-]`;
+// Boundary refusal: a match cannot start right after another name char, `~`,
+// or `/`. Built from NAME so the two character sets cannot drift.
+const BOUNDARY_CHAR = new RegExp(`[${NAME}~/-]`, "u");
+const BRACKET_PAIRS = [
+  ["\\(", "\\)"],
+  ["\\[", "\\]"],
+  ["\\{", "\\}"],
+] as const;
+const bracketed = (inner: string) =>
+  `(?:${BRACKET_PAIRS.map(([open, close]) => `${open}${inner}${close}`).join("|")})`;
+// Deepest bracket nesting a framework route uses: `[[...slug]]`.
+const MAX_GROUP_DEPTH = 2;
+function bracketGroup(depth: number): string {
+  const inner =
+    depth > 1 ? `(?:${GROUP_CHAR}|${bracketGroup(depth - 1)})` : GROUP_CHAR;
+  return bracketed(`${inner}+`);
+}
+const PATH_ATOM = `(?:${PATH_CHAR}|${bracketGroup(MAX_GROUP_DEPTH)})`;
 const LINE_REF_RE = new RegExp(
   // Two path shapes:
   //   1. slash-containing: optional `./`, `../`, or `/` prefix, then one
@@ -68,17 +112,20 @@ const LINE_REF_RE = new RegExp(
   // Both branches require either a `/` or a `.ext`, which keeps plain
   // words (`react`, `init`) from getting linkified when the `:N`
   // suffix is absent.
-  `((?:\\.\\.?\\/|\\/)?(?:${PATH_CHARS}+\\/)+${PATH_CHARS}*|${PATH_CHARS}+\\.\\p{L}[\\p{L}\\p{M}\\p{N}_]*)` +
+  `((?:\\.\\.?\\/|\\/)?(?:${PATH_ATOM}+\\/)+${PATH_ATOM}*|${PATH_ATOM}+\\.\\p{L}[\\p{L}\\p{M}\\p{N}_]*)` +
+    // Path-end guards: not on `$`, and not on a number-only bracket group
+    // (a compiler position like `(4,19)`).
+    `(?<!\\$|${bracketed("[\\d,-]+")})` +
     // Optional `:line[:col|-end]`. When absent the bare path links to
     // the file with no line selected.
     `(?::(\\d+)(?::\\d+|-(\\d+))?)?` +
     // The reference must not END in a literal `.`. `.` is a path char
     // (extensions, dotfiles), so a greedy slash-path used to swallow the
     // sentence period in prose like `…a single docs/plans/electricity.html.`
-    // and the link resolved to a nonexistent `…html.`. Only the dot is
-    // excluded from the tail — `+`/`@`/`-` are kept so `foo.c++` and
-    // `bin/g++` still link in full. A `:line` suffix ends in a digit, so
-    // this only ever trims a bare path's trailing dot.
+    // and the link resolved to a nonexistent `…html.`. This lookbehind
+    // excludes only the dot from the tail — `+`/`@`/`-` are kept so
+    // `foo.c++` and `bin/g++` still link in full. A `:line` suffix ends in a
+    // digit, so this only ever trims a bare path's trailing dot.
     `(?<!\\.)`,
   // `u` makes `\p{L}`/`\p{N}` valid and matching code-point-aware.
   "gu",
@@ -114,8 +161,6 @@ export function parseLineRefs(text: string): LineRefMatch[] {
   return out;
 }
 
-const PATH_CHAR_TEST = /[\p{L}\p{M}\p{N}_.+@~/-]/u;
-
 /** Reject matches embedded in URLs (`://path:N`) and matches that
  *  fuse into a preceding token (`foopath/bar.ts:1` starting at
  *  `path/`). Both produce technically-valid regex matches but they
@@ -124,7 +169,7 @@ function hasRefBoundary(text: string, index: number): boolean {
   if (index >= 3 && text.slice(index - 3, index) === "://") return false;
   if (index > 0) {
     const prev = text[index - 1];
-    if (prev !== undefined && PATH_CHAR_TEST.test(prev)) return false;
+    if (prev !== undefined && BOUNDARY_CHAR.test(prev)) return false;
   }
   return true;
 }

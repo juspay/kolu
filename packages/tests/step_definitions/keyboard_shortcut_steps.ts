@@ -93,7 +93,7 @@ When("I press the find shortcut", async function (this: KoluWorld) {
 // page). It MUST be an anonymous inline arrow: a named inner function/binding
 // makes tsx/esbuild inject a `__name(...)` call that is undefined in the page
 // context, so `page.evaluate` throws `ReferenceError: __name is not defined`
-// (the same trap `SHADOW_DFS_FN_SRC` in code_tab_steps.ts dodges via a string).
+// (the same trap `SHADOW_DFS_FN_SRC` in support/shadowDfs.ts dodges via a string).
 When(
   "I press the find shortcut, watching for native handoff",
   async function (this: KoluWorld) {

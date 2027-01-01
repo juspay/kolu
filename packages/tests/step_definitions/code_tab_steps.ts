@@ -6,6 +6,7 @@ import { waitForPaintedDiagram } from "../support/diagram.ts";
 import { nudgeDir, nudgeFiles } from "../support/nudge.ts";
 import { dragResizeHandle } from "../support/pointerDrag.ts";
 import { pollFor } from "../support/poll.ts";
+import { SHADOW_DFS_FN_SRC } from "../support/shadowDfs.ts";
 import {
   HYDRATION_TIMEOUT,
   type KoluWorld,
@@ -69,7 +70,7 @@ const DIFF_TOKEN_SPANS = `${DIFF_VIEW} ${TOKEN_SPAN}`;
 async function codeTabTimeoutDiagnostic(world: KoluWorld): Promise<string> {
   // String evaluation is deliberate: tsx injects a `__name` helper into
   // serialized argument functions, but that helper does not exist in the
-  // browser realm (the same constraint as SHADOW_DFS_FN_SRC below).
+  // browser realm (the same constraint as SHADOW_DFS_FN_SRC).
   const facts = await world.page.evaluate(`(() => {
     const text = (selector) => {
       const node = document.querySelector(selector);
@@ -299,7 +300,7 @@ When(
 // (see @pierre/diffs InteractionManager.renderSelectedLines). The gutter
 // element also carries `data-column-number`, so we can pinpoint the line
 // number via a combined attribute selector. The traversal goes through
-// Pierre's open shadow tree — see `SHADOW_DFS_FN_SRC` below.
+// Pierre's open shadow tree — see `SHADOW_DFS_FN_SRC`.
 Then(
   "line {int} should be selected in the file content",
   async function (this: KoluWorld, line: number) {
@@ -908,29 +909,6 @@ Then(
     );
   },
 );
-
-// Browser-side shadow-aware DFS, shared by every Pierre-DOM assertion in
-// this file. Pierre mounts its rendered content inside an open shadow
-// root; ordinary descendant CSS queries pierce it, but `textContent` and
-// attribute walks need an explicit traversal that descends through each
-// `shadowRoot.childNodes`. Defined as a string so callers can splice it
-// into `page.waitForFunction` evaluators — `page.evaluate` arg functions
-// crash on tsx's `__name` injection. A truthy return from `visit(node)`
-// short-circuits the walk and bubbles back as the helper's return value;
-// accumulator walks mutate closure state and return `undefined`.
-const SHADOW_DFS_FN_SRC = `
-function shadowDfs(root, visit) {
-  const stack = [root];
-  while (stack.length) {
-    const node = stack.pop();
-    const r = visit(node);
-    if (r) return r;
-    if (node.nodeType === 1) {
-      if (node.shadowRoot) for (const ch of node.shadowRoot.childNodes) stack.push(ch);
-      for (const ch of node.childNodes) stack.push(ch);
-    }
-  }
-}`;
 
 async function waitForViewText(
   world: KoluWorld,
@@ -2207,7 +2185,7 @@ Then(
     // time we read a clean row, that same snapshot has already settled every
     // row. Read through the Playwright locator (which pierces Pierre's open
     // shadow root); a raw `document.querySelector` inside `waitForFunction`
-    // would not cross the shadow boundary — see SHADOW_DFS_FN_SRC below.
+    // would not cross the shadow boundary — see SHADOW_DFS_FN_SRC.
     await waitTreeReady(this, fileRow(path));
     const row = this.page.locator(fileRow(path));
     const value = await row.getAttribute("data-item-git-status");
