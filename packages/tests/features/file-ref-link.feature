@@ -245,10 +245,7 @@ Feature: File-ref autolinking in terminal
     # (#2534), and the whole path must be ONE link. Each click lands on the
     # bracket, parenthesis or dollar sign itself — a character no link covered
     # when the path char class stopped there. Three `page.tsx` files keep the
-    # unique-basename fallback from opening a file off a partial link. Line
-    # content is one token (camelCase): syntax highlighting splits a spaced
-    # phrase into sibling spans that the text assertion's shadow walk reads
-    # out of order.
+    # unique-basename fallback from opening a file off a partial link.
     When I run "rm -rf /tmp/kolu-file-ref-brackets && git init /tmp/kolu-file-ref-brackets && cd /tmp/kolu-file-ref-brackets"
     And I run "git commit --allow-empty -m init"
     And I run "mkdir -p app/about 'app/[slug]' 'app/(shop)/cart' src/routes"

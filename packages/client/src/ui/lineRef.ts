@@ -60,8 +60,11 @@ export function formatLineRef(
 //     whole (`(app/page.tsx)`, `[guide](docs/guide.md)`), so a group is an
 //     atom within one segment, never a segment separator. `=` and `,` are
 //     allowed only inside a group: outside one they separate arguments or
-//     paths. A group is matched as an atom (one name char, or one whole
-//     group), keeping the regex linear.
+//     paths.
+//   - A *path atom* is one name character or one whole bracket group, and a
+//     segment is one or more path atoms. Each atom is one character or one
+//     whole group, so no quantifier nests over the same characters and there
+//     is no catastrophic backtracking.
 //   - Two path-end guards sit right after the path capture and before any
 //     `:line` suffix. A path must not end on `$` (a shell prompt like
 //     `/home/u/proj$`), and must not end on a bracket group whose content is
@@ -72,11 +75,19 @@ const NAME = "\\p{L}\\p{M}\\p{N}_.+@$";
 // or `$-~` would silently become a character range.
 const PATH_CHAR = `[${NAME}-]`;
 const GROUP_CHAR = `[${NAME}=,-]`;
+const BRACKET_PAIRS = [
+  ["\\(", "\\)"],
+  ["\\[", "\\]"],
+  ["\\{", "\\}"],
+] as const;
+const bracketed = (inner: string) =>
+  `(?:${BRACKET_PAIRS.map(([open, close]) => `${open}${inner}${close}`).join("|")})`;
+// Deepest bracket nesting a framework route uses: `[[...slug]]`.
 const MAX_GROUP_DEPTH = 2;
 function bracketGroup(depth: number): string {
   const inner =
     depth > 1 ? `(?:${GROUP_CHAR}|${bracketGroup(depth - 1)})` : GROUP_CHAR;
-  return `(?:\\(${inner}+\\)|\\[${inner}+\\]|\\{${inner}+\\})`;
+  return bracketed(`${inner}+`);
 }
 const PATH_ATOM = `(?:${PATH_CHAR}|${bracketGroup(MAX_GROUP_DEPTH)})`;
 const LINE_REF_RE = new RegExp(
@@ -101,17 +112,17 @@ const LINE_REF_RE = new RegExp(
   `((?:\\.\\.?\\/|\\/)?(?:${PATH_ATOM}+\\/)+${PATH_ATOM}*|${PATH_ATOM}+\\.\\p{L}[\\p{L}\\p{M}\\p{N}_]*)` +
     // Path-end guards: not on `$`, and not on a number-only bracket group
     // (a compiler position like `(4,19)`).
-    `(?<!\\$|[(\\[{][\\d,-]+[)\\]}])` +
+    `(?<!\\$|${bracketed("[\\d,-]+")})` +
     // Optional `:line[:col|-end]`. When absent the bare path links to
     // the file with no line selected.
     `(?::(\\d+)(?::\\d+|-(\\d+))?)?` +
     // The reference must not END in a literal `.`. `.` is a path char
     // (extensions, dotfiles), so a greedy slash-path used to swallow the
     // sentence period in prose like `…a single docs/plans/electricity.html.`
-    // and the link resolved to a nonexistent `…html.`. Only the dot is
-    // excluded from the tail — `+`/`@`/`-` are kept so `foo.c++` and
-    // `bin/g++` still link in full. A `:line` suffix ends in a digit, so
-    // this only ever trims a bare path's trailing dot.
+    // and the link resolved to a nonexistent `…html.`. This lookbehind
+    // excludes only the dot from the tail — `+`/`@`/`-` are kept so
+    // `foo.c++` and `bin/g++` still link in full. A `:line` suffix ends in a
+    // digit, so this only ever trims a bare path's trailing dot.
     `(?<!\\.)`,
   // `u` makes `\p{L}`/`\p{N}` valid and matching code-point-aware.
   "gu",
@@ -147,7 +158,7 @@ export function parseLineRefs(text: string): LineRefMatch[] {
   return out;
 }
 
-const PATH_CHAR_TEST = new RegExp(`[${NAME}~/-]`, "u");
+const BOUNDARY_CHAR = new RegExp(`[${NAME}~/-]`, "u");
 
 /** Reject matches embedded in URLs (`://path:N`) and matches that
  *  fuse into a preceding token (`foopath/bar.ts:1` starting at
@@ -157,7 +168,7 @@ function hasRefBoundary(text: string, index: number): boolean {
   if (index >= 3 && text.slice(index - 3, index) === "://") return false;
   if (index > 0) {
     const prev = text[index - 1];
-    if (prev !== undefined && PATH_CHAR_TEST.test(prev)) return false;
+    if (prev !== undefined && BOUNDARY_CHAR.test(prev)) return false;
   }
   return true;
 }

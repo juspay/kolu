@@ -201,7 +201,7 @@ describe("parseLineRefs", () => {
   });
 
   it("keeps a trailing `+` so C++-style extensions still link", () => {
-    // Only `.` is stripped from the end — `+`/`@`/`-` are legitimate path
+    // This lookbehind strips only `.` from the end — `+`/`@`/`-` are legitimate path
     // tails (`foo.c++`, `bin/g++`), so the dot-only rule must leave them.
     expect(parseLineRefs("see src/foo.c++ now")[0]?.path).toBe("src/foo.c++");
   });
