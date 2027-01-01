@@ -75,6 +75,9 @@ const NAME = "\\p{L}\\p{M}\\p{N}_.+@$";
 // or `$-~` would silently become a character range.
 const PATH_CHAR = `[${NAME}-]`;
 const GROUP_CHAR = `[${NAME}=,-]`;
+// Boundary refusal: a match cannot start right after another name char, `~`,
+// or `/`. Built from NAME so the two character sets cannot drift.
+const BOUNDARY_CHAR = new RegExp(`[${NAME}~/-]`, "u");
 const BRACKET_PAIRS = [
   ["\\(", "\\)"],
   ["\\[", "\\]"],
@@ -157,8 +160,6 @@ export function parseLineRefs(text: string): LineRefMatch[] {
   }
   return out;
 }
-
-const BOUNDARY_CHAR = new RegExp(`[${NAME}~/-]`, "u");
 
 /** Reject matches embedded in URLs (`://path:N`) and matches that
  *  fuse into a preceding token (`foopath/bar.ts:1` starting at
